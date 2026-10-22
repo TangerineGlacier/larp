@@ -111,6 +111,9 @@ func (a *Agent) compact(ctx context.Context, st *runState, reason contract.Compa
 		return skip(fmt.Sprintf("Compactor %s returned an invalid summary: %v", c.Name(), err), "compaction_invalid")
 	}
 
+	if res.Warning != "" {
+		a.emit(r, &contract.ErrorEvent{Message: res.Warning, Source: contract.SourceEngine, Code: "compaction_fallback"})
+	}
 	newMsgs := append(contract.Messages{&summary}, msgs[keep:]...)
 	after := compaction.MessagesTokens(providerView(newMsgs)) + compaction.Estimate(&contract.Request{System: a.opts.System, Tools: a.opts.Tools.Specs()})
 	if s := a.opts.Session; s != nil && r.persistErr == nil {

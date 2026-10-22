@@ -477,3 +477,45 @@ func jsonOf(t *testing.T, v any) string {
 	}
 	return string(b)
 }
+
+func TestSummaryCompactorInTheLoop(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		m := larptest.NewMockProviderFunc(func(req *contract.Request, call int) larptest.TurnScript {
+			if len(req.System) > 0 && req.System[0].ID == "compaction" {
+				if fail {
+					return larptest.Turn().Error(contract.ErrOverloaded, "busy").Build()
+				}
+				return larptest.Turn().Text("## Goal\nkeep going").Usage(500, 20).Build()
+			}
+			return larptest.Turn().Text("ok").Usage(100, 5).Build()
+		})
+		a := compactAgent(t, m, newSession(t), func(o *Options) {
+			o.Compactor = &compaction.Summary{KeepRecentTokens: 10}
+		})
+		for _, p := range []string{big(300), "more"} {
+			if _, res := run(t, a, p); res.Reason != contract.EndCompleted {
+				t.Fatalf("run: %s %v", res.Reason, res.Err)
+			}
+		}
+		r, _ := a.Compact(context.Background())
+		events, res := wait(t, r)
+		if !res.Compacted {
+			t.Fatalf("fail=%v: not compacted", fail)
+		}
+		usage := ofType[*contract.UsageReport](events)
+		errs := ofType[*contract.ErrorEvent](events)
+		text := firstText(a.Messages()[0])
+		if fail {
+			if len(usage) != 0 || len(errs) != 1 || errs[0].Code != "compaction_fallback" || errs[0].Fatal || !strings.Contains(text, "User requests:") {
+				t.Errorf("fallback: usage %+v errors %+v summary %q", usage, errs, text)
+			}
+		} else {
+			if len(usage) != 1 || usage[0].Purpose != "compaction" || usage[0].Usage.InputTokens != 500 || len(errs) != 0 || !strings.HasSuffix(text, "## Goal\nkeep going") {
+				t.Errorf("summary: usage %+v errors %+v summary %q", usage, errs, text)
+			}
+			if a.State().Usage.InputTokens != 700 {
+				t.Errorf("agent usage %+v", a.State().Usage)
+			}
+		}
+	}
+}

@@ -54,7 +54,7 @@ func TestPersistentStoreUsesHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("LARP_HOME", home)
-	if _, err := runCmd(t, "", "--mock", "../../examples/scripts/hello.json", "--cwd", t.TempDir(), "-v"); err != nil {
+	if _, err := runCmd(t, "", "--mock", "../../examples/scripts/hello.json", "--cwd", t.TempDir(), "-v", "--compactor", "summary"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -68,6 +68,7 @@ func TestProviderFlagErrors(t *testing.T) {
 		"missing model": {"--provider", "p"},
 		"unknown":       {"--provider", "nobody", "--model", "m"},
 		"bad script":    {"--mock", "missing.json"},
+		"bad compactor": {"--mock", "../../examples/scripts/hello.json", "--compactor", "magic"},
 	}
 	for name, args := range cases {
 		if _, err := runCmd(t, "", append(args, "--memory")...); err == nil {

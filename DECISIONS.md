@@ -287,6 +287,17 @@ conformance scenario first produced events after `new_session`). New agents now 
 agent's last seq (`agent.Options.SeqStart`, `event.WithSeqStart`). The previous agent is idle at that point, so its
 last seq is final.
 
+### D-047 Summary compactor sends a transcript, not the conversation (CORE-043)
+
+`compaction.Summary` sends the compacted messages to the model as one plain-text transcript in a single user
+message, with no tools. Replaying them as real messages would have to keep tool calls paired, re-send images and
+thinking signatures, and fit provider rules about message order; a transcript avoids all of that. Long tool results
+are shortened, thinking is left out, and when the transcript does not fit the model's window the oldest part is
+dropped (an earlier summary is always kept). The output is capped (`MaxSummaryTokens`, default 2000). It falls back
+to the digest, with a `compaction_fallback` warning, when the call fails, times out (default 2 minutes), is cut off
+at the output limit, or returns an empty or over-long summary. Cancelling the run is an abort, not a fallback. The
+default stays `Digest`: it costs nothing and cannot fail; `larp-rpc --compactor summary` opts in.
+
 ## Dependencies
 
 | Module | Used in | Justification |

@@ -238,7 +238,9 @@ replaces `Messages[:KeepFromIndex]` with `Summary` **in the in-context view only
 skips compaction (the engine emits a non-fatal `compaction_skipped` error). An error, a panic or an unusable result
 leaves the context unchanged. Configure it with `agent.Options.Compactor` and `agent.Options.Compaction` (nil means
 `compaction.Digest` with `compaction.DefaultSettings`); `Agent.Compact` and the RPC `compact` command run it on
-request.
+request. `compaction.Summary` asks the model instead and falls back to the digest; a compactor reports such a
+fallback in `CompactionResult.Warning` and its model usage in `CompactionResult.Usage` (emitted as `usage` with
+`purpose: "compaction"`).
 
 ## Headless API (benchmarking)
 

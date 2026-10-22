@@ -28,6 +28,8 @@ Additive, plus clarifications. The version is bumped once at the release candida
 - **RPC `seq`** now keeps increasing on one connection when the server switches sessions (it restarted at 1). (CORE-042)
 - **`CompactionResult.KeepFromIndex`** is documented as 1..len(Messages)−1, moved *back* (not forward) to avoid
   separating a tool call from its result. (CORE-042)
+- **`CompactionResult.Warning`** (new, optional): reported by the engine as a non-fatal `error` event with code
+  `compaction_fallback`. (CORE-043)
 - **Provider requests** no longer include failed assistant messages (`stopReason: "error"`) or empty aborted ones. They
   remain in the history and the session. (CORE-042)
 

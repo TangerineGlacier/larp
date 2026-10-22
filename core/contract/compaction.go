@@ -44,6 +44,9 @@ type CompactionResult struct {
 	Details json.RawMessage
 	// Usage is the token usage of any model call the compactor made.
 	Usage *Usage
+	// Warning, when set, is reported as a non-fatal error event (for example, the
+	// compactor fell back to a simpler summary).
+	Warning string
 }
 
 // Compactor summarizes older context. Returning (nil, nil) skips compaction.

@@ -24,6 +24,7 @@ import (
 	"charm.land/log/v2"
 	"github.com/spf13/cobra"
 
+	"github.com/sreevatsansridhar/larp/core/compaction"
 	"github.com/sreevatsansridhar/larp/core/contract"
 	"github.com/sreevatsansridhar/larp/core/larptest"
 	"github.com/sreevatsansridhar/larp/core/rpc"
@@ -41,6 +42,7 @@ func main() {
 
 type flags struct {
 	mock, provider, model, cwd, home string
+	compactor                        string
 	memory, verbose                  bool
 	maxTurns                         int
 }
@@ -66,6 +68,7 @@ func newRootCmd(stdin io.Reader, stdout, stderr io.Writer) *cobra.Command {
 	fl.StringVar(&f.home, "home", "", "L.A.R.P. home for sessions (default $LARP_HOME or ~/.larp)")
 	fl.BoolVar(&f.memory, "memory", false, "keep sessions in memory instead of writing JSONL files")
 	fl.IntVar(&f.maxTurns, "max-turns", 0, "maximum turns per run (0 = default)")
+	fl.StringVar(&f.compactor, "compactor", "digest", `context compaction: "digest" (deterministic) or "summary" (asks the model; falls back to digest)`)
 	fl.BoolVarP(&f.verbose, "verbose", "v", false, "log engine diagnostics to stderr")
 	return cmd
 }
@@ -82,6 +85,13 @@ func serve(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writ
 		return err
 	}
 	opts := rpc.Options{Provider: provider, CWD: f.cwd, MaxTurns: f.maxTurns, Logger: logger}
+	switch f.compactor {
+	case "digest":
+	case "summary":
+		opts.Compactor = &compaction.Summary{}
+	default:
+		return fmt.Errorf(`--compactor must be "digest" or "summary", not %q`, f.compactor)
+	}
 	if !f.memory {
 		home := f.home
 		if home == "" {
