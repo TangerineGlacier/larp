@@ -29,6 +29,9 @@ func (a *Agent) runLoop(ctx context.Context, r *Run, input []*contract.UserMessa
 	st := &runState{run: r}
 	reason := contract.EndCompleted
 	defer func() {
+		if r.persistErr != nil {
+			reason, st.err = contract.EndError, fmt.Errorf("session write failed: %w", r.persistErr)
+		}
 		if reason == contract.EndAborted && st.err == nil {
 			st.err = context.Cause(ctx) // ErrAborted, ErrClosed, or the caller's cause
 		}
@@ -47,7 +50,11 @@ func (a *Agent) runLoop(ctx context.Context, r *Run, input []*contract.UserMessa
 	a.mu.Lock()
 	provider := a.provider
 	a.mu.Unlock()
-	a.emit(r, &contract.AgentStart{ContractVersion: contract.ContractVersion, Model: provider.Info()})
+	start := &contract.AgentStart{ContractVersion: contract.ContractVersion, Model: provider.Info()}
+	if a.opts.Session != nil {
+		start.SessionID = a.opts.Session.Header().ID
+	}
+	a.emit(r, start)
 	if drained {
 		a.emitQueue(r)
 	}
@@ -209,6 +216,7 @@ func safeStream(ctx context.Context, p contract.Provider, req *contract.Request)
 // appendMessage adds m to the conversation and emits its start and end events. Assistant
 // messages were already started by the turn; only their end is emitted here.
 func (a *Agent) appendMessage(r *Run, m contract.Message) {
+	a.persist(r, m)
 	a.mu.Lock()
 	a.messages = append(a.messages, m)
 	a.mu.Unlock()
@@ -217,6 +225,27 @@ func (a *Agent) appendMessage(r *Run, m contract.Message) {
 	}
 	a.emit(r, &contract.MessageEnd{Message: m})
 }
+
+// persist writes m to the session before it is announced. A failure stops the run with
+// a fatal error; the in-memory conversation and the event stream stay complete and
+// consistent, but the file is missing m and everything after it.
+func (a *Agent) persist(r *Run, m contract.Message) {
+	if a.opts.Session == nil || r.persistErr != nil {
+		return
+	}
+	// Background context: an aborted run must still record its final messages.
+	if _, err := a.opts.Session.Append(context.Background(), &contract.MessageEntry{Message: m}); err != nil {
+		r.persistErr = err
+		a.emit(r, &contract.ErrorEvent{
+			Message: fmt.Sprintf("Writing the session failed (%v); the session file is missing this message and any later ones. The run was stopped.", err),
+			Source:  contract.SourceSession, Code: "session_write", Fatal: true,
+		})
+		r.cancel(errSessionWrite)
+	}
+}
+
+// errSessionWrite is the cancellation cause after a failed session write.
+var errSessionWrite = errors.New("session write failed")
 
 // buildRequest assembles the provider request and applies TransformContext.
 func (a *Agent) buildRequest(ctx context.Context, r *Run, turn int, provider contract.Provider) (*contract.Request, error) {

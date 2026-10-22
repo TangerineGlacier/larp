@@ -12,6 +12,7 @@ import (
 
 	"github.com/sreevatsansridhar/larp/core/contract"
 	"github.com/sreevatsansridhar/larp/core/larptest"
+	"github.com/sreevatsansridhar/larp/core/session"
 )
 
 func TestMain(m *testing.M) { larptest.VerifyNoLeaks(m) }
@@ -163,5 +164,22 @@ func TestImagesOnlyPrompt(t *testing.T) {
 	})
 	if res.EndReason != contract.EndCompleted || len(p.Requests()[0].Messages[0].(*contract.UserMessage).Content) != 1 {
 		t.Errorf("%+v", res)
+	}
+}
+
+func TestRunTaskPersist(t *testing.T) {
+	home := tempDir(t)
+	t.Setenv("LARP_HOME", home)
+	p := larptest.NewMockProvider(larptest.Turn().Text("saved").Build())
+	res := RunTask(context.Background(), contract.TaskOptions{Prompt: "remember me", CWD: tempDir(t), Provider: p, Persist: true})
+	if res.EndReason != contract.EndCompleted || res.SessionID == "" {
+		t.Fatalf("%+v", res)
+	}
+	s, err := session.NewJSONL(home, session.Options{}).Open(context.Background(), res.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msgs, _, _ := s.BuildContext(); len(msgs) != 2 || msgs[1].(*contract.AssistantMessage).Content.Text() != "saved" {
+		t.Errorf("persisted %d messages", len(msgs))
 	}
 }

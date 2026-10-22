@@ -47,6 +47,9 @@ type Options struct {
 	System []contract.SystemPart
 	// Messages seeds the conversation (e.g. when resuming).
 	Messages contract.Messages
+	// Session, when set, receives every message and model change as it happens. Use
+	// FromSession to resume a stored session.
+	Session contract.Session
 	// MaxTurns caps each run; 0 means DefaultMaxTurns.
 	MaxTurns int
 	// MaxOutputTokens and Thinking are sent with every request.
@@ -92,9 +95,11 @@ type Run struct {
 	// more; enqueues already in flight finish their QueueUpdate emit first (emits).
 	finishing bool
 	emits     sync.WaitGroup
-	cancel    context.CancelCauseFunc
-	done      chan struct{}
-	result    RunResult
+	// persistErr is set (by the run goroutine only) when writing to the session failed.
+	persistErr error
+	cancel     context.CancelCauseFunc
+	done       chan struct{}
+	result     RunResult
 }
 
 // RunResult summarizes a finished run.
@@ -154,7 +159,55 @@ func New(opts Options) (*Agent, error) {
 		a.log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	a.bus = event.New(event.WithClock(a.clock))
+	if err := a.recordModel(context.Background()); err != nil {
+		return nil, err
+	}
 	return a, nil
+}
+
+// FromSession resumes a stored session: the agent starts with the session's in-context
+// messages and appends to it from then on. If opts.Provider is nil, the session's last
+// model is opened through the provider registry (contract.OpenProvider).
+func FromSession(ctx context.Context, s contract.Session, opts Options) (*Agent, error) {
+	if s == nil {
+		return nil, errors.New("agent: nil session")
+	}
+	msgs, ref, err := s.BuildContext()
+	if err != nil {
+		return nil, fmt.Errorf("agent: resume session: %w", err)
+	}
+	if opts.Provider == nil {
+		if ref == nil {
+			return nil, errors.New("agent: the session records no model; set Options.Provider")
+		}
+		p, err := contract.OpenProvider(ref.Provider, ref.Model)
+		if err != nil {
+			return nil, fmt.Errorf("agent: resume session: %w", err)
+		}
+		opts.Provider = p
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	opts.Messages, opts.Session = msgs, s
+	return New(opts)
+}
+
+// recordModel appends a model_change entry when the session's current model differs
+// from the provider's.
+func (a *Agent) recordModel(ctx context.Context) error {
+	s := a.opts.Session
+	if s == nil {
+		return nil
+	}
+	info := a.provider.Info()
+	if _, ref, err := s.BuildContext(); err == nil && ref != nil && ref.Provider == info.Provider && ref.Model == info.ID {
+		return nil
+	}
+	if _, err := s.Append(ctx, &contract.ModelChangeEntry{Provider: info.Provider, Model: info.ID}); err != nil {
+		return fmt.Errorf("agent: record model in session: %w", err)
+	}
+	return nil
 }
 
 func randomID(prefix string) string {
@@ -350,7 +403,12 @@ func (a *Agent) SetProvider(p contract.Provider) error {
 	if a.run != nil {
 		return ErrBusy
 	}
+	prev := a.provider
 	a.provider = p
+	if err := a.recordModel(context.Background()); err != nil {
+		a.provider = prev
+		return err
+	}
 	return nil
 }
 

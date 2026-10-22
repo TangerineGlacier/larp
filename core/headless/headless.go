@@ -10,6 +10,7 @@ import (
 	"github.com/sreevatsansridhar/larp/core/contract"
 	"github.com/sreevatsansridhar/larp/core/execenv"
 	"github.com/sreevatsansridhar/larp/core/prompt"
+	"github.com/sreevatsansridhar/larp/core/session"
 	"github.com/sreevatsansridhar/larp/core/tool"
 	"github.com/sreevatsansridhar/larp/core/tool/builtin"
 )
@@ -58,8 +59,20 @@ func RunTask(ctx context.Context, opts contract.TaskOptions) contract.TaskResult
 	if base == "" {
 		base = prompt.Base
 	}
+	var sess contract.Session
+	if opts.Persist {
+		home, err := session.DefaultHome()
+		if err != nil {
+			return fail(err)
+		}
+		sess, err = session.NewJSONL(home, session.Options{}).Create(ctx, contract.CreateOptions{CWD: env.CWD()})
+		if err != nil {
+			return fail(err)
+		}
+		res.SessionID = sess.Header().ID
+	}
 	a, err := agent.New(agent.Options{
-		Provider: opts.Provider, Tools: reg, Env: env, Files: execenv.NewTracker(), CWD: env.CWD(),
+		Provider: opts.Provider, Tools: reg, Env: env, Files: execenv.NewTracker(), CWD: env.CWD(), Session: sess,
 		System: []contract.SystemPart{{ID: "base", Text: base}}, MaxTurns: maxTurns, Logger: opts.Logger,
 	})
 	if err != nil {
@@ -116,8 +129,6 @@ func validate(opts contract.TaskOptions) error {
 		return errors.New("TaskOptions.CWD is required")
 	case opts.Prompt == "" && len(opts.Images) == 0:
 		return errors.New("TaskOptions.Prompt is empty")
-	case opts.Persist:
-		return errors.New("TaskOptions.Persist is not supported yet (sessions land in CORE-038)")
 	case len(opts.Extensions) > 0:
 		return errors.New("TaskOptions.Extensions is not supported yet (extensions land in CORE-045)")
 	}
