@@ -265,8 +265,10 @@ AgentEnd{Reason EndReason; Turns int; Usage Usage; FinalMessage *AssistantMessag
 **Ordering guarantees** (documented in `docs/events.md` and tested):
 
 1. `agent_start` comes first and `agent_end` comes last in every run, including aborted and failed runs.
-2. Per turn: `turn_start` → assistant `message_start` → deltas → `message_end` → `usage` → tool events → tool-result
-   `message_start`/`message_end` pairs (in original call order) → `turn_end`.
+2. Per turn: `turn_start` → user messages (prompt, steering, …) → assistant `message_start` → deltas → `message_end`
+   → `usage` → tool events → tool-result `message_start`/`message_end` pairs (in original call order) → `turn_end`.
+   Every tool call gets exactly one `tool_execution_start` and one `tool_execution_end`, including invalid, blocked
+   and aborted calls.
 3. With parallel tools, `tool_execution_*` events interleave and `tool_execution_end` arrives in completion order.
    Tool-result *messages* are always appended and emitted in original call order.
 4. Every tool call in an appended assistant message has exactly one tool result before `turn_end`. This holds even on

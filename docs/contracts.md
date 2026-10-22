@@ -14,6 +14,7 @@ field-level details. Changes follow the policy in [`SPRINT_PLAN.md` §4](SPRINT_
 | Messages and content blocks | `message.go` | core | everyone |
 | `Provider` and stream events | `provider.go` | model selector | core |
 | Provider registry | `provider.go` | model selector (registers) | binaries, RPC `set_model` |
+| Event stream | `event.go` (+ [events.md](events.md)) | core | TUI, web UI, benchmarks, extensions |
 
 ## Messages
 
