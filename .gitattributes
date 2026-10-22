@@ -1,0 +1,4 @@
+* text=auto eol=lf
+*.go text eol=lf
+# Test fixtures are byte-exact (CRLF, BOM, binary); never normalize them.
+**/testdata/** -text

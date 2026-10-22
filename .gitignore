@@ -1,0 +1,19 @@
+# Build output
+/bin/
+*.exe
+*.test
+*.out
+coverage*.txt
+coverage*.html
+
+# Go workspace sums are machine-local
+go.work.sum
+
+# OS / editor
+.DS_Store
+*.swp
+.idea/
+.vscode/
+
+.env
+.env.*
