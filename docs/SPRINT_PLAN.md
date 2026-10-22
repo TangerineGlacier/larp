@@ -1522,7 +1522,8 @@ Updated at the end of each sprint: done, slipped, re-estimates, velocity.
 | 1 | 25 | 25 (CORE-010…016, 056) | none | Demo green. |
 | 2 | 24 | 24 (CORE-017…023) | none | Demo green (`-scenario files`). |
 | 3 | 21 | 21 (CORE-024…028) | 3 abort-matrix rows deferred to CORE-045 (hooks) | Demo green (`bash`, `abort`, `steer`). |
-| 4 | 25 | – | – | in progress |
+| 4 | 25 | 25 (CORE-029…035) | none | Demo green (`fix-bug`). |
+| 5 | 21 | – | – | in progress |
 
 ### Sprint 0 review (2026-10-22)
 
@@ -1611,3 +1612,24 @@ test-linux`). Windows is cross-compiled and vetted, and its tests run in CI.
 - Background processes started by a command that exits normally keep running, on both OSes (D-039).
 
 **Re-estimates:** none.
+
+### Sprint 4 review (2026-10-23)
+
+**Done:** all 7 tickets. Coverage: textedit 98.5%, ignore 98.1%, tool/builtin about 92%, headless 97%. The edit
+engine was fuzzed for over 15M executions. The ignore matcher is verified against `git check-ignore`. grep and find
+share one suite run against both backends on macOS and Linux.
+
+**Found and fixed:**
+- **BOM handling (fuzzer, 2 bugs).** U+FEFF in the middle of a file was stripped from `oldText`, and a stripped
+  BOM changed which text matched.
+- **Test oracle (fuzzer).** The inverse check ignored overlapping occurrences.
+- **Infinite loop (refactor).** The new `findAll` ran before the empty-pattern guard. Caught by the test timeout.
+- **Hint wording.** Mixed-indent hints reported a width instead of the indentation kind.
+- **ripgrep `--glob`.** It overrides ignore files, so the glob is now applied as a result filter (D-043).
+- **gitignore `dir/**`.** It matched the directory itself. Caught by the comparison with git.
+
+**Changes vs. plan:**
+- The gitignore matcher is our own package rather than a library (spike outcome, D-043).
+- `RunTask` rejects `Persist` and `Extensions` explicitly until CORE-038 and CORE-045.
+
+**Re-estimates:** none. The benchmark teammate can integrate with `headless.RunTask` now.

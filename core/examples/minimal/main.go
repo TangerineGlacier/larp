@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -107,6 +108,29 @@ var scenarios = map[string]scenario{
 			if s, ok := e.(*contract.ToolExecutionStart); ok && strings.Contains(string(s.Args), "step one") {
 				_, _, _ = a.Steer(context.Background(), contract.Blocks{&contract.TextBlock{Text: "Also print step two."}})
 			}
+		},
+	},
+	"fix-bug": {
+		about:  "fix a failing Go test end to end: read, edit, run go test",
+		prompt: "TestAdd fails. Fix it.",
+		setup: func(dir string) (contract.Provider, []contract.Tool, error) {
+			files := map[string]string{
+				"go.mod":       "module example.com/mathx\n\ngo 1.21\n",
+				"math.go":      "package mathx\n\n// Add returns a + b.\nfunc Add(a, b int) int {\n\treturn a\n}\n",
+				"math_test.go": "package mathx\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {\n\tif got := Add(2, 3); got != 5 {\n\t\tt.Fatalf(\"Add(2, 3) = %d, want 5\", got)\n\t}\n}\n",
+			}
+			for name, content := range files {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+					return nil, nil, err
+				}
+			}
+			p := larptest.NewMockProvider(
+				larptest.Turn().ToolCall("read", `{"path":"math.go"}`).ToolCall("read", `{"path":"math_test.go"}`).Build(),
+				larptest.Turn().Text("Add ignores b.").ToolCall("edit", `{"path":"math.go","edits":[{"oldText":"\treturn a\n","newText":"\treturn a + b\n"}]}`).Build(),
+				larptest.Turn().ToolCall("bash", `{"command":"go test ./...","timeoutSec":300}`).Build(),
+				larptest.Turn().Text("Fixed: Add now returns a + b, and go test passes.").Build(),
+			)
+			return p, builtin.All(builtin.Options{}), nil
 		},
 	},
 	"files": {
