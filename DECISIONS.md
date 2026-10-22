@@ -230,7 +230,7 @@ the whitespace hint. Measured cost: about 30 ms for a 10k-line file.
 | Module | Used in | Justification |
 |---|---|---|
 | `github.com/santhosh-tekuri/jsonschema/v6` | `tool` | Full JSON Schema validation with precise error locations |
-| `github.com/aymanbagabas/go-udiff` | `tool/builtin` | Unified diffs. No dependencies. Maintained by a Charm developer. |
+| `github.com/aymanbagabas/go-udiff` | `tool/builtin` | Unified diffs (edit/write `Details.diff`, capped at 64 KB). No dependencies. Maintained by a Charm developer. |
 | `github.com/bmatcuk/doublestar/v4` | `tool/builtin` | `**` globs. No dependencies. |
 | gitignore matcher | `tool/builtin` | Chosen in the CORE-032 spike |
 | `golang.org/x/sys` | `execenv` | Windows Job Objects |

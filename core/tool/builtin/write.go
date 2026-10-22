@@ -83,6 +83,10 @@ func runWrite(ctx context.Context, p writeParams, tc *contract.ToolContext, opts
 		}
 	}
 	data := []byte(p.Content)
+	var previous []byte
+	if st != nil && st.Size <= editMaxBytes {
+		previous, _ = tc.Env.ReadFile(ctx, t.abs) // only for the diff; a failure just omits it
+	}
 	if err := tc.Env.WriteFile(ctx, t.abs, data, contract.WriteOptions{Atomic: true, MkdirAll: true}); err != nil {
 		return tool.Fail(fmt.Sprintf("Cannot write %s: %v", t.show, err)), nil
 	}
@@ -95,7 +99,11 @@ func runWrite(ctx context.Context, p writeParams, tc *contract.ToolContext, opts
 		verb = "Created"
 	}
 	res := tool.Text(fmt.Sprintf("%s %s: %d bytes, %d lines.", verb, t.show, len(data), lines))
-	return tool.WithDetails(res, WriteDetails{Path: t.show, Bytes: len(data), Lines: lines, Created: created}), nil
+	details := WriteDetails{Path: t.show, Bytes: len(data), Lines: lines, Created: created}
+	if previous != nil {
+		details.Diff, _ = unifiedDiff(t.show, previous, data)
+	}
+	return tool.WithDetails(res, details), nil
 }
 
 // freshnessError returns a model-facing reason to refuse changing an existing file, or "".
