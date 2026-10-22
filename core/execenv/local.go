@@ -290,11 +290,3 @@ type tempFile struct{ *os.File }
 
 // Path implements contract.TempFile.
 func (t tempFile) Path() string { return t.Name() }
-
-// Exec implements contract.ExecEnv. Process execution lands in CORE-024.
-func (l *Local) Exec(ctx context.Context, _ contract.ExecSpec, _ contract.ExecOptions) (contract.ExecResult, error) {
-	if err := ctx.Err(); err != nil {
-		return contract.ExecResult{}, err
-	}
-	return contract.ExecResult{}, errors.New("execenv: Exec is not implemented yet (CORE-024)")
-}

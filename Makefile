@@ -9,7 +9,7 @@ export PATH := $(shell cd $(CORE) && go env GOROOT)/bin:$(PATH)
 LINT        := $(CURDIR)/bin/golangci-lint
 LINT_SRC    := tools/go.mod tools/go.sum
 
-.PHONY: build vet lint fmt fmt-check test cover check run-example clean
+.PHONY: build vet lint fmt fmt-check test test-linux cover check run-example clean
 
 $(LINT): $(LINT_SRC)
 	cd tools && GOWORK=off go build -o $(LINT) github.com/golangci/golangci-lint/v2/cmd/golangci-lint
@@ -32,6 +32,10 @@ fmt-check: $(LINT)
 
 test:
 	cd $(CORE) && go test -race ./...
+
+## test-linux: run the suite on Linux in Docker (golang image), e.g. from a Mac.
+test-linux:
+	docker run --rm -v "$(CURDIR)":/src -w /src/core golang:1.26 go test -race ./...
 
 cover:
 	cd $(CORE) && go test -race -covermode=atomic -coverprofile=coverage.txt ./... && \

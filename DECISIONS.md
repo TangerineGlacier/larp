@@ -184,6 +184,20 @@ The ticket named the second `RequireReadBeforeOverwrite` (default true). A Go bo
 unsafe choice would be a trap, so the option is phrased the other way round: its zero value (false) is the safe
 default.
 
+### D-039 Exec kill semantics (CORE-024)
+- **Unix:** the child leads a new process group. Cancel or timeout sends SIGTERM to the group. If the shell hasn't
+  exited after 2 s, it gets SIGKILL. Then `Exec` polls `kill(-pgid, 0)` until no group member is alive, and kills
+  again if needed. So no process of a cancelled tree survives `Exec`, even ones that trap SIGTERM.
+- **Windows:** the child is assigned to a Job Object, and cancel calls `TerminateJobObject`. Kill-on-close isn't
+  used, so normal-exit behaviour matches Unix.
+- **Background processes:** if a command exits normally while a background grandchild still runs (`npm run dev &`),
+  the grandchild is left running. `cmd.WaitDelay` (500 ms) stops its open stdout from blocking `Exec`.
+- **Known gap (Windows):** the process is assigned to the job right after it starts, so a grandchild spawned in
+  the first microseconds could escape. Shells take milliseconds to start. Closing the gap needs `CREATE_SUSPENDED` +
+  resume, which `os/exec` doesn't expose. Revisit in CORE-048.
+- **Verification:** macOS natively. Linux via `make test-linux` (Docker), which caught a dash `printf`
+  portability bug in a test. The Windows code is cross-compiled and vetted here; its tests run only in CI.
+
 ## Dependencies
 
 | Module | Used in | Justification |
