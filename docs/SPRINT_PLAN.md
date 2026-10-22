@@ -1523,7 +1523,8 @@ Updated at the end of each sprint: done, slipped, re-estimates, velocity.
 | 2 | 24 | 24 (CORE-017…023) | none | Demo green (`-scenario files`). |
 | 3 | 21 | 21 (CORE-024…028) | 3 abort-matrix rows deferred to CORE-045 (hooks) | Demo green (`bash`, `abort`, `steer`). |
 | 4 | 25 | 25 (CORE-029…035) | none | Demo green (`fix-bug`). |
-| 5 | 21 | – | – | in progress |
+| 5 | 21 | 21 (CORE-036…040) | none | Demo: `larp-rpc --mock`, conformance suite. |
+| 6 | 20 | – | – | in progress |
 
 ### Sprint 0 review (2026-10-22)
 
@@ -1633,3 +1634,25 @@ share one suite run against both backends on macOS and Linux.
 - `RunTask` rejects `Persist` and `Extensions` explicitly until CORE-038 and CORE-045.
 
 **Re-estimates:** none. The benchmark teammate can integrate with `headless.RunTask` now.
+
+### Sprint 5 review (2026-10-23)
+
+**Done:** all 5 tickets. Sessions persist as JSONL (resume, branch, fork, list). The engine is driven over RPC by
+the real `larp-rpc` binary in a language-neutral conformance suite. `RunTask` gained `Persist`.
+
+**Found and fixed along the way:**
+- **Slow session open.** A ~50 MB session took 3.1 s against a 2 s budget. Profiling showed allocation churn from
+  nested union decoding, so messages and blocks now decode in one pass. A differential fuzz test keeps the fast and
+  typed decoders in agreement.
+- **Panic in `rpc.stop`.** It unlocked a mutex the shutdown path didn't hold. Found by review before the first run.
+- **Non-repeatable tests.** Tests registering a provider panicked under `-count>1`, which CI's weekly `-count=20`
+  job would have hit. All now use `sync.Once`.
+- **Process slip.** One commit (CORE-040) was made with a lint failure because the command chain wasn't gated. It
+  was amended, and commits are now `&&`-gated on `make check` and `make test`.
+
+**Changes vs. plan:**
+- CORE-036/037 were committed together, as they share one implementation.
+- `compact` over RPC answers `unsupported` until CORE-042.
+
+**Re-estimates:** none. The web-UI teammate can drive the engine over `larp-rpc` now, and the TUI teammate can build
+a session picker from `list_sessions`/`resume_session`.
