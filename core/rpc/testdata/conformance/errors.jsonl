@@ -1,0 +1,14 @@
+{"sendRaw": "{this is not json"}
+{"expect": {"id": "", "ok": false, "error": {"code": "parse_error"}}}
+{"sendRaw": "{\"id\":\"c1\",\"type\":\"get_state\"}\r"}
+{"expect": {"id": "c1", "ok": true}}
+{"send": {"id": "2", "type": "teleport"}}
+{"expect": {"id": "2", "ok": false, "error": {"code": "unknown_command"}}}
+{"send": {"id": "3", "type": "prompt", "content": ""}}
+{"expect": {"id": "3", "ok": false, "error": {"code": "invalid_params"}}}
+{"send": {"id": "4", "type": "prompt", "content": [{"type": "text", "text": "blocks work too"}]}}
+{"expect": {"id": "4", "ok": true}}
+{"until": {"type": "agent_end", "reason": "completed"}}
+{"send": {"id": "5", "type": "shutdown"}}
+{"expect": {"id": "5", "ok": true}}
+{"exit": true}

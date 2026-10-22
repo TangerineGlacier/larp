@@ -1,0 +1,20 @@
+{"send": {"id": "1", "type": "prompt", "content": "one"}}
+{"until": {"type": "agent_end"}}
+{"send": {"id": "2", "type": "prompt", "content": "two"}}
+{"until": {"type": "agent_end"}}
+{"send": {"id": "3", "type": "list_sessions"}}
+{"expect": {"id": "3", "ok": true}}
+{"send": {"id": "4", "type": "new_session"}}
+{"expect": {"id": "4", "ok": true}}
+{"send": {"id": "5", "type": "get_state"}}
+{"expect": {"id": "5", "ok": true, "data": {"messageCount": 0}}}
+{"send": {"id": "6", "type": "resume_session", "sessionId": "does-not-exist"}}
+{"expect": {"id": "6", "ok": false, "error": {"code": "not_found"}}}
+{"send": {"id": "7", "type": "branch", "entryId": "nope"}}
+{"expect": {"id": "7", "ok": false, "error": {"code": "not_found"}}}
+{"send": {"id": "8", "type": "fork", "entryId": "nope"}}
+{"expect": {"id": "8", "ok": false, "error": {"code": "not_found"}}}
+{"send": {"id": "9", "type": "set_model", "model": "nobody/nothing"}}
+{"expect": {"id": "9", "ok": false, "error": {"code": "unsupported"}}}
+{"send": {"id": "10", "type": "compact"}}
+{"expect": {"id": "10", "command": "compact"}}

@@ -1,0 +1,7 @@
+{"send": {"id": "1", "type": "prompt", "content": "do the thing"}}
+{"expect": {"id": "1", "ok": true}}
+{"until": {"type": "text_delta"}}
+{"send": {"id": "2", "type": "steer", "content": "also update the docs"}}
+{"expect": {"id": "2", "ok": true, "data": {"disposition": "queued"}}}
+{"until": {"type": "message_end", "message": {"role": "user", "origin": "steer"}}}
+{"until": {"type": "agent_end", "reason": "completed", "turns": 2}}
