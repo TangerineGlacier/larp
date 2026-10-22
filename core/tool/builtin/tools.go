@@ -4,7 +4,7 @@ import "github.com/sreevatsansridhar/larp/core/contract"
 
 // All returns the built-in tools in their canonical order.
 func All(opts Options) []contract.Tool {
-	return []contract.Tool{Read(), Write(opts), Ls()}
+	return []contract.Tool{Read(), Write(opts), Bash(), Ls()}
 }
 
 // ReadOnly returns the built-in tools that never modify anything.

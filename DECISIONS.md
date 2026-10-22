@@ -198,6 +198,12 @@ default.
 - **Verification:** macOS natively. Linux via `make test-linux` (Docker), which caught a dash `printf`
   portability bug in a test. The Windows code is cross-compiled and vetted here; its tests run only in CI.
 
+### D-040 bash keeps stdout and stderr as separate streams (CORE-025)
+They are separate pipes, so the order of stdout lines relative to stderr lines in the model-facing text is
+best-effort. Merging them into one pipe (`2>&1`) would preserve the order, but UIs could no longer tell the streams
+apart (`ToolUpdate.Stream`). Commands get `PAGER=cat`, `GIT_PAGER=cat` and `GIT_TERMINAL_PROMPT=0`, so they never
+block on a pager or a credential prompt. A killed process reports `exitCode: null`.
+
 ## Dependencies
 
 | Module | Used in | Justification |

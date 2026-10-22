@@ -1,0 +1,284 @@
+package builtin
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/sreevatsansridhar/larp/core/execenv"
+)
+
+func needShell(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" && strings.EqualFold(execenv.Shell(), "cmd.exe") {
+		t.Skip("bash tool tests need a POSIX shell (Git Bash) on Windows")
+	}
+}
+
+func bashArgs(cmd string, extra string) string { return `{"command":` + mustJSON(cmd) + extra + `}` }
+
+// countTo prints 1..n, one per line. awk is portable; BSD seq prints large numbers as 1e+06.
+func countTo(n int) string {
+	return fmt.Sprintf(`awk 'BEGIN { for (i = 1; i <= %d; i++) print i }'`, n)
+}
+
+func TestBashOutputAndExitCode(t *testing.T) {
+	needShell(t)
+	te := newEnv(t)
+	// stdout and stderr are separate pipes, so their relative order is not guaranteed.
+	res := te.call(Bash(), bashArgs("echo out; echo err >&2", ""))
+	if text := res.Content.Text(); res.IsError || !strings.HasSuffix(text, "\n\n[exit code: 0]") ||
+		!strings.Contains(text, "out\n") || !strings.Contains(text, "err\n") {
+		t.Errorf("%q", text)
+	}
+	d := details[BashDetails](t, res)
+	if d.ExitCode == nil || *d.ExitCode != 0 || d.Truncated || d.TimedOut || d.FullOutputPath != "" {
+		t.Errorf("details %+v", d)
+	}
+	fail := te.call(Bash(), bashArgs("echo nope; exit 3", ""))
+	if !fail.IsError || !strings.HasSuffix(fail.Content.Text(), "[exit code: 3]") || *details[BashDetails](t, fail).ExitCode != 3 {
+		t.Errorf("non-zero exit: %q", fail.Content.Text())
+	}
+	quiet := te.call(Bash(), bashArgs("true", ""))
+	if quiet.Content.Text() != "(no output)\n\n[exit code: 0]" {
+		t.Errorf("no output: %q", quiet.Content.Text())
+	}
+}
+
+func TestBashRunsInCWDWithNonInteractiveEnv(t *testing.T) {
+	needShell(t)
+	te := newEnv(t)
+	te.write("marker.txt", "x")
+	res := te.call(Bash(), bashArgs(`ls; echo "$PAGER $GIT_PAGER $GIT_TERMINAL_PROMPT"`, ""))
+	if !strings.Contains(res.Content.Text(), "marker.txt") || !strings.Contains(res.Content.Text(), "cat cat 0") {
+		t.Errorf("%q", res.Content.Text())
+	}
+}
+
+func TestBashStreamsCoalescedUpdates(t *testing.T) {
+	needShell(t)
+	te := newEnv(t)
+	start := time.Now()
+	res := te.call(Bash(), bashArgs(`for i in 1 2 3 4 5; do echo line$i; echo err$i >&2; sleep 0.12; done`, ""))
+	elapsed := time.Since(start)
+	if res.IsError {
+		t.Fatal(res.Content.Text())
+	}
+	var out, errOut strings.Builder
+	for _, u := range te.updates {
+		if u.Kind != contract.UpdateOutput {
+			t.Errorf("update kind %s", u.Kind)
+		}
+		if u.Stream == "stdout" {
+			out.WriteString(u.Chunk)
+		} else {
+			errOut.WriteString(u.Chunk)
+		}
+	}
+	if out.String() != "line1\nline2\nline3\nline4\nline5\n" || errOut.String() != "err1\nerr2\nerr3\nerr4\nerr5\n" {
+		t.Errorf("streamed stdout %q stderr %q", out.String(), errOut.String())
+	}
+	if len(te.updates) < 4 {
+		t.Errorf("only %d updates: output was not streamed", len(te.updates))
+	}
+	// At most two updates per 100ms tick, plus a final flush.
+	if limit := int(elapsed/bashUpdateEvery)*2 + 2; len(te.updates) > limit {
+		t.Errorf("%d updates in %s exceeds the ~20/s cap (%d)", len(te.updates), elapsed, limit)
+	}
+}
+
+func TestBashTimeout(t *testing.T) {
+	needShell(t)
+	te := newEnv(t)
+	start := time.Now()
+	res := te.call(Bash(), bashArgs("echo started; sleep 30", `,"timeoutSec":1`))
+	if !res.IsError || !strings.Contains(res.Content.Text(), "started") || !strings.HasSuffix(res.Content.Text(), "Command timed out after 1s and was killed.") {
+		t.Errorf("%q", res.Content.Text())
+	}
+	d := details[BashDetails](t, res)
+	if !d.TimedOut || d.ExitCode != nil || time.Since(start) > 10*time.Second {
+		t.Errorf("details %+v after %s", d, time.Since(start))
+	}
+	raw, _ := json.Marshal(d)
+	if !strings.Contains(string(raw), `"exitCode":null`) {
+		t.Errorf("killed process must report exitCode null: %s", raw)
+	}
+}
+
+func TestBashAbort(t *testing.T) {
+	needShell(t)
+	te := newEnv(t)
+	ctx, cancel := context.WithCancel(bg)
+	te.tc.Update = func(u contract.ToolUpdate) {
+		if strings.Contains(u.Chunk, "ready") {
+			cancel()
+		}
+	}
+	res, err := Bash().Execute(ctx, json.RawMessage(bashArgs("echo ready; sleep 30", "")), te.tc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.IsError || !strings.HasSuffix(res.Content.Text(), "Command aborted.") || !strings.Contains(res.Content.Text(), "ready") {
+		t.Errorf("%q", res.Content.Text())
+	}
+	if d := details[BashDetails](t, res); !d.Aborted || d.ExitCode != nil {
+		t.Errorf("details %+v", d)
+	}
+}
+
+func TestBashTimeoutValidation(t *testing.T) {
+	te := newEnv(t)
+	for _, extra := range []string{`,"timeoutSec":0`, `,"timeoutSec":601`, `,"timeoutSec":1.5`} {
+		if res := te.call(Bash(), bashArgs("true", extra)); !res.IsError || !strings.Contains(res.Content.Text(), "timeoutSec") {
+			t.Errorf("%s accepted: %q", extra, res.Content.Text())
+		}
+	}
+	if res := te.call(Bash(), `{"command":""}`); !res.IsError {
+		t.Error("empty command accepted")
+	}
+}
+
+func TestBashTruncatesAndSavesFullOutput(t *testing.T) {
+	needShell(t)
+	te := newEnv(t)
+	res := te.call(Bash(), bashArgs(countTo(5000), ""))
+	text := res.Content.Text()
+	d := details[BashDetails](t, res)
+	if res.IsError || !d.Truncated || d.FullOutputPath == "" {
+		t.Fatalf("details %+v", d)
+	}
+	defer os.Remove(d.FullOutputPath)
+	if !strings.HasPrefix(text, "1\n2\n3\n") || !strings.Contains(text, "\n200\n") || strings.Contains(text, "\n201\n") {
+		t.Errorf("head wrong: %q", text[:40])
+	}
+	if !strings.Contains(text, "\n3201\n") || strings.Contains(text, "\n3200\n") || !strings.Contains(text, "5000\n\n[exit code: 0]") {
+		t.Error("tail wrong")
+	}
+	if !strings.Contains(text, "[... 3000 lines omitted (5000 lines, 23893 bytes in total); full output saved to "+d.FullOutputPath) {
+		t.Errorf("note missing in:\n%s", text)
+	}
+	full, err := os.ReadFile(d.FullOutputPath)
+	if err != nil || bytes.Count(full, []byte("\n")) != 5000 {
+		t.Errorf("full output file: %d lines, %v", bytes.Count(full, []byte("\n")), err)
+	}
+	if len(text) > 52*1024 {
+		t.Errorf("result is %d bytes", len(text))
+	}
+}
+
+func TestBashMillionLines(t *testing.T) {
+	needShell(t)
+	if testing.Short() {
+		t.Skip("large output")
+	}
+	te := newEnv(t)
+	start := time.Now()
+	res := te.call(Bash(), bashArgs(countTo(1000000), ""))
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("took %s", d)
+	}
+	d := details[BashDetails](t, res)
+	defer os.Remove(d.FullOutputPath)
+	text := res.Content.Text()
+	if !d.Truncated || !strings.HasPrefix(text, "1\n2\n") || !strings.Contains(text, "999999\n1000000\n\n[exit code: 0]") ||
+		!strings.Contains(text, "1000000 lines, 6888896 bytes in total") {
+		t.Errorf("text head %q tail %q", text[:20], text[len(text)-60:])
+	}
+	if !strings.Contains(text, fmt.Sprintf("[... %d lines omitted", 1000000-bashHeadLines-bashTailLines)) {
+		t.Error("omitted count wrong")
+	}
+	full, _ := os.ReadFile(d.FullOutputPath)
+	if bytes.Count(full, []byte("\n")) != 1000000 {
+		t.Errorf("full file has %d lines", bytes.Count(full, []byte("\n")))
+	}
+}
+
+func TestCaptureMemoryIsBounded(t *testing.T) {
+	te := newEnv(t)
+	c := &capture{ctx: bg, env: te.tc.Env}
+	chunk := bytes.Repeat([]byte("0123456789abcdef\n"), 1000) // 17 KB
+	for range 600 {                                           // ~10 MB
+		c.write(chunk)
+	}
+	if c.all != nil || len(c.head) > bashHeadKeep || len(c.tail) > 2*bashTailKeep || c.spill == nil {
+		t.Errorf("all=%d head=%d tail=%d spill=%v", len(c.all), len(c.head), len(c.tail), c.spill)
+	}
+	_, truncated, path := c.render(bg)
+	defer os.Remove(path)
+	if fi, err := os.Stat(path); !truncated || err != nil || fi.Size() != int64(600*len(chunk)) {
+		t.Errorf("spill file %v %v", fi, err)
+	}
+	c.write(nil) // no-op
+}
+
+// brokenEnv fails selected ExecEnv operations.
+type brokenEnv struct {
+	contract.ExecEnv
+	execErr, tempErr error
+}
+
+func (b brokenEnv) Exec(ctx context.Context, s contract.ExecSpec, o contract.ExecOptions) (contract.ExecResult, error) {
+	if b.execErr != nil {
+		return contract.ExecResult{}, b.execErr
+	}
+	return b.ExecEnv.Exec(ctx, s, o)
+}
+
+func (b brokenEnv) CreateTemp(ctx context.Context, p string) (contract.TempFile, error) {
+	if b.tempErr != nil {
+		return nil, b.tempErr
+	}
+	return b.ExecEnv.CreateTemp(ctx, p)
+}
+
+func TestBashEnvFailures(t *testing.T) {
+	needShell(t)
+	te := newEnv(t)
+	te.tc.Env = brokenEnv{ExecEnv: te.tc.Env, execErr: errors.New("no shell here")}
+	if res := te.call(Bash(), bashArgs("true", "")); !res.IsError || !strings.Contains(res.Content.Text(), "Cannot run the command: no shell here") {
+		t.Errorf("%q", res.Content.Text())
+	}
+	te2 := newEnv(t)
+	te2.tc.Env = brokenEnv{ExecEnv: te2.tc.Env, tempErr: errors.New("disk full")}
+	res := te2.call(Bash(), bashArgs(countTo(5000), ""))
+	if !strings.Contains(res.Content.Text(), "the full output could not be saved: disk full") || details[BashDetails](t, res).FullOutputPath != "" {
+		t.Errorf("%q", res.Content.Text()[:300])
+	}
+	te3 := newEnv(t)
+	te3.tc.Env = nil
+	if res := te3.call(Bash(), bashArgs("true", "")); !res.IsError {
+		t.Error("no env accepted")
+	}
+}
+
+func TestBashInvalidUTF8OutputIsSanitizedInUpdates(t *testing.T) {
+	needShell(t)
+	te := newEnv(t)
+	te.call(Bash(), bashArgs(`printf 'ok\377\376\n'`, ""))
+	for _, u := range te.updates {
+		if !utf8.ValidString(u.Chunk) {
+			t.Errorf("invalid chunk %q", u.Chunk)
+		}
+	}
+}
+
+func TestBashConcurrencyAndNoUpdateFunc(t *testing.T) {
+	if c := Bash().Concurrency(json.RawMessage(`{"command":"x"}`), nil); c.Mode != contract.ConcurrencyExclusive {
+		t.Errorf("%+v", c)
+	}
+	needShell(t)
+	te := newEnv(t)
+	te.tc.Update = nil
+	if res := te.call(Bash(), bashArgs("echo hi", "")); res.IsError {
+		t.Error(res.Content.Text())
+	}
+}
