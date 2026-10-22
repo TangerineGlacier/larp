@@ -1519,7 +1519,8 @@ Updated at the end of each sprint: done, slipped, re-estimates, velocity.
 | Sprint | Planned | Done | Slipped | Notes |
 |---|---|---|---|---|
 | 0 | 30 | 30 (CORE-001…009) | none in code; external items pending (below) | Demo green. Velocity on target. |
-| 1 | 25 | – | – | in progress |
+| 1 | 25 | 25 (CORE-010…016, 056) | none | Demo green. |
+| 2 | 24 | – | – | in progress |
 
 ### Sprint 0 review (2026-10-22)
 
@@ -1543,3 +1544,23 @@ covercheck 88.9%.
 - Added `larptest.CheckEventOrder` and doc-example tests (not in the plan; they make later golden tests cheaper).
 
 **Re-estimates:** no change for Sprints 1–7.
+
+### Sprint 1 review (2026-10-22)
+
+**Done:** all 8 tickets. Coverage: agent 97.5%, event 98.7%, tool 98.7%, teabridge 97.9%.
+
+**Bugs found and fixed by the test discipline:**
+- **Abort misreported (assembler).** A `select` race reported a cancelled stream as a provider protocol
+  violation. Found with `-count` stress runs, then fixed and verified 200 times.
+- **Unclosed blocks (assembler).** Blocks never closed before `done` are now treated as protocol violations. The
+  mock's "bad index" exposed the gap.
+- **Invalid tool content (loop).** Tools returning non-text/image content are now rejected at the boundary.
+  Otherwise they would have produced undecodable messages.
+- **Events are shared.** Events are shared pointers between consumers. This is now documented as read-only, and
+  `teabridge` builds new merged events instead of mutating.
+
+**Changes vs. plan:**
+- CORE-011 and CORE-012 were committed together, as were CORE-014 and CORE-015 (the code is one unit).
+- `tool.Fail` replaces the planned printf-style `Errorf` (D-036).
+
+**Re-estimates:** none. The TUI teammate can start on `teabridge` + `examples/tea` now.
