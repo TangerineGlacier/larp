@@ -139,6 +139,15 @@ depguard can't check transitive dependencies or layer ranks, and its failures ca
 `internal/archtest` checks the layers, `contract` importing only the stdlib, tools not touching the OS, no Charm in
 engine packages (transitively), and no `any` in exported APIs. Each rule has fixture tests proving it fires.
 
+### D-031 Provider stream events are named `Stream*` (CORE-005)
+ARCHITECTURE drafts called them `*StartEvent` … `*ErrorEvent`, which clashes with the agent's `ErrorEvent`. They are
+`StreamStart`, `StreamTextDelta`, …, `StreamDone`, `StreamError`. They encode as JSON only through
+`MarshalProviderEvent`/`UnmarshalProviderEvent` (used by MockProvider scripts and the recorder).
+
+### D-032 The provider registry lives in `contract` (CORE-005)
+It is the one piece of runtime state in `contract`: a mutex-guarded map, standard library only. Keeping it next to
+`Provider` means provider packages import a single package, and the module needs no extra teammate-facing package.
+
 ## Dependencies
 
 | Module | Used in | Justification |

@@ -212,14 +212,14 @@ type ProviderError struct {
     Status    int
 }
 
-// ProviderEvent is one of: *StartEvent, *TextDeltaEvent, *ThinkingDeltaEvent, *ToolCallStartEvent,
-// *ToolCallArgsDeltaEvent, *BlockEndEvent, *UsageEvent, *RetryEvent, *DoneEvent, *ErrorEvent.
+// ProviderEvent is one of: *StreamStart, *StreamTextDelta, *StreamThinkingDelta, *StreamToolCallStart,
+// *StreamToolCallArgsDelta, *StreamBlockEnd, *StreamUsage, *StreamRetry, *StreamDone, *StreamError.
 // Index is the content-block index within the assistant message being built.
 type ProviderEvent interface{ isProviderEvent() }
 
 type Provider interface {
     Info() ModelInfo
-    // Stream sends exactly one terminal *DoneEvent or *ErrorEvent and then closes the channel. It must not panic
+    // Stream sends exactly one terminal *StreamDone or *StreamError and then closes the channel. It must not panic
     // for request or model failures. When ctx is cancelled it must stop sending and close the channel promptly.
     Stream(ctx context.Context, req *Request) <-chan ProviderEvent
 }
