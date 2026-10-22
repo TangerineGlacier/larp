@@ -1,0 +1,77 @@
+version: "2"
+
+run:
+  go: "1.26"
+  tests: true
+
+linters:
+  default: none
+  enable:
+    - bodyclose
+    - depguard
+    - errcheck
+    - errorlint
+    - gocritic
+    - govet
+    - ineffassign
+    - misspell
+    - revive
+    - staticcheck
+    - unconvert
+    - unused
+  settings:
+    revive:
+      rules:
+        - name: exported
+          arguments:
+            - checkPrivateReceivers
+        - name: package-comments
+    errcheck:
+      exclude-functions:
+        - (io.Closer).Close
+    govet:
+      enable:
+        - nilness
+    # depguard gives editor-time feedback. The authoritative, tested layering rules live in
+    # core/internal/archtest (ARCHITECTURE §2), which also checks transitive dependencies.
+    depguard:
+      rules:
+        contract-stdlib-only:
+          list-mode: strict
+          files:
+            - "**/core/contract/*.go"
+            - "!$test"
+          allow:
+            - $gostd
+        tools-no-os:
+          files:
+            - "**/core/tool/**/*.go"
+            - "!$test"
+          deny:
+            - pkg: "os"
+              desc: "tools reach the filesystem only through contract.ExecEnv"
+            - pkg: "os/exec"
+              desc: "tools run processes only through contract.ExecEnv"
+            - pkg: "syscall"
+              desc: "tools must stay OS-independent; use contract.ExecEnv"
+        engine-no-charm:
+          files:
+            - "$all"
+            - "!**/core/teabridge/**"
+            - "!**/core/cmd/**"
+            - "!**/core/examples/**"
+          deny:
+            - pkg: "charm.land"
+              desc: "only teabridge, cmd and examples may import Charm (D-024)"
+  exclusions:
+    presets:
+      - std-error-handling
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/sreevatsansridhar/larp

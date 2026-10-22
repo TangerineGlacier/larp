@@ -112,6 +112,33 @@ only in `examples/` and `cmd/`. A headless benchmark build pulls in no UI code. 
 `charm.land/bubbletea/v2` requires Go 1.26. `go 1.26.0` in `go.mod`, with `GOTOOLCHAIN=auto` for older local Go. CI
 tests 1.26 and stable.
 
+## Sprint 0
+
+### D-026 Layer table corrected: agent sits above session/prompt/compaction/extension (CORE-002)
+The Phase 0 diagram put `session`, `prompt`, `compaction` and `extension` above `agent`. But `agent` calls all of
+them: it estimates and compacts, builds the prompt, and runs hooks. They depend only on `contract`. The enforced
+table in `internal/archtest` (ARCHITECTURE §2) is the source of truth.
+
+### D-027 golangci-lint pinned in a separate `tools` module, outside `go.work` (CORE-002)
+The system golangci-lint was built with Go 1.25 and can't lint Go 1.26 code. Pinning it with `go get -tool` in
+`core/go.mod` would add the linter's ~200 dependencies to core's module graph. Adding `tools` to `go.work` would let
+workspace MVS raise core's dependency versions (e.g. `x/text`) during development and tests. So `tools/go.mod` is
+built with `GOWORK=off` into `bin/`.
+
+### D-028 govet `shadow` disabled (CORE-002)
+It flags the idiomatic `if err := f(); err != nil` pattern everywhere. Real shadowing bugs are covered by
+`ineffassign`, `staticcheck` and review.
+
+### D-029 Makefile puts the selected toolchain first on PATH (CORE-002)
+With `GOTOOLCHAIN=auto` and an older system Go, `go test -cover` on test-less packages spawns the system `go` and
+fails with a toolchain version mismatch. The Makefile exports `$(go env GOROOT)/bin` first. CI installs the exact
+version, so it is unaffected.
+
+### D-030 Architecture rules are tested in Go, not only linted (CORE-002)
+depguard can't check transitive dependencies or layer ranks, and its failures can't be asserted in `go test`.
+`internal/archtest` checks the layers, `contract` importing only the stdlib, tools not touching the OS, no Charm in
+engine packages (transitively), and no `any` in exported APIs. Each rule has fixture tests proving it fires.
+
 ## Dependencies
 
 | Module | Used in | Justification |
@@ -126,4 +153,5 @@ tests 1.26 and stable.
 | `charm.land/lipgloss/v2` | `examples`, `cmd` | Styled output |
 | `charm.land/log/v2` | `examples`, `cmd` | `slog.Handler` for the binaries |
 | `charm.land/fang/v2`, `github.com/spf13/cobra` | `cmd/larp-rpc` | CLI with Charm styling |
-| `github.com/google/go-cmp`, `go.uber.org/goleak` | tests | Diffs, goroutine leak detection |
+| `github.com/google/go-cmp`, `go.uber.org/goleak` | tests, `larptest` | Diffs, goroutine leak detection (`larptest.VerifyNoLeaks`) |
+| `github.com/golangci/golangci-lint/v2` | `tools/` only | Pinned linter (D-027), never a dependency of `core` |

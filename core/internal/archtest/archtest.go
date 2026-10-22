@@ -1,0 +1,283 @@
+// Package archtest enforces the architecture rules from docs/ARCHITECTURE.md §2:
+// the package layering, the OS-access rule for tools, the Charm-at-the-edges rule,
+// and the ban on any/interface{} as a value type in exported APIs.
+//
+// The rules are pure functions over package metadata and parsed source so they can be
+// tested against fixtures; archtest_test.go applies them to the real module.
+package archtest
+
+import (
+	"fmt"
+	"go/ast"
+	"go/token"
+	"slices"
+	"strings"
+)
+
+// Module is the import path of the core module.
+const Module = "github.com/sreevatsansridhar/larp/core"
+
+// Package is the subset of `go list -json` output the rules need.
+type Package struct {
+	ImportPath string
+	Imports    []string // direct, non-test imports
+	Deps       []string // transitive, non-test dependencies
+}
+
+// Violation is one broken rule.
+type Violation struct {
+	Package string
+	Rule    string
+	Detail  string
+}
+
+func (v Violation) String() string {
+	return fmt.Sprintf("%s: [%s] %s", v.Package, v.Rule, v.Detail)
+}
+
+// ranks orders core packages into layers. A package may import only core packages with a
+// strictly lower rank. Paths are relative to Module; the longest matching prefix wins.
+var ranks = map[string]int{
+	"contract":          0,
+	"internal":          1, // internal helpers (textedit, …) depend only on contract
+	"event":             1,
+	"execenv":           1,
+	"larptest":          1,
+	"tool":              2,
+	"tool/builtin":      3,
+	"prompt":            3,
+	"compaction":        3,
+	"extension":         3,
+	"session":           3,
+	"agent":             4,
+	"headless":          5,
+	"teabridge":         5,
+	"rpc":               6,
+	"cmd":               7,
+	"examples":          7,
+	"internal/archtest": 7, // test-only tooling, may look at everything
+	"internal/cmd":      7,
+}
+
+// edgePrefixes are the only core packages allowed to depend on Charm (D-024).
+var edgePrefixes = []string{"teabridge", "cmd", "examples"}
+
+// Rank returns the layer of a core package path relative to Module, and false if the
+// package is not covered by the layering table.
+func Rank(rel string) (int, bool) {
+	best, bestLen, ok := 0, -1, false
+	for prefix, r := range ranks {
+		if (rel == prefix || strings.HasPrefix(rel, prefix+"/")) && len(prefix) > bestLen {
+			best, bestLen, ok = r, len(prefix), true
+		}
+	}
+	return best, ok
+}
+
+func rel(importPath string) (string, bool) {
+	if importPath == Module {
+		return "", true
+	}
+	r, ok := strings.CutPrefix(importPath, Module+"/")
+	return r, ok
+}
+
+// IsStdlib reports whether an import path belongs to the standard library
+// (its first element has no dot).
+func IsStdlib(path string) bool {
+	first, _, _ := strings.Cut(path, "/")
+	return !strings.Contains(first, ".")
+}
+
+func hasPrefixPath(rel string, prefixes []string) bool {
+	return slices.ContainsFunc(prefixes, func(p string) bool {
+		return rel == p || strings.HasPrefix(rel, p+"/")
+	})
+}
+
+// CheckPackage applies the import rules to one package.
+func CheckPackage(p Package) []Violation {
+	r, ok := rel(p.ImportPath)
+	if !ok {
+		return nil
+	}
+	var out []Violation
+	add := func(rule, format string, args ...any) {
+		out = append(out, Violation{Package: r, Rule: rule, Detail: fmt.Sprintf(format, args...)})
+	}
+
+	myRank, ranked := Rank(r)
+	if !ranked {
+		add("layering", "package is missing from the layering table in archtest.go")
+	}
+
+	for _, imp := range p.Imports {
+		ir, isCore := rel(imp)
+		if hasPrefixPath(r, []string{"contract"}) && !IsStdlib(imp) && !isCore {
+			add("contract-stdlib-only", "imports %s; contract may import only the standard library", imp)
+		}
+		if hasPrefixPath(r, []string{"tool"}) && (imp == "os" || imp == "os/exec" || imp == "syscall") {
+			add("tools-no-os", "imports %s; tools must go through contract.ExecEnv", imp)
+		}
+		if isCore && ranked {
+			if ir == r {
+				continue
+			}
+			impRank, ok := Rank(ir)
+			if !ok {
+				add("layering", "imports %s, which is missing from the layering table", ir)
+			} else if impRank >= myRank {
+				add("layering", "imports %s (rank %d) but is rank %d; only lower layers may be imported", ir, impRank, myRank)
+			}
+		}
+	}
+
+	if !hasPrefixPath(r, edgePrefixes) {
+		for _, d := range p.Deps {
+			if d == "charm.land" || strings.HasPrefix(d, "charm.land/") {
+				add("engine-no-charm", "depends on %s; only teabridge, cmd and examples may use Charm", d)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// CheckNoAny reports exported API positions in a parsed (non-test) file that use any or
+// interface{} as a value type. Type-parameter constraints are allowed.
+func CheckNoAny(fset *token.FileSet, file *ast.File) []string {
+	var found []string
+	report := func(n ast.Node, where string) {
+		found = append(found, fmt.Sprintf("%s: %s uses any/interface{}", fset.Position(n.Pos()), where))
+	}
+	check := func(expr ast.Expr, where string) {
+		if expr == nil {
+			return
+		}
+		ast.Inspect(expr, func(n ast.Node) bool {
+			switch t := n.(type) {
+			case *ast.Ident:
+				if t.Name == "any" {
+					report(t, where)
+				}
+			case *ast.InterfaceType:
+				if t.Methods == nil || len(t.Methods.List) == 0 {
+					report(t, where)
+				}
+				return false // methods of a non-empty interface are checked separately
+			case *ast.FuncType:
+				// Type parameters of a func literal type are constraints; skip them.
+				checkFieldList(t.Params, where, report)
+				checkFieldList(t.Results, where, report)
+				return false
+			}
+			return true
+		})
+	}
+	for _, decl := range file.Decls {
+		switch d := decl.(type) {
+		case *ast.FuncDecl:
+			if !d.Name.IsExported() {
+				continue
+			}
+			if d.Recv != nil && !receiverExported(d.Recv) {
+				continue
+			}
+			where := "func " + d.Name.Name
+			for _, f := range fieldsOf(d.Type.Params) {
+				check(f.Type, where)
+			}
+			for _, f := range fieldsOf(d.Type.Results) {
+				check(f.Type, where)
+			}
+		case *ast.GenDecl:
+			for _, spec := range d.Specs {
+				switch s := spec.(type) {
+				case *ast.TypeSpec:
+					if !s.Name.IsExported() {
+						continue
+					}
+					checkTypeSpec(s, check)
+				case *ast.ValueSpec:
+					for _, name := range s.Names {
+						if name.IsExported() {
+							check(s.Type, "var/const "+name.Name)
+							break
+						}
+					}
+				}
+			}
+		}
+	}
+	return found
+}
+
+func checkTypeSpec(s *ast.TypeSpec, check func(ast.Expr, string)) {
+	where := "type " + s.Name.Name
+	switch t := s.Type.(type) {
+	case *ast.StructType:
+		for _, f := range t.Fields.List {
+			if len(f.Names) == 0 || slices.ContainsFunc(f.Names, func(n *ast.Ident) bool { return n.IsExported() }) {
+				check(f.Type, where+" field")
+			}
+		}
+	case *ast.InterfaceType:
+		for _, m := range t.Methods.List {
+			if len(m.Names) == 0 {
+				continue // embedded interface or type-set term (constraint interface)
+			}
+			if m.Names[0].IsExported() {
+				check(m.Type, where+"."+m.Names[0].Name)
+			}
+		}
+	default:
+		check(s.Type, where)
+	}
+}
+
+func checkFieldList(fl *ast.FieldList, where string, report func(ast.Node, string)) {
+	for _, f := range fieldsOf(fl) {
+		ast.Inspect(f.Type, func(n ast.Node) bool {
+			switch t := n.(type) {
+			case *ast.Ident:
+				if t.Name == "any" {
+					report(t, where)
+				}
+			case *ast.InterfaceType:
+				if t.Methods == nil || len(t.Methods.List) == 0 {
+					report(t, where)
+				}
+				return false
+			}
+			return true
+		})
+	}
+}
+
+func fieldsOf(fl *ast.FieldList) []*ast.Field {
+	if fl == nil {
+		return nil
+	}
+	return fl.List
+}
+
+func receiverExported(recv *ast.FieldList) bool {
+	if len(recv.List) == 0 {
+		return false
+	}
+	t := recv.List[0].Type
+	for {
+		switch x := t.(type) {
+		case *ast.StarExpr:
+			t = x.X
+		case *ast.IndexExpr:
+			t = x.X
+		case *ast.IndexListExpr:
+			t = x.X
+		case *ast.Ident:
+			return x.IsExported()
+		default:
+			return false
+		}
+	}
+}

@@ -81,12 +81,21 @@ larp/
     └── examples/minimal/         engine + MockProvider; prints events with Lip Gloss (not the TUI)
 ```
 
-**Layering rule** (enforced by `depguard` in golangci-lint and by an import-graph test):
+**Layering rule** (enforced by `core/internal/archtest` in `go test`, mirrored by `depguard` for editor feedback).
+A package may import only core packages in a strictly lower layer:
 
-```
-contract ← event ← execenv ← tool ← agent ← session/prompt/compaction/extension ← headless/rpc
-    ▲ teammates import contract (and larptest for MockProvider, teabridge for the TUI)
-```
+| Layer | Packages |
+|---|---|
+| 0 | `contract` |
+| 1 | `event`, `execenv`, `larptest`, `internal/...` helpers |
+| 2 | `tool` |
+| 3 | `tool/builtin`, `prompt`, `compaction`, `extension`, `session` |
+| 4 | `agent` |
+| 5 | `headless`, `teabridge` |
+| 6 | `rpc` |
+| 7 | `cmd/...`, `examples/...`, `internal/archtest`, `internal/cmd/...` |
+
+Teammates import `contract`, plus `larptest` for MockProvider and `teabridge` for the TUI.
 
 - `contract` imports only the standard library.
 - `tool/...` must not import `os`, `os/exec`, or `syscall`. Only `execenv` and `session` touch the OS.
