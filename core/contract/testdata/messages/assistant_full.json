@@ -1,0 +1,23 @@
+{
+  "role": "assistant",
+  "id": "m_03",
+  "timestamp": 1792000001000,
+  "content": [
+    {"type": "thinking", "thinking": "Read the file first.", "signature": "sig-abc=="},
+    {"type": "thinking", "thinking": "", "signature": "enc-xyz", "redacted": true},
+    {"type": "text", "text": "Let me look."},
+    {"type": "tool_call", "id": "tc_1", "name": "read", "args": {"path": "a.go", "limit": 50}},
+    {"type": "tool_call", "id": "tc_2", "name": "bash", "args": {}, "argsError": "invalid JSON: unexpected end of input: {\"command\": \"ls"}
+  ],
+  "provider": "mock",
+  "model": "mock-1",
+  "stopReason": "tool_use",
+  "usage": {
+    "inputTokens": 1200,
+    "outputTokens": 80,
+    "cacheReadTokens": 1000,
+    "cacheWriteTokens": 0,
+    "reasoningTokens": 20,
+    "cost": {"input": 0.0006, "output": 0.0012, "cacheRead": 0.0001, "cacheWrite": 0, "total": 0.0019}
+  }
+}

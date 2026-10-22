@@ -1,0 +1,34 @@
+package contract
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+)
+
+// peekString returns the string value of a top-level field of a JSON object.
+func peekString(data []byte, field string) (string, error) {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(data, &obj); err != nil {
+		return "", err
+	}
+	if obj == nil {
+		return "", errors.New("not a JSON object")
+	}
+	raw, ok := obj[field]
+	if !ok {
+		return "", fmt.Errorf("missing %q field", field)
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return "", fmt.Errorf("%q field must be a string", field)
+	}
+	return s, nil
+}
+
+// isJSONObject reports whether raw is a JSON object (after leading whitespace).
+func isJSONObject(raw json.RawMessage) bool {
+	trimmed := bytes.TrimLeft(raw, " \t\r\n")
+	return len(trimmed) > 0 && trimmed[0] == '{' && json.Valid(raw)
+}

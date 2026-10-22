@@ -1,0 +1,10 @@
+{
+  "role": "user",
+  "id": "m_01",
+  "timestamp": 1792000000000,
+  "content": [
+    {"type": "text", "text": "Fix the failing test in héllo.go 🚀"},
+    {"type": "image", "mimeType": "image/png", "data": "iVBORw0KGgo=", "cacheHint": {"breakpoint": true, "ttl": "1h"}}
+  ],
+  "origin": "prompt"
+}

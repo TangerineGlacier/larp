@@ -1,0 +1,10 @@
+{
+  "role": "assistant",
+  "id": "m_04",
+  "timestamp": 1792000002000,
+  "content": [],
+  "provider": "mock",
+  "model": "mock-1",
+  "stopReason": "error",
+  "errorMessage": "overloaded: try again later"
+}

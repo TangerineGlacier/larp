@@ -1,0 +1,8 @@
+{
+  "role": "user",
+  "id": "m_02",
+  "timestamp": 1792000000500,
+  "content": [{"type": "text", "text": "Actually, use tabs."}],
+  "origin": "steer",
+  "cacheHint": {"breakpoint": true, "meta": {"provider": "anthropic", "slot": 2}}
+}

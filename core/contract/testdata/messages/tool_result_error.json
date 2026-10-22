@@ -1,0 +1,9 @@
+{
+  "role": "tool_result",
+  "id": "m_06",
+  "timestamp": 1792000004000,
+  "toolCallId": "tc_2",
+  "toolName": "bash",
+  "content": [{"type": "text", "text": "Invalid JSON in tool arguments"}],
+  "isError": true
+}
