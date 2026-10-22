@@ -356,6 +356,7 @@ func grepGo(ctx context.Context, tc *contract.ToolContext, target string, isDir 
 		out = append(out, fileLines...)
 		matches += n
 		if full {
+			trimContextAfterLimit(&out, true) // as the ripgrep backend does
 			return out, true, nil
 		}
 	}

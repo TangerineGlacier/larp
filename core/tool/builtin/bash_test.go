@@ -282,3 +282,21 @@ func TestBashConcurrencyAndNoUpdateFunc(t *testing.T) {
 		t.Error(res.Content.Text())
 	}
 }
+
+func TestBashKilledBySignal(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("signals are a POSIX concept")
+	}
+	te := newEnv(t)
+	res := te.call(Bash(), bashArgs("echo before; kill -9 $$", ""))
+	text := res.Content.Text()
+	if !res.IsError || !strings.Contains(text, "before\n") || !strings.HasSuffix(text, "[killed by signal: killed]") {
+		t.Errorf("%q", text)
+	}
+	if d := details[BashDetails](t, res); d.ExitCode != nil || d.Aborted || d.TimedOut {
+		t.Errorf("details %+v", d)
+	}
+	if or("", "x") != "x" || or("y", "x") != "y" {
+		t.Error("or")
+	}
+}

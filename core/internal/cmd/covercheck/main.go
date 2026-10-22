@@ -5,10 +5,12 @@
 //
 // Thresholds live in coverage.json at the module root:
 //
-//	{"overall": 80, "packages": {"github.com/…/core/agent": 90}}
+//	{"overall": 80, "packages": {"github.com/…/core/agent": 90},
+//	 "unchecked": {"github.com/…/core/examples/tea": "why it has no threshold"}}
 //
 // A package listed in the config but absent from the profile is an error, so typos and
-// untested packages cannot silently pass.
+// untested packages cannot silently pass. Every package in the profile needs either a
+// threshold or an entry in "unchecked" with the reason, so no exclusion is silent.
 package main
 
 import (
@@ -29,6 +31,8 @@ import (
 type Config struct {
 	Overall  float64            `json:"overall"`
 	Packages map[string]float64 `json:"packages"`
+	// Unchecked maps packages without a threshold to the reason they have none.
+	Unchecked map[string]string `json:"unchecked"`
 }
 
 // Stats counts covered and total statements.
@@ -149,6 +153,21 @@ func Check(cfg Config, perPkg map[string]Stats, overall Stats) []string {
 		}
 		if s.Percent() < want {
 			failures = append(failures, fmt.Sprintf("%s: %.1f%% < %.1f%%", name, s.Percent(), want))
+		}
+	}
+	var pkgs []string
+	for name := range perPkg {
+		pkgs = append(pkgs, name)
+	}
+	sort.Strings(pkgs)
+	for _, name := range pkgs {
+		_, gated := cfg.Packages[name]
+		reason, excused := cfg.Unchecked[name]
+		switch {
+		case gated && excused:
+			failures = append(failures, fmt.Sprintf("%s: has a threshold and an \"unchecked\" entry", name))
+		case !gated && strings.TrimSpace(reason) == "":
+			failures = append(failures, fmt.Sprintf("%s: no threshold; add one, or a reason under \"unchecked\"", name))
 		}
 	}
 	if overall.Percent() < cfg.Overall {

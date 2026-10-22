@@ -180,3 +180,38 @@ func TestGrepAutoBackendAndConcurrency(t *testing.T) {
 		t.Error("no env accepted")
 	}
 }
+
+func TestGrepLimitWithContextAgrees(t *testing.T) {
+	outputs := map[Backend]string{}
+	backends(t, func(t *testing.T, b Backend) {
+		te := newEnv(t)
+		te.write("f.txt", "hit 1\na\nhit 2\nb\nhit 3\nc\n")
+		res := te.call(GrepWith(b), grepArgs("hit", `,"limit":2,"context":1`))
+		text := res.Content.Text()
+		if !strings.Contains(text, "f.txt:3: hit 2") || strings.Contains(text, "hit 3") || strings.Contains(text, "f.txt-4- b") {
+			t.Errorf("trailing context after the last kept match should be dropped:\n%s", text)
+		}
+		outputs[b] = text
+	})
+	if len(outputs) == 2 && outputs[BackendGo] != outputs[BackendRipgrep] {
+		t.Errorf("backends disagree:\ngo:\n%s\nrg:\n%s", outputs[BackendGo], outputs[BackendRipgrep])
+	}
+}
+
+// noRipgrep hides rg from LookPath.
+type noRipgrep struct{ contract.ExecEnv }
+
+func (noRipgrep) LookPath(string) (string, error) { return "", os.ErrNotExist }
+
+func TestGrepWithoutRipgrep(t *testing.T) {
+	te := newEnv(t)
+	te.write("a.txt", "needle\n")
+	te.tc.Env = noRipgrep{te.tc.Env}
+	if d := details[GrepDetails](t, te.call(Grep(), grepArgs("needle", ""))); d.Backend != BackendGo {
+		t.Errorf("auto without rg chose %s", d.Backend)
+	}
+	t.Setenv("PATH", t.TempDir()) // an empty directory: no rg to run either
+	if res := te.call(GrepWith(BackendRipgrep), grepArgs("needle", "")); !res.IsError || !strings.Contains(res.Content.Text(), "rg") {
+		t.Errorf("forced ripgrep without rg: %q", res.Content.Text())
+	}
+}

@@ -1,23 +1,30 @@
 {
-  "overall": 0,
+  "overall": 80,
   "packages": {
+    "github.com/sreevatsansridhar/larp/core/agent": 90,
+    "github.com/sreevatsansridhar/larp/core/cmd/larp-rpc": 85,
+    "github.com/sreevatsansridhar/larp/core/compaction": 90,
+    "github.com/sreevatsansridhar/larp/core/contract": 90,
+    "github.com/sreevatsansridhar/larp/core/event": 90,
+    "github.com/sreevatsansridhar/larp/core/examples/extensions/bashguard": 90,
+    "github.com/sreevatsansridhar/larp/core/examples/extensions/cachebreak": 90,
+    "github.com/sreevatsansridhar/larp/core/examples/minimal": 80,
+    "github.com/sreevatsansridhar/larp/core/execenv": 90,
+    "github.com/sreevatsansridhar/larp/core/extension": 90,
+    "github.com/sreevatsansridhar/larp/core/headless": 90,
     "github.com/sreevatsansridhar/larp/core/internal/archtest": 80,
     "github.com/sreevatsansridhar/larp/core/internal/cmd/covercheck": 80,
-    "github.com/sreevatsansridhar/larp/core/contract": 90,
-    "github.com/sreevatsansridhar/larp/core/larptest": 90,
-    "github.com/sreevatsansridhar/larp/core/event": 90,
-    "github.com/sreevatsansridhar/larp/core/tool": 90,
-    "github.com/sreevatsansridhar/larp/core/agent": 90,
-    "github.com/sreevatsansridhar/larp/core/teabridge": 90,
-    "github.com/sreevatsansridhar/larp/core/tool/builtin": 90,
-    "github.com/sreevatsansridhar/larp/core/execenv": 90,
-    "github.com/sreevatsansridhar/larp/core/internal/textedit": 90,
     "github.com/sreevatsansridhar/larp/core/internal/ignore": 90,
-    "github.com/sreevatsansridhar/larp/core/headless": 90,
-    "github.com/sreevatsansridhar/larp/core/session": 88,
-    "github.com/sreevatsansridhar/larp/core/rpc": 85,
-    "github.com/sreevatsansridhar/larp/core/compaction": 90,
+    "github.com/sreevatsansridhar/larp/core/internal/textedit": 90,
+    "github.com/sreevatsansridhar/larp/core/larptest": 90,
     "github.com/sreevatsansridhar/larp/core/prompt": 90,
-    "github.com/sreevatsansridhar/larp/core/extension": 90
+    "github.com/sreevatsansridhar/larp/core/rpc": 90,
+    "github.com/sreevatsansridhar/larp/core/session": 90,
+    "github.com/sreevatsansridhar/larp/core/teabridge": 90,
+    "github.com/sreevatsansridhar/larp/core/tool": 90,
+    "github.com/sreevatsansridhar/larp/core/tool/builtin": 90
+  },
+  "unchecked": {
+    "github.com/sreevatsansridhar/larp/core/examples/tea": "Interactive Bubble Tea program: its event handling is teabridge (gated at 90%); what remains is the terminal main loop, which needs a TTY. Its test drives the model headlessly."
   }
 }

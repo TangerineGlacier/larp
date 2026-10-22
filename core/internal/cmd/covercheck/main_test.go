@@ -52,8 +52,22 @@ func TestCheck(t *testing.T) {
 	if strings.Contains(got, "p/a") {
 		t.Errorf("p/a meets its threshold but was reported:\n%s", got)
 	}
-	if fails := Check(Config{Packages: map[string]float64{"p/a": 90}}, per, overall); len(fails) != 0 {
+	if fails := Check(Config{Packages: map[string]float64{"p/a": 90}, Unchecked: map[string]string{"p/b": "demo code"}}, per, overall); len(fails) != 0 {
 		t.Errorf("unexpected failures %v", fails)
+	}
+}
+
+func TestEveryPackageNeedsAThresholdOrAReason(t *testing.T) {
+	per := map[string]Stats{"p/a": {9, 10}, "p/b": {5, 10}}
+	cases := map[string]Config{
+		"missing": {Packages: map[string]float64{"p/a": 90}},
+		"blank":   {Packages: map[string]float64{"p/a": 90}, Unchecked: map[string]string{"p/b": "  "}},
+		"both":    {Packages: map[string]float64{"p/a": 90, "p/b": 10}, Unchecked: map[string]string{"p/b": "x"}},
+	}
+	for name, cfg := range cases {
+		if fails := Check(cfg, per, Stats{14, 20}); len(fails) != 1 || !strings.Contains(fails[0], "p/b") {
+			t.Errorf("%s: %v", name, fails)
+		}
 	}
 }
 
@@ -69,7 +83,7 @@ func TestRun(t *testing.T) {
 	cfg := filepath.Join(dir, "c.json")
 	must(t, os.WriteFile(prof, []byte(profile), 0o600))
 
-	must(t, os.WriteFile(cfg, []byte(`{"overall": 50, "packages": {"example.com/m/a": 100}}`), 0o600))
+	must(t, os.WriteFile(cfg, []byte(`{"overall": 50, "packages": {"example.com/m/a": 100}, "unchecked": {"example.com/m/b": "fixture"}}`), 0o600))
 	var out bytes.Buffer
 	if err := run(prof, cfg, &out); err != nil {
 		t.Fatalf("run: %v\n%s", err, out.String())

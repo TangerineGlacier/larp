@@ -497,3 +497,49 @@ func TestPerformance(t *testing.T) {
 		t.Errorf("%d entries", len(re.Entries()))
 	}
 }
+
+func TestOpenFileAndCancelledContexts(t *testing.T) {
+	home := t.TempDir()
+	st := NewJSONL(home, counterOpts())
+	s, _ := st.Create(bg, contract.CreateOptions{CWD: "/r"})
+	mustAppend(t, s, user("hi"))
+	if p, ok := s.(interface{ Path() string }); !ok || p.Path() != Path(s) {
+		t.Error("Path method")
+	}
+	re, err := st.OpenFile(bg, Path(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m, _, _ := re.BuildContext(); texts(m) != "U:hi" {
+		t.Errorf("OpenFile context %q", texts(m))
+	}
+	if _, err := st.OpenFile(bg, filepath.Join(home, "missing.jsonl")); err == nil {
+		t.Error("missing file opened")
+	}
+	ctx, cancel := context.WithCancel(bg)
+	cancel()
+	stores(t, func(t *testing.T, st contract.SessionStore) {
+		if _, err := st.Create(ctx, contract.CreateOptions{CWD: "/r"}); !errors.Is(err, context.Canceled) {
+			t.Errorf("Create: %v", err)
+		}
+		if _, err := st.Open(ctx, "id001"); !errors.Is(err, context.Canceled) {
+			t.Errorf("Open: %v", err)
+		}
+	})
+	if _, err := st.OpenFile(ctx, Path(s)); !errors.Is(err, context.Canceled) {
+		t.Errorf("OpenFile: %v", err)
+	}
+}
+
+func TestForkNeedsAnEntry(t *testing.T) {
+	stores(t, func(t *testing.T, st contract.SessionStore) {
+		s, _ := st.Create(bg, contract.CreateOptions{CWD: "/r"})
+		mustAppend(t, s, user("hi"))
+		if _, err := st.Fork(bg, s.Header().ID, ""); err == nil {
+			t.Error("fork without an entry ID")
+		}
+		if _, err := st.Fork(bg, s.Header().ID, "nope"); err == nil {
+			t.Error("fork at an unknown entry")
+		}
+	})
+}

@@ -107,7 +107,7 @@ func runBash(ctx context.Context, p bashParams, tc *contract.ToolContext) (contr
 	case res.Aborted:
 		status = "Command aborted."
 	case res.ExitCode < 0:
-		status = fmt.Sprintf("[killed by %s]", or(res.Signal, "a signal"))
+		status = fmt.Sprintf("[killed by signal: %s]", or(res.Signal, "unknown"))
 	default:
 		status = fmt.Sprintf("[exit code: %d]", res.ExitCode)
 	}

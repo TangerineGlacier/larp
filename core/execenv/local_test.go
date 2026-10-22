@@ -6,9 +6,12 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -16,7 +19,25 @@ import (
 	"github.com/sreevatsansridhar/larp/core/larptest"
 )
 
-func TestMain(m *testing.M) { larptest.VerifyNoLeaks(m) }
+func TestMain(m *testing.M) {
+	if os.Getenv("LARP_EXECENV_HELPER") == "ignore-term" {
+		ignoreTermHelper()
+		return
+	}
+	larptest.VerifyNoLeaks(m)
+}
+
+// ignoreTermHelper runs when the test binary is started as a helper process: it ignores
+// SIGTERM, writes its PID to $LARP_HELPER_PIDFILE, and sleeps, so tests can check that
+// Exec escalates to SIGKILL.
+func ignoreTermHelper() {
+	signal.Ignore(syscall.SIGTERM)
+	if p := os.Getenv("LARP_HELPER_PIDFILE"); p != "" {
+		_ = os.WriteFile(p, []byte(strconv.Itoa(os.Getpid())), 0o600)
+	}
+	time.Sleep(60 * time.Second)
+	os.Exit(0)
+}
 
 var bg = context.Background()
 

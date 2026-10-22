@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -228,25 +229,58 @@ func TestExecAbortKillsWholeTree(t *testing.T) {
 	}
 }
 
-func TestExecKillsTreeThatIgnoresSIGTERM(t *testing.T) {
+// TestExecEscalatesToSIGKILL checks both escalation points with a helper process that
+// really ignores SIGTERM: a command that does not exit (Exec's grace timer) and a
+// process left in the group after the shell exits (reap).
+func TestExecEscalatesToSIGKILL(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("signals are a POSIX concept; Windows terminates job objects outright")
 	}
-	defer func(g time.Duration) { killGrace = g }(killGrace)
-	killGrace = 300 * time.Millisecond
-	l, dir := newLocal(t)
-	ctx, cancel := context.WithCancel(bg)
-	shellPID, childPID, wait := startTree(t, ctx, l, dir, "trap '' TERM; ")
-	start := time.Now()
-	cancel()
-	res := wait()
-	if !res.Aborted || time.Since(start) > 5*time.Second {
-		t.Errorf("result %+v after %s", res, time.Since(start))
+	needPOSIXShell(t)
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
 	}
-	for name, pid := range map[string]int{"shell": shellPID, "grandchild": childPID} {
-		if !waitFor(2*time.Second, func() bool { return !processAlive(pid) }) {
-			t.Errorf("%s (pid %d) survived SIGKILL escalation", name, pid)
-		}
+	defer func(g time.Duration) { killGrace = g }(killGrace)
+	killGrace = 200 * time.Millisecond
+	cases := map[string]string{
+		"foreground": `%[1]s exec "%[2]s"`,
+		"background": `trap '' TERM; %[1]s "%[2]s" & wait`,
+		// The shell dies on SIGTERM and the helper, holding no pipes, is left behind in
+		// the group: reap kills it.
+		"orphan": `%[1]s "%[2]s" >/dev/null 2>&1 & wait`,
+	}
+	for name, script := range cases {
+		t.Run(name, func(t *testing.T) {
+			l, dir := newLocal(t)
+			pidFile := filepath.Join(dir, "helper.pid")
+			env := fmt.Sprintf(`LARP_EXECENV_HELPER=ignore-term LARP_HELPER_PIDFILE="%s"`, filepath.ToSlash(pidFile))
+			cmd := fmt.Sprintf(script, env, filepath.ToSlash(bin))
+			ctx, cancel := context.WithCancel(bg)
+			done := make(chan contract.ExecResult, 1)
+			go func() {
+				res, _ := l.Exec(ctx, sh(cmd), contract.ExecOptions{})
+				done <- res
+			}()
+			pid := readPID(t, pidFile)
+			t.Cleanup(func() { killPID(pid) })
+			start := time.Now()
+			cancel()
+			select {
+			case res := <-done:
+				if !res.Aborted {
+					t.Errorf("result %+v", res)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("Exec did not return")
+			}
+			if d := time.Since(start); d < killGrace {
+				t.Errorf("returned after %s, before the grace period: SIGTERM was not ignored, so escalation was not tested", d)
+			}
+			if !waitFor(2*time.Second, func() bool { return !processAlive(pid) }) {
+				t.Errorf("helper %d survived SIGKILL escalation", pid)
+			}
+		})
 	}
 }
 
