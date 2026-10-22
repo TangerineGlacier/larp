@@ -179,6 +179,11 @@ runes, and end with an instruction to fix the arguments and call again.
   result stands, the rest is drained in the background, and a non-fatal notice is raised.
 - `StreamError` without a code is classified as `unknown`.
 
+### D-038 Built-in tool options are `AllowWritesOutsideCWD` and `AllowBlindOverwrite` (CORE-021)
+The ticket named the second `RequireReadBeforeOverwrite` (default true). A Go bool field whose zero value is the
+unsafe choice would be a trap, so the option is phrased the other way round: its zero value (false) is the safe
+default.
+
 ## Dependencies
 
 | Module | Used in | Justification |

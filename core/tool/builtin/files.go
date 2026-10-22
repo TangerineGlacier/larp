@@ -76,6 +76,24 @@ func relInside(root, p string) (string, bool) {
 	return rel, true
 }
 
+// checkWritable refuses writes outside the working directory unless allowed. Both the
+// path as named and its real path must be inside, so symlinks cannot escape.
+func checkWritable(ctx context.Context, tc *contract.ToolContext, t target, allowOutside bool) error {
+	if allowOutside {
+		return nil
+	}
+	root, err := tc.Env.Realpath(ctx, tc.Env.CWD())
+	if err != nil {
+		return err
+	}
+	_, insideAbs := relInside(tc.Env.CWD(), t.abs)
+	_, insideReal := relInside(root, t.real)
+	if !insideAbs || !insideReal {
+		return fmt.Errorf("refusing to modify %s: it is outside the working directory %s", t.show, filepath.ToSlash(tc.Env.CWD()))
+	}
+	return nil
+}
+
 // recordFile records the file state for stale-write protection, if tracking is enabled.
 func recordFile(tc *contract.ToolContext, t target, st *contract.FileStat, digest string) {
 	if tc.Files != nil {

@@ -58,6 +58,15 @@ func (te *testEnv) write(rel string, content string) string {
 	return p
 }
 
+func (te *testEnv) readFile(rel string) string {
+	te.t.Helper()
+	b, err := os.ReadFile(te.path(rel))
+	if err != nil {
+		te.t.Fatal(err)
+	}
+	return string(b)
+}
+
 // call validates args against the tool's schema (as the agent does) and executes it.
 func (te *testEnv) call(t contract.Tool, args string) contract.ToolResult {
 	te.t.Helper()
