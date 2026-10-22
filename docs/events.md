@@ -680,8 +680,10 @@ Go type: `contract.ErrorEvent`
 |---|---|
 | `message` | Human-readable description |
 | `source` | `provider`, `tool`, `hook`, `engine`, or `session` |
-| `code` | Machine-readable code when available (e.g. a `ProviderError` code) |
+| `code` | Machine-readable code when available (e.g. a `ProviderError` code, or an engine code below) |
 | `fatal` | Whether the run ends |
+
+Engine codes (non-fatal unless noted): `session_write` (fatal: the session file could not be written), `late_close` (the provider closed its stream late), `subscriber_panic` (an event listener panicked), `system_prompt` (building the system prompt failed; previous one used), `before_tool_call` / `after_tool_call` / `transform_context` (a hook or `TransformContext` failed safe; the message names the extension), `compaction_failed` / `compaction_invalid` / `compaction_skipped` (context left unchanged), `compaction_fallback` (the compactor fell back to a simpler summary). A `context_overflow` provider error is first reported non-fatally while the engine compacts and retries.
 
 ```json
 {

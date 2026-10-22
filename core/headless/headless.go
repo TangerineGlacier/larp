@@ -76,7 +76,7 @@ func RunTask(ctx context.Context, opts contract.TaskOptions) contract.TaskResult
 	}
 	a, err := agent.New(agent.Options{
 		Provider: opts.Provider, Tools: reg, Env: env, Files: execenv.NewTracker(), CWD: env.CWD(), Session: sess,
-		SystemBuilder: system.Build, MaxTurns: maxTurns, Logger: opts.Logger,
+		SystemBuilder: system.Build, MaxTurns: maxTurns, Logger: opts.Logger, Extensions: opts.Extensions,
 	})
 	if err != nil {
 		return fail(err)
@@ -132,8 +132,6 @@ func validate(opts contract.TaskOptions) error {
 		return errors.New("TaskOptions.CWD is required")
 	case opts.Prompt == "" && len(opts.Images) == 0:
 		return errors.New("TaskOptions.Prompt is empty")
-	case len(opts.Extensions) > 0:
-		return errors.New("TaskOptions.Extensions is not supported yet (extensions land in CORE-045)")
 	}
 	return nil
 }

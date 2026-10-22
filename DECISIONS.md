@@ -313,6 +313,21 @@ default stays `Digest`: it costs nothing and cannot fail; `larp-rpc --compactor 
 - **Part IDs** of extension contributions always start with `ext:`; parts without the prefix get `ext:<name>:`. A
   contributor that fails or panics is skipped with a warning.
 
+### D-049 Hook runner details (CORE-045)
+
+- **Where hooks run:** `BeforeToolCall` during preparation, one call at a time in call order, after schema
+  validation and before scheduling, so concurrency is decided on the final arguments. `AfterToolCall` right after the
+  tool returns, inside the call's goroutine, so hooks of parallel calls can overlap. `TransformContext` hooks before
+  `Options.TransformContext`. Prompt contributions are appended after the `System`/`SystemBuilder` parts on every
+  request (they are expected to be cheap and deterministic, so the prompt stays cache-stable).
+- **Invalid `ModifyArgs` block the call** rather than falling back to the original arguments: the extension asked
+  for different behaviour, and running the original call silently would be worse.
+- **Aborts are not hook failures.** A hook that fails because the run was aborted is not reported; the run's
+  abort handling answers the call.
+- **Extensions are per agent.** `Setup` runs for every agent, and the RPC server creates one per session switch, so
+  an extension must not assume a single Setup per process.
+- **Registrations after `Setup` returns are ignored**, so an extension cannot add hooks while a run is reading them.
+
 ## Dependencies
 
 | Module | Used in | Justification |

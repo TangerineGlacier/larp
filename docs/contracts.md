@@ -199,11 +199,16 @@ In `Setup` an extension can:
 
 **For the caching workstream:** `TransformContext` receives a deep copy of the whole `Request` (system parts,
 messages, tools), so you can set `Cache` hints anywhere. Your changes reach the provider but never touch agent state
-or the session file. Until the extension API lands (Sprint 6), use `agent.Options.TransformContext`, a single hook
-with the same signature.
+or the session file. Extension `TransformContext` hooks run first, in registration order, each on a fresh copy;
+`agent.Options.TransformContext` (a single hook with the same signature) runs last.
 
-A hook that errors or panics fails safe and emits an `error` event with `source: "hook"`. See
-`ExtensionAPI` for the exact rules.
+Pass extensions in `agent.Options.Extensions` (or `TaskOptions.Extensions`, `rpc.Options.Extensions`). `Setup` runs
+in order inside `agent.New`; an error fails `New`. A hook that errors or panics fails safe and emits an `error` event
+with `source: "hook"` that names the extension: a failing `BeforeToolCall` blocks the call, a failing
+`AfterToolCall` keeps the result, a failing `TransformContext` is skipped. Arguments changed with `ModifyArgs` are
+validated against the tool's schema again; invalid ones block the call. Hooks receive the run's context, so they see
+aborts. `AfterToolCall` hooks of parallel tool calls can run at the same time. See [extensions.md](extensions.md)
+for a guide.
 
 ## Sessions
 

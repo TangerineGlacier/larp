@@ -31,6 +31,8 @@ type abortCase struct {
 	tools func(abortNow func()) []contract.Tool
 	// transform, when set, is used as Options.TransformContext.
 	transform func(abortNow func()) contract.TransformContextHook
+	// exts, when set, are the agent's extensions.
+	exts func(abortNow func()) []contract.Extension
 	// preCancel aborts through the caller's context before the run starts.
 	preCancel bool
 	// check runs extra assertions after the abort.
@@ -110,6 +112,54 @@ func abortMatrix() []abortCase {
 			},
 		},
 		{
+			name: "during BeforeToolCall", first: calls,
+			exts: func(abortNow func()) []contract.Extension {
+				var fired atomic.Bool
+				return []contract.Extension{testExt{"aborter", func(api contract.ExtensionAPI) error {
+					api.BeforeToolCall(func(ctx context.Context, _ contract.ToolCallInfo) (contract.BeforeDecision, error) {
+						if fired.CompareAndSwap(false, true) {
+							abortNow()
+							<-ctx.Done() // the hook sees the run context end
+						}
+						return contract.BeforeDecision{}, nil
+					})
+					return nil
+				}}}
+			},
+			check: func(t *testing.T, _ *Agent, events []contract.Event) {
+				for _, e := range ofType[*contract.ToolExecutionEnd](events) {
+					if !strings.Contains(e.Result.Content.Text(), "Aborted by user before this tool call ran.") {
+						t.Errorf("call ran after an abort in BeforeToolCall: %q", e.Result.Content.Text())
+					}
+				}
+				if errs := hookErrors(events); len(errs) != 0 {
+					t.Errorf("abort reported as hook failure: %+v", errs)
+				}
+			},
+		},
+		{
+			name: "during AfterToolCall", first: calls,
+			exts: func(abortNow func()) []contract.Extension {
+				var fired atomic.Bool
+				return []contract.Extension{testExt{"aborter", func(api contract.ExtensionAPI) error {
+					api.AfterToolCall(func(ctx context.Context, _ contract.ToolCallInfo, _ contract.ToolResult) (*contract.ResultOverride, error) {
+						if fired.CompareAndSwap(false, true) {
+							abortNow()
+							<-ctx.Done()
+							return nil, ctx.Err()
+						}
+						return nil, nil
+					})
+					return nil
+				}}}
+			},
+			check: func(t *testing.T, _ *Agent, events []contract.Event) {
+				if errs := hookErrors(events); len(errs) != 0 {
+					t.Errorf("abort reported as hook failure: %+v", errs)
+				}
+			},
+		},
+		{
 			name:  "between turns",
 			first: larptest.Turn().ToolCall("stop", `{}`).Build(),
 			tools: func(abortNow func()) []contract.Tool {
@@ -162,6 +212,9 @@ func runAbortCase(t *testing.T, tc abortCase, env contract.ExecEnv, files contra
 	}
 	if tc.transform != nil {
 		opts.TransformContext = tc.transform(abortNow)
+	}
+	if tc.exts != nil {
+		opts.Extensions = tc.exts(abortNow)
 	}
 	a, err = New(opts)
 	if err != nil {

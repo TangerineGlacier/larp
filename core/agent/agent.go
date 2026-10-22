@@ -16,6 +16,7 @@ import (
 	"github.com/sreevatsansridhar/larp/core/compaction"
 	"github.com/sreevatsansridhar/larp/core/contract"
 	"github.com/sreevatsansridhar/larp/core/event"
+	"github.com/sreevatsansridhar/larp/core/extension"
 	"github.com/sreevatsansridhar/larp/core/tool"
 )
 
@@ -64,6 +65,11 @@ type Options struct {
 	// TransformContext rewrites each request before it is sent (see
 	// contract.TransformContextHook). It runs after extension hooks.
 	TransformContext contract.TransformContextHook
+	// Extensions are set up in order by New, with access to Tools (which they may
+	// change), CWD, Env, and the event stream. A Setup error fails New. Hooks run in
+	// registration order and fail safe (see contract.ExtensionAPI); AfterToolCall hooks
+	// of parallel tool calls may run concurrently.
+	Extensions []contract.Extension
 	// Compactor summarizes older context when it grows too large; nil means a
 	// compaction.Digest keeping Compaction.KeepRecent() tokens.
 	Compactor contract.Compactor
@@ -86,6 +92,7 @@ type Options struct {
 type Agent struct {
 	opts  Options
 	bus   *event.Bus
+	ext   *extension.Runner
 	clock func() time.Time
 	newID func(prefix string) string
 	log   *slog.Logger
@@ -96,10 +103,12 @@ type Agent struct {
 	usage    contract.Usage
 	run      *Run
 	system   []contract.SystemPart // the last system prompt sent
-	pending  map[string]bool       // tool call IDs currently executing
-	closed   bool
-	steering []*contract.UserMessage // injected at the next turn boundary
-	followUp []*contract.UserMessage // injected when the run would otherwise end
+	// baseSystem is the last good System/SystemBuilder output, without extension parts.
+	baseSystem []contract.SystemPart
+	pending    map[string]bool // tool call IDs currently executing
+	closed     bool
+	steering   []*contract.UserMessage // injected at the next turn boundary
+	followUp   []*contract.UserMessage // injected when the run would otherwise end
 }
 
 // Run is one Prompt or Continue call.
@@ -162,14 +171,15 @@ func New(opts Options) (*Agent, error) {
 		opts.MaxTurns = DefaultMaxTurns
 	}
 	a := &Agent{
-		opts:     opts,
-		clock:    opts.Clock,
-		newID:    opts.NewID,
-		log:      opts.Logger,
-		provider: opts.Provider,
-		messages: append(contract.Messages(nil), opts.Messages...),
-		system:   opts.System,
-		pending:  map[string]bool{},
+		opts:       opts,
+		clock:      opts.Clock,
+		newID:      opts.NewID,
+		log:        opts.Logger,
+		provider:   opts.Provider,
+		messages:   append(contract.Messages(nil), opts.Messages...),
+		system:     opts.System,
+		baseSystem: opts.System,
+		pending:    map[string]bool{},
 	}
 	if a.clock == nil {
 		a.clock = time.Now
@@ -181,6 +191,14 @@ func New(opts Options) (*Agent, error) {
 		a.log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	a.bus = event.New(event.WithClock(a.clock), event.WithSeqStart(opts.SeqStart))
+	runner, err := extension.Setup(opts.Extensions, extension.Host{
+		Tools: opts.Tools, CWD: opts.CWD, Env: opts.Env, Subscribe: a.bus.Subscribe,
+	})
+	if err != nil {
+		a.bus.Close()
+		return nil, fmt.Errorf("agent: %w", err)
+	}
+	a.ext = runner
 	if err := a.recordModel(context.Background()); err != nil {
 		return nil, err
 	}

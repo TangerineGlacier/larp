@@ -43,6 +43,8 @@ type Options struct {
 	GlobalDir string
 	// MaxTurns caps each run; 0 means the agent default.
 	MaxTurns int
+	// Extensions are set up for every agent the server creates (one per session switch).
+	Extensions []contract.Extension
 	// Compactor and Compaction configure context compaction (see agent.Options); nil
 	// means the digest compactor with the default settings.
 	Compactor  contract.Compactor
@@ -357,7 +359,7 @@ func (s *server) attach(sess contract.Session, p contract.Provider, resume bool)
 	opts := agent.Options{
 		Provider: p, Tools: reg, Env: s.env, Files: execenv.NewTracker(), CWD: s.env.CWD(),
 		System: s.opts.System, MaxTurns: s.opts.MaxTurns, Logger: s.opts.Logger, Session: sess,
-		Compactor: s.opts.Compactor, Compaction: s.opts.Compaction,
+		Compactor: s.opts.Compactor, Compaction: s.opts.Compaction, Extensions: s.opts.Extensions,
 	}
 	if opts.System == nil {
 		opts.SystemBuilder = func(ctx context.Context, pc contract.PromptContext) ([]contract.SystemPart, error) {

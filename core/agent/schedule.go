@@ -16,6 +16,7 @@ import (
 // prepared is a tool call that passed preparation and is ready to be scheduled.
 type prepared struct {
 	idx  int
+	turn int
 	call *contract.ToolCallBlock
 	tool contract.Tool
 	args json.RawMessage
@@ -88,7 +89,7 @@ func conflicts(a, b contract.Concurrency) bool {
 
 // prepare validates a call and builds its context. It returns ok=false with an error
 // result for calls that must not run.
-func (a *Agent) prepare(ctx context.Context, r *Run, _ int, i int, c *contract.ToolCallBlock) (*prepared, contract.ToolResult, bool) {
+func (a *Agent) prepare(ctx context.Context, r *Run, turn int, i int, c *contract.ToolCallBlock) (*prepared, contract.ToolResult, bool) {
 	if ctx.Err() != nil {
 		return nil, tool.Fail("Aborted by user before this tool call ran."), false
 	}
@@ -102,6 +103,15 @@ func (a *Agent) prepare(ctx context.Context, r *Run, _ int, i int, c *contract.T
 	if err := tool.ValidateArgs(t.Spec(), c.Args); err != nil {
 		return nil, tool.Fail(err.Error()), false
 	}
+	dec, failures := a.ext.BeforeToolCall(ctx, contract.ToolCallInfo{ToolCallID: c.ID, ToolName: c.Name, Args: c.Args, Turn: turn, RunID: r.ID},
+		func(args json.RawMessage) error { return tool.ValidateArgs(t.Spec(), args) })
+	a.reportHooks(ctx, r, failures, "before_tool_call")
+	if ctx.Err() != nil {
+		return nil, tool.Fail("Aborted by user before this tool call ran."), false
+	}
+	if dec.Blocked {
+		return nil, tool.Fail(dec.Reason), false
+	}
 	live := &atomic.Bool{}
 	live.Store(true)
 	tc := &contract.ToolContext{
@@ -112,8 +122,8 @@ func (a *Agent) prepare(ctx context.Context, r *Run, _ int, i int, c *contract.T
 			}
 		},
 	}
-	p := &prepared{idx: i, call: c, tool: t, args: c.Args, tc: tc, live: live, done: make(chan struct{})}
-	p.conc = safeConcurrency(t, c.Args, tc)
+	p := &prepared{idx: i, turn: turn, call: c, tool: t, args: dec.Args, tc: tc, live: live, done: make(chan struct{})}
+	p.conc = safeConcurrency(t, p.args, tc)
 	return p, contract.ToolResult{}, true
 }
 
@@ -154,9 +164,11 @@ func (a *Agent) runPrepared(ctx context.Context, r *Run, p *prepared) contract.T
 	}
 	a.setPending(c.ID, true)
 	started := time.Now()
-	res := safeExecute(ctx, p.tool, c, p.tc)
-	dur := time.Since(started).Milliseconds()
+	res := safeExecute(ctx, p.tool, c, p.args, p.tc)
 	p.live.Store(false)
+	res, failures := a.ext.AfterToolCall(ctx, contract.ToolCallInfo{ToolCallID: c.ID, ToolName: c.Name, Args: p.args, Turn: p.turn, RunID: r.ID}, res)
+	a.reportHooks(ctx, r, failures, "after_tool_call")
+	dur := time.Since(started).Milliseconds()
 	a.setPending(c.ID, false)
 	a.emit(r, &contract.ToolExecutionEnd{ToolCallID: c.ID, ToolName: c.Name, Result: res, DurationMs: dur})
 	return res

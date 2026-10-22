@@ -33,6 +33,8 @@ Additive, plus clarifications. The version is bumped once at the release candida
 - **`TaskOptions.SystemPrompt`** (clarification): it replaces only the base instructions; tool notes, the task
   repository's `AGENTS.md` files and the environment part are still added. Headless runs leave out the global
   `AGENTS.md`. (CORE-044)
+- **Extensions** are implemented: `TaskOptions.Extensions` is accepted (it was rejected), and the engine's
+  `error` codes are documented in `events.md`. (CORE-045)
 - **Provider requests** no longer include failed assistant messages (`stopReason: "error"`) or empty aborted ones. They
   remain in the history and the session. (CORE-042)
 

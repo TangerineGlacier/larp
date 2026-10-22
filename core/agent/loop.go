@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/sreevatsansridhar/larp/core/extension"
 	"github.com/sreevatsansridhar/larp/core/tool"
 )
 
@@ -294,6 +295,9 @@ func (a *Agent) buildRequest(ctx context.Context, r *Run, turn int, provider con
 		Thinking:        a.opts.Thinking,
 		Metadata:        meta,
 	}
+	info := contract.TurnInfo{Turn: turn, RunID: r.ID, Model: provider.Info()}
+	req, failures := a.ext.TransformContext(ctx, req, info)
+	a.reportHooks(ctx, r, failures, "transform_context")
 	if a.opts.TransformContext == nil {
 		return req, nil
 	}
@@ -301,7 +305,7 @@ func (a *Agent) buildRequest(ctx context.Context, r *Run, turn int, provider con
 	if err != nil {
 		return nil, fmt.Errorf("cannot copy the request for TransformContext: %w", err)
 	}
-	out, err := callTransform(ctx, a.opts.TransformContext, clone, contract.TurnInfo{Turn: turn, RunID: r.ID, Model: provider.Info()})
+	out, err := callTransform(ctx, a.opts.TransformContext, clone, info)
 	if err != nil || out == nil {
 		if err == nil {
 			err = errors.New("returned a nil request")
@@ -315,31 +319,50 @@ func (a *Agent) buildRequest(ctx context.Context, r *Run, turn int, provider con
 	return out, nil
 }
 
-// buildSystem returns the system prompt for the next request.
+// buildSystem returns the system prompt for the next request: System or the
+// SystemBuilder's output, followed by extension contributions.
 func (a *Agent) buildSystem(ctx context.Context, r *Run, provider contract.Provider) []contract.SystemPart {
-	if a.opts.SystemBuilder == nil {
-		return a.opts.System
-	}
 	pc := contract.PromptContext{CWD: a.opts.CWD, Tools: a.opts.Tools.Specs(), Model: provider.Info(), Env: a.opts.Env}
-	parts, err := callBuilder(ctx, a.opts.SystemBuilder, pc)
-	if err == nil && len(parts) == 0 {
-		err = errors.New("built an empty system prompt")
-	}
-	if err != nil {
-		if ctx.Err() == nil {
-			a.emit(r, &contract.ErrorEvent{
-				Message: "Building the system prompt failed; using the previous one: " + err.Error(),
-				Source:  contract.SourceEngine, Code: "system_prompt",
-			})
+	a.mu.Lock()
+	base := a.baseSystem
+	a.mu.Unlock()
+	if a.opts.SystemBuilder != nil {
+		parts, err := callBuilder(ctx, a.opts.SystemBuilder, pc)
+		if err == nil && len(parts) == 0 {
+			err = errors.New("built an empty system prompt")
 		}
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		return a.system
+		if err != nil {
+			if ctx.Err() == nil {
+				a.emit(r, &contract.ErrorEvent{
+					Message: "Building the system prompt failed; using the previous one: " + err.Error(),
+					Source:  contract.SourceEngine, Code: "system_prompt",
+				})
+			}
+		} else {
+			base = parts
+		}
+	}
+	system := base
+	if extra, failures := a.ext.SystemPrompt(ctx, pc); len(extra) > 0 || len(failures) > 0 {
+		a.reportHooks(ctx, r, failures, "system_prompt")
+		system = append(append([]contract.SystemPart(nil), base...), extra...)
 	}
 	a.mu.Lock()
-	a.system = parts
+	a.baseSystem, a.system = base, system
 	a.mu.Unlock()
-	return parts
+	return system
+}
+
+// reportHooks emits an error event for each failed extension hook (not when the run was
+// aborted, which makes hooks fail).
+func (a *Agent) reportHooks(ctx context.Context, r *Run, failures []extension.Failure, code string) {
+	if ctx.Err() != nil {
+		return
+	}
+	for _, f := range failures {
+		a.log.Warn("extension hook failed", "extension", f.Extension, "hook", f.Hook, "err", f.Err)
+		a.emit(r, &contract.ErrorEvent{Message: f.Message(), Source: contract.SourceHook, Code: code})
+	}
 }
 
 func callBuilder(ctx context.Context, fn contract.PromptContributor, pc contract.PromptContext) (parts []contract.SystemPart, err error) {
@@ -409,15 +432,16 @@ func (a *Agent) toolNames() string {
 	return strings.Join(names, ", ")
 }
 
-// safeExecute runs a tool, converting a returned error or a panic into an IsError result.
-func safeExecute(ctx context.Context, t contract.Tool, c *contract.ToolCallBlock, tc *contract.ToolContext) (res contract.ToolResult) {
+// safeExecute runs a tool with args, converting a returned error or a panic into an
+// IsError result.
+func safeExecute(ctx context.Context, t contract.Tool, c *contract.ToolCallBlock, args json.RawMessage, tc *contract.ToolContext) (res contract.ToolResult) {
 	defer func() {
 		if v := recover(); v != nil {
 			res = tool.WithDetails(tool.Fail(fmt.Sprintf("Tool %q crashed: %v", c.Name, v)),
 				map[string]string{"panic": fmt.Sprint(v), "stack": string(debug.Stack())})
 		}
 	}()
-	out, err := t.Execute(ctx, c.Args, tc)
+	out, err := t.Execute(ctx, args, tc)
 	if err != nil {
 		r := tool.Fail("Error: " + err.Error())
 		r.Details = out.Details

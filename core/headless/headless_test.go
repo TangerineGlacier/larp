@@ -126,13 +126,13 @@ func TestRunTaskFailures(t *testing.T) {
 	dir := tempDir(t)
 	ok := larptest.NewMockProvider()
 	cases := map[string]contract.TaskOptions{
-		"no provider": {Prompt: "x", CWD: dir},
-		"no cwd":      {Prompt: "x", Provider: ok},
-		"no prompt":   {CWD: dir, Provider: ok},
-		"missing cwd": {Prompt: "x", CWD: filepath.Join(dir, "nope"), Provider: ok},
-		"persist":     {Prompt: "x", CWD: dir, Provider: ok, Persist: true},
-		"extensions":  {Prompt: "x", CWD: dir, Provider: ok, Extensions: []contract.Extension{nil}},
-		"bad tools":   {Prompt: "x", CWD: dir, Provider: ok, Tools: []contract.Tool{nil}},
+		"no provider":   {Prompt: "x", CWD: dir},
+		"no cwd":        {Prompt: "x", Provider: ok},
+		"no prompt":     {CWD: dir, Provider: ok},
+		"missing cwd":   {Prompt: "x", CWD: filepath.Join(dir, "nope"), Provider: ok},
+		"persist":       {Prompt: "x", CWD: dir, Provider: ok, Persist: true},
+		"nil extension": {Prompt: "x", CWD: dir, Provider: ok, Extensions: []contract.Extension{nil}},
+		"bad tools":     {Prompt: "x", CWD: dir, Provider: ok, Tools: []contract.Tool{nil}},
 	}
 	for name, opts := range cases {
 		res := RunTask(context.Background(), opts)
@@ -144,6 +144,31 @@ func TestRunTaskFailures(t *testing.T) {
 	res := RunTask(context.Background(), contract.TaskOptions{Prompt: "x", CWD: dir, Provider: p})
 	if res.EndReason != contract.EndError || !strings.Contains(res.Error, "bad key") {
 		t.Errorf("provider error: %+v", res)
+	}
+}
+
+type denyBash struct{}
+
+func (denyBash) Name() string { return "deny-bash" }
+func (denyBash) Setup(api contract.ExtensionAPI) error {
+	api.BeforeToolCall(func(_ context.Context, c contract.ToolCallInfo) (contract.BeforeDecision, error) {
+		return contract.BeforeDecision{Block: c.ToolName == "bash", Reason: "bash is disabled in this benchmark"}, nil
+	})
+	return nil
+}
+
+func TestRunTaskWithExtension(t *testing.T) {
+	p := larptest.NewMockProvider(
+		larptest.Turn().ToolCall("bash", `{"command":"echo hi"}`).Build(),
+		larptest.Turn().Text("ok").Build(),
+	)
+	res := RunTask(context.Background(), contract.TaskOptions{Prompt: "go", CWD: tempDir(t), Provider: p, Extensions: []contract.Extension{denyBash{}}})
+	if res.EndReason != contract.EndCompleted {
+		t.Fatalf("%+v", res)
+	}
+	tr := res.Messages[2].(*contract.ToolResultMessage)
+	if !tr.IsError || tr.Content.Text() != "bash is disabled in this benchmark" {
+		t.Errorf("result %+v", tr)
 	}
 }
 
