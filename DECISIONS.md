@@ -162,6 +162,11 @@ mtime changed. A single `Record` covers both reads and writes, because the seman
 and clients in any language build them by hand. A flat shape is the easiest to document and to produce. Server
 output lines remain typed (`RPCReady`/`RPCResponse`/`RPCEventLine`).
 
+### D-036 Tool result helper is `tool.Fail(msg)`, not a printf-style `Errorf` (CORE-012)
+A printf-style helper would put `...any` into an exported API, which archtest forbids. Callers use `fmt.Sprintf`.
+Validation errors list every problem as `params.<path>: <reason>` (jsonschema/v6 messages), each capped at 200
+runes, and end with an instruction to fix the arguments and call again.
+
 ## Dependencies
 
 | Module | Used in | Justification |
