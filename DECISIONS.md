@@ -167,6 +167,18 @@ A printf-style helper would put `...any` into an exported API, which archtest fo
 Validation errors list every problem as `params.<path>: <reason>` (jsonschema/v6 messages), each capped at 200
 runes, and end with an instruction to fix the arguments and call again.
 
+### D-037 Assembler semantics for partial and failed responses (CORE-013)
+- **Error stop** (`StreamError` or a protocol violation): every tool call is dropped from the message, so nothing
+  executes and nothing needs a result. Text and finished thinking are kept for display.
+- **Abort:** finished tool calls are kept and later get synthetic "aborted" results. Unfinished tool calls and
+  unfinished thinking blocks are dropped (thinking without a signature can't be replayed). Partial text is kept.
+- **`max_tokens`:** an unfinished tool call is kept with `ArgsError` saying the output was truncated, so the model
+  learns its call was cut off instead of it vanishing.
+- **Protocol:** every block must be closed with `StreamBlockEnd` before `StreamDone` (except on `max_tokens`).
+  Events after the terminal event are violations. If the channel isn't closed within 2 s of the terminal event, the
+  result stands, the rest is drained in the background, and a non-fatal notice is raised.
+- `StreamError` without a code is classified as `unknown`.
+
 ## Dependencies
 
 | Module | Used in | Justification |

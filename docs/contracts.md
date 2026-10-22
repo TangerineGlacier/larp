@@ -88,8 +88,9 @@ Treat `req` as read-only.
    and drains the rest in the background, so a blocked send is released. Your goroutine must still exit.
 5. **Indices.** `Index` is the position of the content block in the assistant message you are producing. Each block
    gets `*Stream…Delta` events (or `*StreamToolCallStart` + `*StreamToolCallArgsDelta`) and is closed by
-   `*StreamBlockEnd`. Blocks may interleave. The engine builds the `AssistantMessage` itself, so you never construct
-   one.
+   `*StreamBlockEnd`. Blocks may interleave. Every block must be closed before `*StreamDone`, except on
+   `max_tokens`. The engine builds the `AssistantMessage` itself, so you never construct one. Breaking these rules
+   ends the turn with a "provider protocol violation" error.
 6. **Tool arguments** are streamed as raw JSON text fragments. The engine parses the concatenation at `BlockEnd`. If
    the result is not a JSON object, the call gets `ArgsError` and the model is told its arguments were invalid. You
    don't need to validate them.
