@@ -16,7 +16,11 @@ func TestScenariosRunToCompletion(t *testing.T) {
 			if err := run(context.Background(), []string{"-scenario", name}, &out, &errOut); err != nil {
 				t.Fatalf("run: %v\nstderr: %s", err, errOut.String())
 			}
-			if !strings.Contains(out.String(), "agent_end") || !strings.Contains(out.String(), "completed") {
+			want := string(scenarios[name].want)
+			if want == "" {
+				want = "completed"
+			}
+			if !strings.Contains(out.String(), "agent_end") || !strings.Contains(out.String(), want) {
 				t.Errorf("styled output missing agent_end:\n%s", out.String())
 			}
 		})

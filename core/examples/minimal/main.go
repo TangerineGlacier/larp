@@ -46,6 +46,10 @@ type scenario struct {
 	about  string
 	prompt string
 	setup  func(dir string) (contract.Provider, []contract.Tool, error)
+	// drive, when set, sees every event and may act on the agent (abort, steer, …).
+	drive func(a *agent.Agent, e contract.Event)
+	// want is the expected end reason; empty means completed.
+	want contract.EndReason
 }
 
 var scenarios = map[string]scenario{
@@ -59,6 +63,50 @@ var scenarios = map[string]scenario{
 				larptest.Turn().Text("The echo tool said: hello, world.").Usage(180, 12).Build(),
 			)
 			return p, []contract.Tool{echoTool()}, nil
+		},
+	},
+	"bash": {
+		about:  "run shell commands with streamed output",
+		prompt: "Show me what is in the workspace and greet me from the shell.",
+		setup: func(string) (contract.Provider, []contract.Tool, error) {
+			p := larptest.NewMockProvider(
+				larptest.Turn().Text("Running a command.").ToolCall("bash", `{"command":"echo hello from bash; echo warning >&2; ls -a"}`).Build(),
+				larptest.Turn().Text("The shell said hello; the workspace is empty.").Build(),
+			)
+			return p, builtin.All(builtin.Options{}), nil
+		},
+	},
+	"abort": {
+		about:  "abort mid-command: the process tree is killed and every tool call is answered",
+		prompt: "Start a long build.",
+		setup: func(string) (contract.Provider, []contract.Tool, error) {
+			p := larptest.NewMockProvider(
+				larptest.Turn().Text("Starting.").ToolCall("bash", `{"command":"echo working; sleep 60 & wait"}`).Build(),
+			)
+			return p, builtin.All(builtin.Options{}), nil
+		},
+		drive: func(a *agent.Agent, e contract.Event) {
+			if u, ok := e.(*contract.ToolExecutionUpdate); ok && strings.Contains(u.Update.Chunk, "working") {
+				a.Abort()
+			}
+		},
+		want: contract.EndAborted,
+	},
+	"steer": {
+		about:  "steer the agent while a tool runs; the message is injected at the next turn",
+		prompt: "Print step one.",
+		setup: func(string) (contract.Provider, []contract.Tool, error) {
+			p := larptest.NewMockProvider(
+				larptest.Turn().ToolCall("bash", `{"command":"echo step one"}`).Build(),
+				larptest.Turn().ToolCall("bash", `{"command":"echo step two"}`).Build(),
+				larptest.Turn().Text("Printed both steps, as you asked mid-way.").Build(),
+			)
+			return p, builtin.All(builtin.Options{}), nil
+		},
+		drive: func(a *agent.Agent, e contract.Event) {
+			if s, ok := e.(*contract.ToolExecutionStart); ok && strings.Contains(string(s.Args), "step one") {
+				_, _, _ = a.Steer(context.Background(), contract.Blocks{&contract.TextBlock{Text: "Also print step two."}})
+			}
 		},
 	},
 	"files": {
@@ -147,6 +195,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		if printErr != nil {
 			continue // keep draining so the run can finish
 		}
+		if sc.drive != nil {
+			sc.drive(a, e)
+		}
 		if *asJSON {
 			printErr = printJSON(stdout, e)
 		} else {
@@ -157,7 +208,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if printErr != nil {
 		return printErr
 	}
-	if res.Reason != contract.EndCompleted {
+	want := sc.want
+	if want == "" {
+		want = contract.EndCompleted
+	}
+	if res.Reason != want {
 		return errors.Join(fmt.Errorf("run ended with %s", res.Reason), res.Err)
 	}
 	return nil
@@ -237,6 +292,8 @@ func describe(e contract.Event) (lipgloss.Style, string) {
 		return dim, fmt.Sprintf("turn %d: %d in / %d out", e.Turn, e.Usage.InputTokens, e.Usage.OutputTokens)
 	case *contract.ErrorEvent:
 		return errStyle, fmt.Sprintf("[%s] %s", e.Source, e.Message)
+	case *contract.QueueUpdate:
+		return dim, fmt.Sprintf("queued: %d steering, %d follow-up", e.Steering, e.FollowUp)
 	default:
 		return dim, ""
 	}

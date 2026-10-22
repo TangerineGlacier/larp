@@ -1521,7 +1521,8 @@ Updated at the end of each sprint: done, slipped, re-estimates, velocity.
 | 0 | 30 | 30 (CORE-001…009) | none in code; external items pending (below) | Demo green. Velocity on target. |
 | 1 | 25 | 25 (CORE-010…016, 056) | none | Demo green. |
 | 2 | 24 | 24 (CORE-017…023) | none | Demo green (`-scenario files`). |
-| 3 | 21 | – | – | in progress |
+| 3 | 21 | 21 (CORE-024…028) | 3 abort-matrix rows deferred to CORE-045 (hooks) | Demo green (`bash`, `abort`, `steer`). |
+| 4 | 25 | – | – | in progress |
 
 ### Sprint 0 review (2026-10-22)
 
@@ -1584,5 +1585,29 @@ tests ran 50 times under the race detector with no failures.
 **Changes vs. plan:**
 - The `write` option is `AllowBlindOverwrite` (zero value = safe), replacing `RequireReadBeforeOverwrite` (D-038).
 - `write`'s overwrite diff is still pending CORE-031, as planned.
+
+**Re-estimates:** none.
+
+### Sprint 3 review (2026-10-23)
+
+**Done:** all 5 tickets. Process-tree kill is verified on macOS natively and on Linux in Docker (`make
+test-linux`). Windows is cross-compiled and vetted, and its tests run in CI.
+
+**Found and fixed along the way:**
+- **Hang on ignored SIGTERM (Exec).** Escalation to SIGKILL happened only after `Wait` returned, so a process
+  that ignores SIGTERM would hang `Exec` forever. Fixed before the first test run.
+- **Data race (abort matrix).** A pid-file poller started before the agent existed, so it could read the agent
+  while it was being written.
+- **Flaky ordering test (scheduler).** It released the slow call from inside the fast tool rather than on the emitted
+  end event. 300 runs clean after the fix.
+- **Lost queued messages (queues).** Messages drained just before a max-turns or abort stop could be lost. They are
+  now requeued for the next run.
+- **Test portability.** `printf '\xHH'` doesn't work in dash, BSD `seq` prints `1e+06`, and stdout/stderr
+  ordering isn't guaranteed across pipes. All found on Linux; the tests now use portable forms.
+
+**Changes vs. plan:**
+- The abort rows for `BeforeToolCall`/`AfterToolCall` move to CORE-045, where the hooks exist. Steering is covered
+  by its own tests.
+- Background processes started by a command that exits normally keep running, on both OSes (D-039).
 
 **Re-estimates:** none.
