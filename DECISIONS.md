@@ -225,6 +225,18 @@ The hints are, in order:
 Every hint shows the exact current text, numbered like `read`, so the model can copy it. Files over 1 MB get only
 the whitespace hint. Measured cost: about 30 ms for a 10k-line file.
 
+### D-043 grep: ripgrep defaults, one semantics for both backends (CORE-032)
+Both backends behave alike:
+- **Ignore files:** `.gitignore`, `.ignore` (which wins) and `.git/info/exclude` are honoured, also outside git
+  repositories (`--no-require-git`). Ignore files in parent directories up to the repository root apply.
+- **Skipped:** hidden entries, symlinks, and binary files (a NUL in the first 64 KB).
+- **Order:** sorted by path.
+
+ripgrep's `--glob` overrides ignore files, so it isn't passed. The glob filters results instead, so ignored files
+stay ignored whatever glob the model uses. A glob without `/` matches file names at any depth, one with `/` matches
+paths relative to the search root, and globs don't apply when the path is a single file. The shared tests run
+against both backends on macOS and on Linux (with and without ripgrep).
+
 ## Dependencies
 
 | Module | Used in | Justification |
@@ -232,7 +244,7 @@ the whitespace hint. Measured cost: about 30 ms for a 10k-line file.
 | `github.com/santhosh-tekuri/jsonschema/v6` | `tool` | Full JSON Schema validation with precise error locations |
 | `github.com/aymanbagabas/go-udiff` | `tool/builtin` | Unified diffs (edit/write `Details.diff`, capped at 64 KB). No dependencies. Maintained by a Charm developer. |
 | `github.com/bmatcuk/doublestar/v4` | `tool/builtin` | `**` globs. No dependencies. |
-| gitignore matcher | `tool/builtin` | Chosen in the CORE-032 spike |
+| `github.com/bmatcuk/doublestar/v4` (as the engine of `internal/ignore`) | `internal/ignore` | gitignore matching is our own ~150-line package on top of doublestar, tested against real `git check-ignore`. The existing Go gitignore libraries either lack nesting/negation or pull in all of go-git (CORE-032 spike). |
 | `golang.org/x/sys` | `execenv` | Windows Job Objects |
 | `golang.org/x/text` | `internal/textedit` | NFKC for edit hints |
 | `charm.land/bubbletea/v2` | `teabridge` | TUI integration point |
