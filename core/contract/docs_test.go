@@ -2,7 +2,11 @@ package contract
 
 import (
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -88,6 +92,38 @@ func TestRPCDocExamplesAreValid(t *testing.T) {
 		var st AgentState
 		if err := dec.Decode(&st); err != nil {
 			t.Errorf("rpc.md example is neither a server line nor an AgentState: %v\n%s", err, b[1])
+		}
+	}
+}
+
+// TestEveryExportedTypeIsDocumented checks that each exported type of this package is named
+// in contracts.md, events.md, or rpc.md.
+func TestEveryExportedTypeIsDocumented(t *testing.T) {
+	docs := readDoc(t, "contracts.md") + readDoc(t, "events.md") + readDoc(t, "rpc.md")
+	fset := token.NewFileSet()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.Decls {
+			gd, ok := d.(*ast.GenDecl)
+			if !ok || gd.Tok != token.TYPE {
+				continue
+			}
+			for _, spec := range gd.Specs {
+				name := spec.(*ast.TypeSpec).Name.Name
+				if ast.IsExported(name) && !regexp.MustCompile(`\b`+name+`\b`).MatchString(docs) {
+					t.Errorf("exported type %s is not mentioned in docs/contracts.md, events.md, or rpc.md", name)
+				}
+			}
 		}
 	}
 }

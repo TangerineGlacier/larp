@@ -250,3 +250,50 @@ res := headless.RunTask(ctx, contract.TaskOptions{
 ## RPC
 
 See [rpc.md](rpc.md). Go clients decode server lines with `contract.UnmarshalRPCOutLine`.
+
+## Type index
+
+Every exported type in `contract`, by file. A test fails if a new exported type is not listed here (or elsewhere in
+these docs).
+
+| Type | File | Purpose |
+|---|---|---|
+| `CacheHint` | message.go | Opaque caching hint, carried through untouched |
+| `Block`, `Blocks`, `BlockType` | message.go | Content block union, self-decoding slice, discriminator |
+| `TextBlock`, `ImageBlock`, `ThinkingBlock`, `ToolCallBlock` | message.go | Content block variants |
+| `Message`, `Messages`, `Role` | message.go | Message union, self-decoding slice, discriminator |
+| `UserMessage`, `AssistantMessage`, `ToolResultMessage` | message.go | Message variants |
+| `Origin` | message.go | Why a user message exists (prompt, steer, follow_up, compaction_summary, extension) |
+| `StopReason` | message.go | Why an assistant message ended |
+| `Usage`, `Cost` | message.go | Token usage and USD cost |
+| `Provider`, `ProviderFactory` | provider.go | The model interface and its registry factory |
+| `ModelInfo`, `ModelPricing` | provider.go | Model metadata and per-million-token prices |
+| `Request`, `SystemPart`, `ToolSpec`, `ThinkingLevel` | provider.go | One provider call |
+| `ProviderEvent` | provider.go | Stream event union |
+| `StreamStart`, `StreamTextDelta`, `StreamThinkingDelta`, `StreamToolCallStart`, `StreamToolCallArgsDelta`, `StreamBlockEnd`, `StreamUsage`, `StreamRetry`, `StreamDone`, `StreamError` | provider.go | Stream event variants |
+| `UsagePatch` | provider.go | Partial usage in `StreamUsage` |
+| `ProviderError`, `ErrorCode` | provider.go | Provider failure and its classification |
+| `Event`, `EventType`, `EventMeta` | event.go | Engine event union, discriminator, `seq`/`ts`/`runId` |
+| `AgentStart` … `AgentEnd` | event.go | The 20 event variants (see [events.md](events.md)) |
+| `EndReason`, `ErrorSource` | event.go | Why a run ended; where an error came from |
+| `ToolResult`, `ToolUpdate`, `UpdateKind` | tool.go | Tool output, partial updates and their kinds |
+| `Tool`, `ToolRegistry`, `ToolContext` | tool.go | The tool interface, registry, per-call context |
+| `Concurrency`, `ConcurrencyMode` | tool.go | Tool-call scheduling requirement |
+| `FileTracker`, `FileStatus` | tool.go | Stale-write protection |
+| `ExecEnv`, `TempFile` | execenv.go | Execution backend and temp-file handle |
+| `FileStat`, `FileType`, `DirEntry`, `WriteOptions` | execenv.go | Filesystem types |
+| `ExecSpec`, `ExecOptions`, `ExecResult` | execenv.go | Running processes |
+| `Extension`, `ExtensionAPI` | extension.go | Compiled-in extensions |
+| `BeforeToolCallHook`, `BeforeDecision` | extension.go | Block or modify a tool call |
+| `AfterToolCallHook`, `ResultOverride` | extension.go | Override a tool result |
+| `TransformContextHook`, `TurnInfo` | extension.go | Rewrite a provider request |
+| `PromptContributor`, `PromptContext` | extension.go | Contribute system-prompt parts |
+| `ToolCallInfo` | extension.go | Tool call identity passed to hooks |
+| `Compactor`, `CompactionInput`, `CompactionResult`, `CompactionReason` | compaction.go | Context compaction |
+| `Session`, `SessionStore`, `SessionHeader`, `SessionSummary` | session.go | Sessions |
+| `SessionEntry`, `EntryBase` | session.go | Entry union and shared fields |
+| `MessageEntry`, `ModelChangeEntry`, `CompactionEntry`, `BranchEntry`, `MetadataEntry`, `CustomEntry`, `UnknownEntry` | session.go | Entry variants |
+| `ModelRef`, `CreateOptions`, `ListFilter` | session.go | Session helpers |
+| `TaskOptions`, `TaskResult` | headless.go | `headless.RunTask` input and output |
+| `RPCCommand`, `RPCError`, `RPCReady`, `RPCResponse`, `RPCEventLine`, `RPCOutLine` | rpc.go | RPC protocol lines |
+| `AgentState` | rpc.go | Agent snapshot (`get_state`) |
