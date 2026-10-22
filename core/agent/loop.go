@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"runtime/debug"
 	"strings"
-	"sync/atomic"
-	"time"
 
 	"github.com/sreevatsansridhar/larp/core/contract"
 	"github.com/sreevatsansridhar/larp/core/tool"
@@ -243,66 +241,6 @@ func (a *Agent) resultMessage(c *contract.ToolCallBlock, res contract.ToolResult
 		ID: a.newID("msg"), Timestamp: a.clock().UnixMilli(), ToolCallID: c.ID, ToolName: c.Name,
 		Content: content, IsError: res.IsError, Details: res.Details,
 	}
-}
-
-// executeTools runs the turn's tool calls and appends their results in call order.
-func (a *Agent) executeTools(ctx context.Context, r *Run, turn int, calls []*contract.ToolCallBlock) []*contract.ToolResultMessage {
-	results := make([]contract.ToolResult, len(calls))
-	for i, c := range calls {
-		results[i] = a.executeCall(ctx, r, turn, c)
-	}
-	out := make([]*contract.ToolResultMessage, len(calls))
-	for i, c := range calls {
-		out[i] = a.resultMessage(c, results[i])
-		a.appendMessage(r, out[i])
-	}
-	return out
-}
-
-// executeCall runs one call through its full lifecycle and returns its result. It never
-// panics: every failure becomes an IsError result.
-func (a *Agent) executeCall(ctx context.Context, r *Run, turn int, c *contract.ToolCallBlock) contract.ToolResult {
-	a.emit(r, &contract.ToolExecutionStart{ToolCallID: c.ID, ToolName: c.Name, Args: c.Args})
-	started := time.Now()
-	res, ran := a.runCall(ctx, r, turn, c)
-	var dur int64
-	if ran {
-		dur = time.Since(started).Milliseconds()
-	}
-	a.emit(r, &contract.ToolExecutionEnd{ToolCallID: c.ID, ToolName: c.Name, Result: res, DurationMs: dur})
-	return res
-}
-
-func (a *Agent) runCall(ctx context.Context, r *Run, _ int, c *contract.ToolCallBlock) (res contract.ToolResult, ran bool) {
-	if ctx.Err() != nil {
-		return tool.Fail("Aborted by user before this tool call ran."), false
-	}
-	if c.ArgsError != "" {
-		return tool.Fail(fmt.Sprintf("Tool call %q was not executed: %s", c.Name, c.ArgsError)), false
-	}
-	t, ok := a.opts.Tools.Get(c.Name)
-	if !ok {
-		return tool.Fail(fmt.Sprintf("Unknown tool %q. Available tools: %s.", c.Name, a.toolNames())), false
-	}
-	spec := t.Spec()
-	if err := tool.ValidateArgs(spec, c.Args); err != nil {
-		return tool.Fail(err.Error()), false
-	}
-
-	var live atomic.Bool
-	live.Store(true)
-	tc := &contract.ToolContext{
-		CWD: a.opts.CWD, Env: a.opts.Env, Files: a.opts.Files, Model: r.model, ToolCallID: c.ID,
-		Update: func(u contract.ToolUpdate) {
-			if live.Load() {
-				a.emit(r, &contract.ToolExecutionUpdate{ToolCallID: c.ID, ToolName: c.Name, Update: u})
-			}
-		},
-	}
-	a.setPending(c.ID, true)
-	defer a.setPending(c.ID, false)
-	defer live.Store(false)
-	return safeExecute(ctx, t, c, tc), true
 }
 
 func (a *Agent) setPending(id string, on bool) {
