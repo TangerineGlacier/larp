@@ -98,7 +98,8 @@ type RunResult struct {
 	// Usage is the run's cumulative usage.
 	Usage        contract.Usage
 	FinalMessage *contract.AssistantMessage
-	// Err describes a failure when Reason is EndError.
+	// Err describes a failure when Reason is EndError, and the cancellation cause
+	// (ErrAborted, ErrClosed, or the caller's context cause) when Reason is EndAborted.
 	Err error
 }
 

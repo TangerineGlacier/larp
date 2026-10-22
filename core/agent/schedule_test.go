@@ -161,16 +161,35 @@ func TestExclusiveIsABarrier(t *testing.T) {
 }
 
 func TestResultsInCallOrderEndsInCompletionOrder(t *testing.T) {
-	second := make(chan struct{})
+	// The slow call may finish only after the fast call's tool_execution_end has been
+	// emitted. Subscribers run synchronously on emit, so releasing from a subscriber (not
+	// from inside the fast tool) makes the order deterministic.
+	fastEnded := make(chan struct{})
 	tl := schedTool{name: "s", conc: fixed(tool.Shared()), run: func(_ context.Context, id string) (contract.ToolResult, error) {
 		if id == "slow" {
-			<-second // finish only after the fast call has finished
-		} else {
-			defer close(second)
+			<-fastEnded
 		}
 		return tool.Text("result " + id), nil
 	}}
-	events := scheduleRun(t, []contract.Tool{tl}, [2]string{"s", `{"id":"slow"}`}, [2]string{"s", `{"id":"fast"}`})
+	m := larptest.NewMockProvider(
+		larptest.Turn().ToolCall("s", `{"id":"slow"}`).ToolCall("s", `{"id":"fast"}`).Build(),
+		larptest.Turn().Text("done").Build(),
+	)
+	a := newAgent(t, m, tl)
+	var once sync.Once
+	a.Subscribe(func(e contract.Event) {
+		if end, ok := e.(*contract.ToolExecutionEnd); ok && end.Result.Content.Text() == "result fast" {
+			once.Do(func() { close(fastEnded) })
+		}
+	})
+	r, err := a.PromptText(context.Background(), "go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := collectWithTimeout(t, r, 10*time.Second)
+	if err := larptest.CheckEventOrder(events); err != nil {
+		t.Fatal(err)
+	}
 	ends := ofType[*contract.ToolExecutionEnd](events)
 	if ends[0].Result.Content.Text() != "result fast" || ends[1].Result.Content.Text() != "result slow" {
 		t.Errorf("tool_execution_end order: %s, %s", ends[0].Result.Content.Text(), ends[1].Result.Content.Text())

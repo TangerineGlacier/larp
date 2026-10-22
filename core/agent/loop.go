@@ -29,6 +29,9 @@ func (a *Agent) runLoop(ctx context.Context, r *Run, input []*contract.UserMessa
 	st := &runState{run: r}
 	reason := contract.EndCompleted
 	defer func() {
+		if reason == contract.EndAborted && st.err == nil {
+			st.err = context.Cause(ctx) // ErrAborted, ErrClosed, or the caller's cause
+		}
 		r.result = RunResult{Reason: reason, Turns: st.turns, Usage: st.usage, FinalMessage: st.final, Err: st.err}
 		a.emit(r, &contract.AgentEnd{Reason: reason, Turns: st.turns, Usage: st.usage, FinalMessage: st.final})
 		a.mu.Lock()
@@ -44,6 +47,10 @@ func (a *Agent) runLoop(ctx context.Context, r *Run, input []*contract.UserMessa
 
 	pending := input
 	for {
+		if st.turns > 0 && ctx.Err() != nil {
+			reason = contract.EndAborted // do not start a new turn after an abort
+			return
+		}
 		if st.turns >= a.opts.MaxTurns {
 			reason = contract.EndMaxTurns
 			return
