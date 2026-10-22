@@ -4,6 +4,7 @@
     "github.com/sreevatsansridhar/larp/core/internal/archtest": 80,
     "github.com/sreevatsansridhar/larp/core/internal/cmd/covercheck": 80,
     "github.com/sreevatsansridhar/larp/core/contract": 90,
-    "github.com/sreevatsansridhar/larp/core/larptest": 90
+    "github.com/sreevatsansridhar/larp/core/larptest": 90,
+    "github.com/sreevatsansridhar/larp/core/event": 90
   }
 }
