@@ -25,7 +25,7 @@ func (a *Agent) emit(r *Run, e contract.Event) { a.bus.Emit(r.ID, e) }
 
 // runLoop drives one run to completion. It always emits agent_start first and agent_end
 // last, and leaves every tool call answered.
-func (a *Agent) runLoop(ctx context.Context, r *Run, input []*contract.UserMessage) {
+func (a *Agent) runLoop(ctx context.Context, r *Run, input []*contract.UserMessage, drained bool) {
 	st := &runState{run: r}
 	reason := contract.EndCompleted
 	defer func() {
@@ -33,6 +33,10 @@ func (a *Agent) runLoop(ctx context.Context, r *Run, input []*contract.UserMessa
 			st.err = context.Cause(ctx) // ErrAborted, ErrClosed, or the caller's cause
 		}
 		r.result = RunResult{Reason: reason, Turns: st.turns, Usage: st.usage, FinalMessage: st.final, Err: st.err}
+		a.mu.Lock()
+		r.finishing = true // queued input from now on waits for the next run
+		a.mu.Unlock()
+		r.emits.Wait() // in-flight QueueUpdate emits land before agent_end
 		a.emit(r, &contract.AgentEnd{Reason: reason, Turns: st.turns, Usage: st.usage, FinalMessage: st.final})
 		a.mu.Lock()
 		a.run = nil
@@ -44,28 +48,63 @@ func (a *Agent) runLoop(ctx context.Context, r *Run, input []*contract.UserMessa
 	provider := a.provider
 	a.mu.Unlock()
 	a.emit(r, &contract.AgentStart{ContractVersion: contract.ContractVersion, Model: provider.Info()})
+	if drained {
+		a.emitQueue(r)
+	}
 
 	pending := input
 	for {
 		if st.turns > 0 && ctx.Err() != nil {
 			reason = contract.EndAborted // do not start a new turn after an abort
+			a.requeue(pending)
 			return
 		}
 		if st.turns >= a.opts.MaxTurns {
 			reason = contract.EndMaxTurns
+			a.requeue(pending)
 			return
 		}
 		st.turns++
 		next, end := a.turn(ctx, st, provider, pending)
-		pending = nil
 		if end != "" {
 			reason = end
 			return
 		}
-		if !next {
+		pending = a.drainQueue(r, !next)
+		if len(pending) > 0 {
+			a.emitQueue(r)
+		} else if !next {
 			return
 		}
 	}
+}
+
+// requeue puts drained messages that will not be delivered in this run back at the front
+// of their queues, so the next run picks them up.
+func (a *Agent) requeue(msgs []*contract.UserMessage) {
+	if len(msgs) == 0 {
+		return
+	}
+	var steer, follow []*contract.UserMessage
+	for _, m := range msgs {
+		if m.Origin == contract.OriginFollowUp {
+			follow = append(follow, m)
+		} else {
+			steer = append(steer, m)
+		}
+	}
+	a.mu.Lock()
+	a.steering = append(steer, a.steering...)
+	a.followUp = append(follow, a.followUp...)
+	a.mu.Unlock()
+}
+
+// emitQueue reports the current queue lengths.
+func (a *Agent) emitQueue(r *Run) {
+	a.mu.Lock()
+	st, fu := len(a.steering), len(a.followUp)
+	a.mu.Unlock()
+	a.emit(r, &contract.QueueUpdate{Steering: st, FollowUp: fu})
 }
 
 // turn runs one turn. next reports whether another turn should follow; end, when set,

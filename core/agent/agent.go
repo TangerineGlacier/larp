@@ -78,6 +78,8 @@ type Agent struct {
 	run      *Run
 	pending  map[string]bool // tool call IDs currently executing
 	closed   bool
+	steering []*contract.UserMessage // injected at the next turn boundary
+	followUp []*contract.UserMessage // injected when the run would otherwise end
 }
 
 // Run is one Prompt or Continue call.
@@ -86,9 +88,13 @@ type Run struct {
 	ID     string
 	model  contract.ModelInfo
 	stream *event.Stream
-	cancel context.CancelCauseFunc
-	done   chan struct{}
-	result RunResult
+	// finishing is set (under Agent.mu) once the run will not accept queued input any
+	// more; enqueues already in flight finish their QueueUpdate emit first (emits).
+	finishing bool
+	emits     sync.WaitGroup
+	cancel    context.CancelCauseFunc
+	done      chan struct{}
+	result    RunResult
 }
 
 // RunResult summarizes a finished run.
@@ -169,17 +175,24 @@ func (a *Agent) Chan(ctx context.Context) <-chan contract.Event { return a.bus.C
 // Prompt starts a run that answers content (text and image blocks). ctx bounds the run:
 // cancelling it aborts the run, like Abort.
 func (a *Agent) Prompt(ctx context.Context, content contract.Blocks) (*Run, error) {
+	if err := checkPrompt(content); err != nil {
+		return nil, err
+	}
+	return a.start(ctx, []*contract.UserMessage{a.userMessage(content, contract.OriginPrompt)})
+}
+
+func checkPrompt(content contract.Blocks) error {
 	if len(content) == 0 {
-		return nil, errors.New("agent: empty prompt")
+		return errors.New("agent: empty prompt")
 	}
 	for _, b := range content {
 		switch b.(type) {
 		case *contract.TextBlock, *contract.ImageBlock:
 		default:
-			return nil, fmt.Errorf("agent: prompt may contain only text and image blocks, not %s", b.BlockType())
+			return fmt.Errorf("agent: prompt may contain only text and image blocks, not %s", b.BlockType())
 		}
 	}
-	return a.start(ctx, []*contract.UserMessage{a.userMessage(content, contract.OriginPrompt)})
+	return nil
 }
 
 // PromptText is Prompt with a single text block.
@@ -203,12 +216,108 @@ func (a *Agent) start(ctx context.Context, input []*contract.UserMessage) (*Run,
 	if a.run != nil {
 		return nil, ErrBusy
 	}
+	return a.startLocked(ctx, input), nil
+}
+
+// startLocked starts a run with any input left queued from an earlier run first. a.mu
+// must be held and no run may be active.
+func (a *Agent) startLocked(ctx context.Context, input []*contract.UserMessage) *Run {
+	leftover := append(append([]*contract.UserMessage(nil), a.steering...), a.followUp...)
+	a.steering, a.followUp = nil, nil
 	runCtx, cancel := context.WithCancelCause(ctx)
 	r := &Run{ID: a.newID("run"), model: a.provider.Info(), cancel: cancel, done: make(chan struct{})}
 	r.stream = a.bus.RunEvents(r.ID) // before the first event of the run
 	a.run = r
-	go a.runLoop(runCtx, r, input)
-	return r, nil
+	go a.runLoop(runCtx, r, append(leftover, input...), len(leftover) > 0)
+	return r
+}
+
+// Steer adds a user message to the active run, injected at the next turn boundary: after
+// the current batch of tool calls, before the next model request. Tool calls already
+// requested still run. If no run is active, Steer starts one. It returns the run the
+// message went to and whether it started that run.
+func (a *Agent) Steer(ctx context.Context, content contract.Blocks) (*Run, bool, error) {
+	return a.enqueue(ctx, content, contract.OriginSteer)
+}
+
+// FollowUp queues a user message that is processed only when the active run would
+// otherwise end (no tool calls and no steering left). If no run is active, it starts one.
+func (a *Agent) FollowUp(ctx context.Context, content contract.Blocks) (*Run, bool, error) {
+	return a.enqueue(ctx, content, contract.OriginFollowUp)
+}
+
+func (a *Agent) enqueue(ctx context.Context, content contract.Blocks, origin contract.Origin) (*Run, bool, error) {
+	if err := checkPrompt(content); err != nil {
+		return nil, false, err
+	}
+	msg := a.userMessage(content, origin)
+	for {
+		a.mu.Lock()
+		if a.closed {
+			a.mu.Unlock()
+			return nil, false, ErrClosed
+		}
+		r := a.run
+		switch {
+		case r == nil:
+			run := a.startLocked(ctx, []*contract.UserMessage{msg})
+			a.mu.Unlock()
+			return run, true, nil
+		case r.finishing:
+			// The run is ending and will not pick the message up: wait, then start anew.
+			a.mu.Unlock()
+			<-r.done
+			continue
+		}
+		if origin == contract.OriginSteer {
+			a.steering = append(a.steering, msg)
+		} else {
+			a.followUp = append(a.followUp, msg)
+		}
+		steering, followUp := len(a.steering), len(a.followUp)
+		r.emits.Add(1)
+		a.mu.Unlock()
+		a.emit(r, &contract.QueueUpdate{Steering: steering, FollowUp: followUp})
+		r.emits.Done()
+		return r, false, nil
+	}
+}
+
+// ClearQueues drops queued steering and follow-up messages and returns how many there were.
+func (a *Agent) ClearQueues() (steering, followUp int) {
+	a.mu.Lock()
+	steering, followUp = len(a.steering), len(a.followUp)
+	a.steering, a.followUp = nil, nil
+	r := a.run
+	if r != nil && !r.finishing && steering+followUp > 0 {
+		r.emits.Add(1)
+	} else {
+		r = nil
+	}
+	a.mu.Unlock()
+	if r != nil {
+		a.emit(r, &contract.QueueUpdate{})
+		r.emits.Done()
+	}
+	return steering, followUp
+}
+
+// drainQueue takes queued messages for the next turn: steering first; follow-ups only
+// when the run would otherwise end. If nothing is queued and the run would end, the run
+// is marked finishing under the same lock, so no message can slip in unseen.
+func (a *Agent) drainQueue(r *Run, wouldEnd bool) []*contract.UserMessage {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var out []*contract.UserMessage
+	switch {
+	case len(a.steering) > 0:
+		out, a.steering = a.steering, nil
+	case wouldEnd && len(a.followUp) > 0:
+		out, a.followUp = a.followUp, nil
+	case wouldEnd:
+		r.finishing = true
+	}
+	return out
 }
 
 // Abort cancels the active run, if any, and reports whether there was one. The run ends
@@ -258,6 +367,8 @@ func (a *Agent) State() contract.AgentState {
 	defer a.mu.Unlock()
 	st := contract.AgentState{
 		Running:          a.run != nil,
+		QueuedSteering:   len(a.steering),
+		QueuedFollowUp:   len(a.followUp),
 		Model:            a.provider.Info(),
 		MessageCount:     len(a.messages),
 		PendingToolCalls: []string{},
