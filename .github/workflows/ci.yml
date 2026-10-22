@@ -1,0 +1,101 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 3 * * 1" # Mondays 03:17 UTC: repeated runs to catch flaky tests
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: |
+            core/go.sum
+            tools/go.sum
+      - name: Build pinned golangci-lint (tools/ is outside go.work, see DECISIONS D-027)
+        working-directory: tools
+        run: GOWORK=off go build -o ../bin/golangci-lint github.com/golangci/golangci-lint/v2/cmd/golangci-lint
+      - name: Formatting (gofumpt, goimports)
+        working-directory: core
+        run: |
+          diff=$(../bin/golangci-lint fmt --diff ./...)
+          if [ -n "$diff" ]; then echo "$diff"; echo "::error::run 'make fmt'"; exit 1; fi
+      - name: golangci-lint
+        working-directory: core
+        run: ../bin/golangci-lint run ./...
+      - name: go vet
+        working-directory: core
+        run: go vet ./...
+
+  test:
+    name: test (${{ matrix.os }}, go ${{ matrix.go }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        go: [minimum, stable]
+    steps:
+      # CRLF/BOM fixtures must reach Windows byte-for-byte (also enforced by .gitattributes).
+      - name: Disable autocrlf
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: ${{ matrix.go == 'minimum' && 'core/go.mod' || '' }}
+          go-version: ${{ matrix.go == 'stable' && 'stable' || '' }}
+          cache-dependency-path: core/go.sum
+      # grep/find have a ripgrep backend and a Go fallback. Linux runs with ripgrep, macOS
+      # without, so both backends are exercised end to end (the shared suites also force each one).
+      - name: Install ripgrep (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q ripgrep
+      - name: Remove ripgrep (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew uninstall --ignore-dependencies ripgrep 2>/dev/null || true
+          if command -v rg; then echo "::error::ripgrep still on PATH"; exit 1; fi
+      - name: Build
+        working-directory: core
+        run: go build ./...
+      - name: Test (race)
+        if: github.event_name != 'schedule' && !(runner.os == 'Linux' && matrix.go == 'minimum')
+        working-directory: core
+        run: go test -race ./...
+      - name: Test with coverage (race)
+        if: github.event_name != 'schedule' && runner.os == 'Linux' && matrix.go == 'minimum'
+        working-directory: core
+        run: go test -race -covermode=atomic -coverprofile=coverage.txt ./...
+      - name: Coverage thresholds
+        if: github.event_name != 'schedule' && runner.os == 'Linux' && matrix.go == 'minimum'
+        working-directory: core
+        run: go run ./internal/cmd/covercheck -profile coverage.txt -config coverage.json
+      - name: Upload coverage
+        if: github.event_name != 'schedule' && runner.os == 'Linux' && matrix.go == 'minimum'
+        uses: actions/upload-artifact@v5
+        with:
+          name: coverage
+          path: core/coverage.txt
+      - name: Repeated test run (flake hunt)
+        if: github.event_name == 'schedule'
+        working-directory: core
+        run: go test -race -count=20 ./...
