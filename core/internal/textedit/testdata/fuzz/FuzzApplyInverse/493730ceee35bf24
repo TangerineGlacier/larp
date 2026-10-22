@@ -1,0 +1,5 @@
+go test fuzz v1
+string("é0000\ufeff")
+int(6)
+int(5)
+string("0")

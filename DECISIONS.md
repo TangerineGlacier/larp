@@ -204,6 +204,27 @@ best-effort. Merging them into one pipe (`2>&1`) would preserve the order, but U
 apart (`ToolUpdate.Stream`). Commands get `PAGER=cat`, `GIT_PAGER=cat` and `GIT_TERMINAL_PROMPT=0`, so they never
 block on a pager or a credential prompt. A killed process reports `exitCode: null`.
 
+### D-041 Edit engine writes from the original bytes (CORE-029)
+Matching happens in an LF-normalized view of the file, but the output is assembled from the original bytes. An
+exact offset map lets everything outside the matches be copied verbatim, and only replacement text is encoded with
+the dominant line ending. The result: mixed-ending files, lone `\r`, BOMs and unrelated bytes are never touched.
+Other rules:
+- **Trailing newline:** if an edit reaches the end of the file, the file's original trailing-newline state is
+  restored.
+- **BOM in `oldText`:** a leading U+FEFF is treated as a quoted BOM only when the file has a BOM and the exact text
+  wasn't found. U+FEFF elsewhere is ordinary content.
+- **Fuzzing:** the fuzzer found two engine bugs (BOM stripping) and one test-oracle bug (overlapping occurrences).
+  All three are kept as regression inputs in `testdata/fuzz/`.
+
+### D-042 Not-found hints show the actual text, never apply it (CORE-030)
+The hints are, in order:
+1. a whitespace-insensitive match, naming the indentation, trailing-space or inner-spacing difference
+2. a typographic-character match (NFKC, curly quotes, dashes, NBSP), naming the differing character
+3. the nearest window by bigram Dice similarity (≥ 0.6), with ±3 lines of context
+
+Every hint shows the exact current text, numbered like `read`, so the model can copy it. Files over 1 MB get only
+the whitespace hint. Measured cost: about 30 ms for a 10k-line file.
+
 ## Dependencies
 
 | Module | Used in | Justification |
