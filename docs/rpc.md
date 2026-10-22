@@ -3,7 +3,7 @@
 `larp-rpc` (or `rpc.Serve` in-process) lets another process drive the engine over stdin/stdout. The web UI uses it,
 and any language can be the client. Go types are in `core/contract/rpc.go`.
 
-Status: **draft** (CORE-007). It becomes final with the implementation in CORE-039.
+Status: **implemented** (CORE-039). `compact` answers `unsupported` until compaction lands (CORE-042).
 
 ## Framing
 
@@ -85,8 +85,13 @@ and the ordering guarantees.
 ## Running it
 
 ```bash
-larp-rpc --mock script.json --cwd ./repo     # replay a MockProvider script (no API key needed)
+larp-rpc --mock script.json --cwd ./repo          # replay a MockProvider script (no API key needed)
+larp-rpc --provider anthropic --model claude-x     # a provider registered in this binary
+larp-rpc --memory ...                              # keep sessions in memory instead of $LARP_HOME
 ```
+
+Sessions are written as JSONL under `$LARP_HOME/sessions` (or `--home`), unless `--memory` is given. A command's
+`response` is always written before the events it causes.
 
 A real provider needs a binary that registers it. Go cannot load providers at runtime, so a `main` package
 blank-imports the provider and calls `rpc.Serve` (see contracts.md, "Registering providers").

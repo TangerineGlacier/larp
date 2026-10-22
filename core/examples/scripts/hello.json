@@ -1,0 +1,6 @@
+{
+  "turns": [
+    {"text": "Let me look around.", "toolCalls": [{"name": "ls", "args": {}}]},
+    {"text": "The workspace is ready."}
+  ]
+}

@@ -412,6 +412,13 @@ func (a *Agent) SetProvider(p contract.Provider) error {
 	return nil
 }
 
+// Provider returns the current provider.
+func (a *Agent) Provider() contract.Provider {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.provider
+}
+
 // Messages returns a deep copy of the conversation.
 func (a *Agent) Messages() contract.Messages {
 	a.mu.Lock()
@@ -434,6 +441,9 @@ func (a *Agent) State() contract.AgentState {
 	}
 	if a.run != nil {
 		st.RunID = a.run.ID
+	}
+	if a.opts.Session != nil {
+		st.SessionID = a.opts.Session.Header().ID
 	}
 	for id := range a.pending {
 		st.PendingToolCalls = append(st.PendingToolCalls, id)

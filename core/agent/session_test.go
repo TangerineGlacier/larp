@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -122,12 +123,18 @@ func TestResumeFromSession(t *testing.T) {
 	}
 }
 
+var (
+	registryOnce sync.Once
+	lastOpened   atomic.Value
+)
+
 func TestResumeOpensProviderFromRegistry(t *testing.T) {
 	const name = "agent-test-registry"
-	opened := ""
-	contract.RegisterProvider(name, func(model string) (contract.Provider, error) {
-		opened = model
-		return larptest.NewMockProvider(larptest.Turn().Text("from registry").Build()).WithInfo(contract.ModelInfo{ID: model, Provider: name}), nil
+	registryOnce.Do(func() { // the registry is process-wide; -count>1 reruns the test
+		contract.RegisterProvider(name, func(model string) (contract.Provider, error) {
+			lastOpened.Store(model)
+			return larptest.NewMockProvider(larptest.Turn().Text("from registry").Build()).WithInfo(contract.ModelInfo{ID: model, Provider: name}), nil
+		})
 	})
 	s := newSession(t)
 	if _, err := s.Append(context.Background(), &contract.ModelChangeEntry{Provider: name, Model: "big-model"}); err != nil {
@@ -138,8 +145,8 @@ func TestResumeOpensProviderFromRegistry(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	if opened != "big-model" || a.State().Model.ID != "big-model" {
-		t.Errorf("opened %q, model %q", opened, a.State().Model.ID)
+	if got, _ := lastOpened.Load().(string); got != "big-model" || a.State().Model.ID != "big-model" {
+		t.Errorf("opened %q, model %q", got, a.State().Model.ID)
 	}
 	// No model recorded and no provider given: a clear error.
 	if _, err := FromSession(context.Background(), newSession(t), Options{}); err == nil || !strings.Contains(err.Error(), "records no model") {
