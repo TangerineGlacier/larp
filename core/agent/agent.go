@@ -1,0 +1,300 @@
+package agent
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"iter"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/sreevatsansridhar/larp/core/event"
+	"github.com/sreevatsansridhar/larp/core/tool"
+)
+
+// DefaultMaxTurns is used when Options.MaxTurns is 0.
+const DefaultMaxTurns = 50
+
+var (
+	// ErrBusy is returned when a run is requested while another run is active. Use Steer or
+	// FollowUp to add input to an active run.
+	ErrBusy = errors.New("agent is busy with another run")
+	// ErrAborted is the cancellation cause of a run stopped with Agent.Abort.
+	ErrAborted = errors.New("run aborted")
+	// ErrClosed is returned after Close.
+	ErrClosed = errors.New("agent is closed")
+)
+
+// Options configures an Agent.
+type Options struct {
+	// Provider streams model responses. Required.
+	Provider contract.Provider
+	// Tools are the callable tools; nil means none. The registry may change between runs.
+	Tools contract.ToolRegistry
+	// Env is the execution backend passed to tools in their ToolContext.
+	Env contract.ExecEnv
+	// Files tracks file state for stale-write protection; passed to tools.
+	Files contract.FileTracker
+	// CWD is the working directory passed to tools.
+	CWD string
+	// System is the system prompt.
+	System []contract.SystemPart
+	// Messages seeds the conversation (e.g. when resuming).
+	Messages contract.Messages
+	// MaxTurns caps each run; 0 means DefaultMaxTurns.
+	MaxTurns int
+	// MaxOutputTokens and Thinking are sent with every request.
+	MaxOutputTokens int
+	Thinking        contract.ThinkingLevel
+	// TransformContext rewrites each request before it is sent (see
+	// contract.TransformContextHook). It runs after extension hooks.
+	TransformContext contract.TransformContextHook
+	// Logger receives diagnostics; nil discards them.
+	Logger *slog.Logger
+	// Clock and NewID make runs deterministic in tests; nil means time.Now and random IDs.
+	Clock func() time.Time
+	NewID func(prefix string) string
+}
+
+// Agent runs conversations with a model and its tools. It runs one run at a time; all
+// methods are safe for concurrent use.
+type Agent struct {
+	opts  Options
+	bus   *event.Bus
+	clock func() time.Time
+	newID func(prefix string) string
+	log   *slog.Logger
+
+	mu       sync.Mutex
+	provider contract.Provider
+	messages contract.Messages
+	usage    contract.Usage
+	run      *Run
+	pending  map[string]bool // tool call IDs currently executing
+	closed   bool
+}
+
+// Run is one Prompt or Continue call.
+type Run struct {
+	// ID identifies the run in events (EventMeta.RunID).
+	ID     string
+	model  contract.ModelInfo
+	stream *event.Stream
+	cancel context.CancelCauseFunc
+	done   chan struct{}
+	result RunResult
+}
+
+// RunResult summarizes a finished run.
+type RunResult struct {
+	Reason contract.EndReason
+	Turns  int
+	// Usage is the run's cumulative usage.
+	Usage        contract.Usage
+	FinalMessage *contract.AssistantMessage
+	// Err describes a failure when Reason is EndError.
+	Err error
+}
+
+// Events returns the run's events from its agent_start to its agent_end. It may be
+// consumed once, before or after the run finishes.
+func (r *Run) Events() iter.Seq[contract.Event] { return r.stream.All(context.Background()) }
+
+// Wait blocks until the run ends and returns its result. It never fails: problems are
+// reported in RunResult.
+func (r *Run) Wait() RunResult {
+	<-r.done
+	return r.result
+}
+
+// Done is closed when the run has ended.
+func (r *Run) Done() <-chan struct{} { return r.done }
+
+// New returns an idle Agent.
+func New(opts Options) (*Agent, error) {
+	if opts.Provider == nil {
+		return nil, errors.New("agent: Options.Provider is required")
+	}
+	if opts.Tools == nil {
+		reg, _ := tool.NewRegistry() // cannot fail without tools
+		opts.Tools = reg
+	}
+	if opts.MaxTurns <= 0 {
+		opts.MaxTurns = DefaultMaxTurns
+	}
+	a := &Agent{
+		opts:     opts,
+		clock:    opts.Clock,
+		newID:    opts.NewID,
+		log:      opts.Logger,
+		provider: opts.Provider,
+		messages: append(contract.Messages(nil), opts.Messages...),
+		pending:  map[string]bool{},
+	}
+	if a.clock == nil {
+		a.clock = time.Now
+	}
+	if a.newID == nil {
+		a.newID = randomID
+	}
+	if a.log == nil {
+		a.log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	a.bus = event.New(event.WithClock(a.clock))
+	return a, nil
+}
+
+func randomID(prefix string) string {
+	var b [8]byte
+	_, _ = rand.Read(b[:]) // crypto/rand.Read never fails on supported platforms
+	return prefix + "_" + hex.EncodeToString(b[:])
+}
+
+// Subscribe calls fn for every event (see event.Bus.Subscribe). Callbacks must be fast.
+func (a *Agent) Subscribe(fn func(contract.Event)) (unsubscribe func()) { return a.bus.Subscribe(fn) }
+
+// Events returns every event emitted after the call, until ctx ends or the agent closes.
+func (a *Agent) Events(ctx context.Context) iter.Seq[contract.Event] { return a.bus.Events(ctx) }
+
+// Chan returns a channel of every event emitted after the call (see event.Bus.Chan).
+func (a *Agent) Chan(ctx context.Context) <-chan contract.Event { return a.bus.Chan(ctx) }
+
+// Prompt starts a run that answers content (text and image blocks). ctx bounds the run:
+// cancelling it aborts the run, like Abort.
+func (a *Agent) Prompt(ctx context.Context, content contract.Blocks) (*Run, error) {
+	if len(content) == 0 {
+		return nil, errors.New("agent: empty prompt")
+	}
+	for _, b := range content {
+		switch b.(type) {
+		case *contract.TextBlock, *contract.ImageBlock:
+		default:
+			return nil, fmt.Errorf("agent: prompt may contain only text and image blocks, not %s", b.BlockType())
+		}
+	}
+	return a.start(ctx, []*contract.UserMessage{a.userMessage(content, contract.OriginPrompt)})
+}
+
+// PromptText is Prompt with a single text block.
+func (a *Agent) PromptText(ctx context.Context, text string) (*Run, error) {
+	return a.Prompt(ctx, contract.Blocks{&contract.TextBlock{Text: text}})
+}
+
+// Continue starts a run without new input, for example after an aborted run.
+func (a *Agent) Continue(ctx context.Context) (*Run, error) { return a.start(ctx, nil) }
+
+func (a *Agent) userMessage(content contract.Blocks, origin contract.Origin) *contract.UserMessage {
+	return &contract.UserMessage{ID: a.newID("msg"), Timestamp: a.clock().UnixMilli(), Content: content, Origin: origin}
+}
+
+func (a *Agent) start(ctx context.Context, input []*contract.UserMessage) (*Run, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closed {
+		return nil, ErrClosed
+	}
+	if a.run != nil {
+		return nil, ErrBusy
+	}
+	runCtx, cancel := context.WithCancelCause(ctx)
+	r := &Run{ID: a.newID("run"), model: a.provider.Info(), cancel: cancel, done: make(chan struct{})}
+	r.stream = a.bus.RunEvents(r.ID) // before the first event of the run
+	a.run = r
+	go a.runLoop(runCtx, r, input)
+	return r, nil
+}
+
+// Abort cancels the active run, if any, and reports whether there was one. The run ends
+// with reason aborted and the conversation stays consistent; Abort does not wait.
+func (a *Agent) Abort() bool {
+	a.mu.Lock()
+	r := a.run
+	a.mu.Unlock()
+	if r == nil {
+		return false
+	}
+	r.cancel(ErrAborted)
+	return true
+}
+
+// Running returns the active run, or nil.
+func (a *Agent) Running() *Run {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.run
+}
+
+// SetProvider switches the model for later runs. It fails with ErrBusy during a run.
+func (a *Agent) SetProvider(p contract.Provider) error {
+	if p == nil {
+		return errors.New("agent: nil provider")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.run != nil {
+		return ErrBusy
+	}
+	a.provider = p
+	return nil
+}
+
+// Messages returns a deep copy of the conversation.
+func (a *Agent) Messages() contract.Messages {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return cloneMessages(a.messages)
+}
+
+// State returns a snapshot of the agent.
+func (a *Agent) State() contract.AgentState {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	st := contract.AgentState{
+		Running:          a.run != nil,
+		Model:            a.provider.Info(),
+		MessageCount:     len(a.messages),
+		PendingToolCalls: []string{},
+		Usage:            a.usage.Add(contract.Usage{}),
+	}
+	if a.run != nil {
+		st.RunID = a.run.ID
+	}
+	for id := range a.pending {
+		st.PendingToolCalls = append(st.PendingToolCalls, id)
+	}
+	return st
+}
+
+// Close aborts any active run, waits for it to end, and closes all event streams.
+func (a *Agent) Close() {
+	a.mu.Lock()
+	a.closed = true
+	r := a.run
+	a.mu.Unlock()
+	if r != nil {
+		r.cancel(ErrClosed)
+		<-r.done
+	}
+	a.bus.Close()
+}
+
+func cloneMessages(ms contract.Messages) contract.Messages {
+	if ms == nil {
+		return contract.Messages{}
+	}
+	data, err := json.Marshal(ms)
+	if err != nil {
+		return append(contract.Messages(nil), ms...) // unreachable for engine-built messages
+	}
+	var out contract.Messages
+	if err := json.Unmarshal(data, &out); err != nil {
+		return append(contract.Messages(nil), ms...)
+	}
+	return out
+}
