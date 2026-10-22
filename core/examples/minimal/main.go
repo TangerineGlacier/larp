@@ -24,8 +24,10 @@ import (
 
 	"github.com/sreevatsansridhar/larp/core/agent"
 	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/sreevatsansridhar/larp/core/execenv"
 	"github.com/sreevatsansridhar/larp/core/larptest"
 	"github.com/sreevatsansridhar/larp/core/tool"
+	"github.com/sreevatsansridhar/larp/core/tool/builtin"
 )
 
 func main() {
@@ -39,23 +41,38 @@ func main() {
 }
 
 // scenario is a scripted demo: a provider script, the tools it uses, and the prompt.
+// setup receives a fresh, empty working directory.
 type scenario struct {
 	about  string
 	prompt string
-	setup  func() (contract.Provider, []contract.Tool, error)
+	setup  func(dir string) (contract.Provider, []contract.Tool, error)
 }
 
 var scenarios = map[string]scenario{
 	"echo": {
 		about:  "one tool call to a demo echo tool, then a text answer",
 		prompt: "Say hello through the echo tool.",
-		setup: func() (contract.Provider, []contract.Tool, error) {
+		setup: func(string) (contract.Provider, []contract.Tool, error) {
 			p := larptest.NewMockProvider(
 				larptest.Turn().Thinking("The user wants a greeting via echo.", "sig-demo").
 					Text("I'll use the echo tool.").ToolCall("echo", `{"text":"hello, world"}`).Usage(120, 30).Build(),
 				larptest.Turn().Text("The echo tool said: hello, world.").Usage(180, 12).Build(),
 			)
 			return p, []contract.Tool{echoTool()}, nil
+		},
+	},
+	"files": {
+		about:  "write a file, then read it back and list the directory in parallel",
+		prompt: "Create notes.md with a short todo list, then show me the workspace.",
+		setup: func(string) (contract.Provider, []contract.Tool, error) {
+			p := larptest.NewMockProvider(
+				larptest.Turn().Text("Creating the file.").
+					ToolCall("write", `{"path":"notes/todo.md","content":"# Todo\n\n- [ ] ship sprint 2\n- [ ] demo\n"}`).Build(),
+				larptest.Turn().Text("Checking it.").
+					ToolCall("read", `{"path":"notes/todo.md"}`).ToolCall("ls", `{"path":"notes"}`).Build(),
+				larptest.Turn().Text("notes/todo.md has two open items.").Build(),
+			)
+			return p, builtin.All(builtin.Options{}), nil
 		},
 	},
 }
@@ -89,7 +106,16 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if !ok {
 		return fmt.Errorf("unknown scenario %q (have %s)", *name, strings.Join(scenarioNames(), ", "))
 	}
-	provider, tools, err := sc.setup()
+	dir, err := os.MkdirTemp("", "larp-minimal-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	env, err := execenv.NewLocal(dir)
+	if err != nil {
+		return err
+	}
+	provider, tools, err := sc.setup(dir)
 	if err != nil {
 		return err
 	}
@@ -103,7 +129,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	logger := slog.New(log.NewWithOptions(stderr, log.Options{Level: level, Prefix: "larp"}))
 
-	a, err := agent.New(agent.Options{Provider: provider, Tools: reg, Logger: logger})
+	a, err := agent.New(agent.Options{
+		Provider: provider, Tools: reg, Logger: logger,
+		Env: env, Files: execenv.NewTracker(), CWD: env.CWD(),
+	})
 	if err != nil {
 		return err
 	}

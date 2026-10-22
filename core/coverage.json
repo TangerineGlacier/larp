@@ -8,6 +8,8 @@
     "github.com/sreevatsansridhar/larp/core/event": 90,
     "github.com/sreevatsansridhar/larp/core/tool": 90,
     "github.com/sreevatsansridhar/larp/core/agent": 90,
-    "github.com/sreevatsansridhar/larp/core/teabridge": 90
+    "github.com/sreevatsansridhar/larp/core/teabridge": 90,
+    "github.com/sreevatsansridhar/larp/core/tool/builtin": 90,
+    "github.com/sreevatsansridhar/larp/core/execenv": 85
   }
 }

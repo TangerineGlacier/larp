@@ -1520,7 +1520,8 @@ Updated at the end of each sprint: done, slipped, re-estimates, velocity.
 |---|---|---|---|---|
 | 0 | 30 | 30 (CORE-001…009) | none in code; external items pending (below) | Demo green. Velocity on target. |
 | 1 | 25 | 25 (CORE-010…016, 056) | none | Demo green. |
-| 2 | 24 | – | – | in progress |
+| 2 | 24 | 24 (CORE-017…023) | none | Demo green (`-scenario files`). |
+| 3 | 21 | – | – | in progress |
 
 ### Sprint 0 review (2026-10-22)
 
@@ -1564,3 +1565,24 @@ covercheck 88.9%.
 - `tool.Fail` replaces the planned printf-style `Errorf` (D-036).
 
 **Re-estimates:** none. The TUI teammate can start on `teabridge` + `examples/tea` now.
+
+### Sprint 2 review (2026-10-22)
+
+**Done:** all 7 tickets. Coverage: execenv 91.0%, tool 99.2%, tool/builtin 94.6%, agent 97.1%. The scheduler
+tests ran 50 times under the race detector with no failures.
+
+**Found and fixed along the way:**
+- **Symlinks.** An atomic write through a symlink would have replaced the link with a regular file. Writes now go
+  to the link's target.
+- **Windows paths.** Drive-relative paths such as `C:foo` are rejected, because they resolve against a different
+  directory than intended.
+- **No tracker.** File tools assumed a FileTracker always exists. They now work, without stale protection, when
+  an agent has none.
+- **Invisible characters.** The authoring path turned `\ufeff`/`\ufffd` escapes into raw characters. A scan
+  now runs after every Go file written.
+
+**Changes vs. plan:**
+- The `write` option is `AllowBlindOverwrite` (zero value = safe), replacing `RequireReadBeforeOverwrite` (D-038).
+- `write`'s overwrite diff is still pending CORE-031, as planned.
+
+**Re-estimates:** none.
