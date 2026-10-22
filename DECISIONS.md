@@ -256,8 +256,10 @@ against both backends on macOS and on Linux (with and without ripgrep).
 ### D-045 Compaction in the agent loop (CORE-041/042)
 
 - **Where it runs:** the threshold check runs once per turn, after the turn's user input is appended and before
-  the request is built. If a threshold compaction changes nothing, it is not retried for the rest of that run, so a
-  context that cannot shrink does not add a compaction pair to every turn.
+  the request is built. If a threshold compaction changes nothing, it is retried only after the context has grown by
+  a quarter of the kept tail, so a context that cannot shrink yet does not add a compaction pair to every turn.
+- **Default reserve:** `max(MaxOutputTokens, 16k)`, capped at half the context window. Without the cap, any model
+  with a window of 16k or less had a limit of 0 and tried to compact on every turn (found by the Sprint 6 demo).
 - **The default compactor is deterministic.** `compaction.Digest` lists requests, files, commands (with exit codes),
   searches and the last reply, and makes no model call, so it cannot fail because of the provider. A second
   compaction carries the first summary forward. The LLM summary compactor (CORE-043) falls back to it.

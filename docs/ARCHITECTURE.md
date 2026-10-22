@@ -93,8 +93,8 @@ A package may import only core packages in a strictly lower layer:
 | 3 | `tool/builtin`, `prompt`, `compaction`, `extension`, `session` |
 | 4 | `agent` |
 | 5 | `headless`, `teabridge` |
-| 6 | `rpc` |
-| 7 | `cmd/...`, `examples/...`, `internal/archtest`, `internal/cmd/...` |
+| 6 | `rpc`, `examples/extensions/...` (example extension libraries) |
+| 7 | `cmd/...`, other `examples/...`, `internal/archtest`, `internal/cmd/...` |
 
 Teammates import `contract`, plus `larptest` for MockProvider and `teabridge` for the TUI.
 

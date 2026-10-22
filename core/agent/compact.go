@@ -54,11 +54,23 @@ func (a *Agent) contextRequest() *contract.Request {
 // maybeCompact compacts when the context has reached the limit.
 func (a *Agent) maybeCompact(ctx context.Context, st *runState) {
 	s := a.settings()
-	if !s.Enabled || st.thresholdFailed {
+	if !s.Enabled {
 		return
 	}
-	if est := compaction.Estimate(a.contextRequest()); compaction.ShouldCompact(est, st.run.model, s) {
-		st.thresholdFailed = !a.compact(ctx, st, contract.CompactThreshold)
+	est := compaction.Estimate(a.contextRequest())
+	if !compaction.ShouldCompact(est, st.run.model, s) {
+		return
+	}
+	// After a compaction that changed nothing, wait until the context has grown by a
+	// quarter of the kept tail, so a context that cannot shrink yet is not retried (and
+	// reported) on every turn.
+	if st.thresholdFailedAt > 0 && est < st.thresholdFailedAt+s.KeepRecent()/4 {
+		return
+	}
+	if a.compact(ctx, st, contract.CompactThreshold) {
+		st.thresholdFailedAt = 0
+	} else {
+		st.thresholdFailedAt = est
 	}
 }
 

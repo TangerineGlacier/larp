@@ -21,9 +21,11 @@ type runState struct {
 	final *contract.AssistantMessage
 	err   error
 	// compacted is set when this run compacted the context; overflowed while a
-	// context_overflow is being retried after compaction; thresholdFailed after a
-	// threshold compaction changed nothing (it is not retried in the same run).
-	compacted, overflowed, thresholdFailed bool
+	// context_overflow is being retried after compaction.
+	compacted, overflowed bool
+	// thresholdFailedAt is the context estimate at which a threshold compaction last
+	// changed nothing (0 if none). It is retried only once the context has grown.
+	thresholdFailedAt int
 }
 
 func (a *Agent) emit(r *Run, e contract.Event) { a.bus.Emit(r.ID, e) }

@@ -519,3 +519,30 @@ func TestSummaryCompactorInTheLoop(t *testing.T) {
 		}
 	}
 }
+
+func TestThresholdRetriedOnceContextGrows(t *testing.T) {
+	long := strings.Repeat("y", 800) // ~200 tokens per echo call and result
+	m := larptest.NewMockProvider(
+		larptest.Turn().ToolCall("echo", `{"text":"`+long+`"}`).Build(),
+		larptest.Turn().ToolCall("echo", `{"text":"`+long+`"}`).Build(),
+		larptest.Turn().ToolCall("echo", `{"text":"`+long+`"}`).Build(),
+		larptest.Turn().Text("done").Build(),
+	).WithInfo(smallModel)
+	a := compactAgent(t, m, nil, nil)
+	events, res := run(t, a, big(3200)) // one huge prompt: nothing older to compact at first
+	if res.Reason != contract.EndCompleted || !res.Compacted {
+		t.Fatalf("%s compacted=%v: %s", res.Reason, res.Compacted, types(events))
+	}
+	skipped := 0
+	for _, e := range ofType[*contract.ErrorEvent](events) {
+		if e.Code == "compaction_skipped" {
+			skipped++
+		}
+	}
+	if skipped == 0 || skipped >= res.Turns {
+		t.Errorf("%d skipped attempts in %d turns", skipped, res.Turns)
+	}
+	if u := a.Messages()[0].(*contract.UserMessage); u.Origin != contract.OriginCompactionSummary {
+		t.Error("the huge prompt was not compacted once the context grew")
+	}
+}

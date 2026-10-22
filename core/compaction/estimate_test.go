@@ -92,6 +92,10 @@ func TestShouldCompact(t *testing.T) {
 	if (Settings{ReserveTokens: 1 << 30}).Limit(model) != 0 {
 		t.Error("limit must not go negative")
 	}
+	small := contract.ModelInfo{ContextWindow: 8_000, MaxOutputTokens: 1_000}
+	if s.Limit(small) != 4_000 {
+		t.Errorf("small window: limit %d, want half the window", s.Limit(small))
+	}
 	if s.KeepRecent() != 20_000 || (Settings{KeepRecentTokens: 5}).KeepRecent() != 5 {
 		t.Error("KeepRecent")
 	}

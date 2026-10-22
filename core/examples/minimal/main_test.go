@@ -27,6 +27,27 @@ func TestScenariosRunToCompletion(t *testing.T) {
 	}
 }
 
+func TestSprint6Demos(t *testing.T) {
+	var out, errOut bytes.Buffer
+	if err := run(context.Background(), []string{"-scenario", "long-session"}, &out, &errOut); err != nil {
+		t.Fatalf("long-session: %v\n%s", err, errOut.String())
+	}
+	for _, want := range []string{"compaction_start      threshold", "system prompt parts: base, tools, agents:AGENTS.md, env", "in the session file: 18 messages"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("long-session output lacks %q", want)
+		}
+	}
+	out.Reset()
+	if err := run(context.Background(), []string{"-scenario", "extensions"}, &out, &errOut); err != nil {
+		t.Fatalf("extensions: %v", err)
+	}
+	for _, want := range []string{"Blocked by bashguard", "cache breakpoints the provider received: system:base, tool:ls"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("extensions output lacks %q", want)
+		}
+	}
+}
+
 func TestJSONOutputIsAValidEventStream(t *testing.T) {
 	var out, errOut bytes.Buffer
 	if err := run(context.Background(), []string{"-json"}, &out, &errOut); err != nil {

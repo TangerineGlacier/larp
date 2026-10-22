@@ -38,25 +38,26 @@ func (v Violation) String() string {
 // ranks orders core packages into layers. A package may import only core packages with a
 // strictly lower rank. Paths are relative to Module; the longest matching prefix wins.
 var ranks = map[string]int{
-	"contract":          0,
-	"internal":          1, // internal helpers (textedit, …) depend only on contract
-	"event":             1,
-	"execenv":           1,
-	"larptest":          1,
-	"tool":              2,
-	"tool/builtin":      3,
-	"prompt":            3,
-	"compaction":        3,
-	"extension":         3,
-	"session":           3,
-	"agent":             4,
-	"headless":          5,
-	"teabridge":         5,
-	"rpc":               6,
-	"cmd":               7,
-	"examples":          7,
-	"internal/archtest": 7, // test-only tooling, may look at everything
-	"internal/cmd":      7,
+	"contract":            0,
+	"internal":            1, // internal helpers (textedit, …) depend only on contract
+	"event":               1,
+	"execenv":             1,
+	"larptest":            1,
+	"tool":                2,
+	"tool/builtin":        3,
+	"prompt":              3,
+	"compaction":          3,
+	"extension":           3,
+	"session":             3,
+	"agent":               4,
+	"headless":            5,
+	"teabridge":           5,
+	"rpc":                 6,
+	"cmd":                 7,
+	"examples":            7,
+	"examples/extensions": 6, // example extension libraries, used by the demo binaries
+	"internal/archtest":   7, // test-only tooling, may look at everything
+	"internal/cmd":        7,
 }
 
 // edgePrefixes are the only core packages allowed to depend on Charm (D-024).

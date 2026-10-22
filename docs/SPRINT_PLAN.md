@@ -1524,7 +1524,8 @@ Updated at the end of each sprint: done, slipped, re-estimates, velocity.
 | 3 | 21 | 21 (CORE-024…028) | 3 abort-matrix rows deferred to CORE-045 (hooks) | Demo green (`bash`, `abort`, `steer`). |
 | 4 | 25 | 25 (CORE-029…035) | none | Demo green (`fix-bug`). |
 | 5 | 21 | 21 (CORE-036…040) | none | Demo: `larp-rpc --mock`, conformance suite. |
-| 6 | 20 | – | – | in progress |
+| 6 | 20 | 20 (CORE-041…046) | CORE-041 tokenizer-accuracy criterion unverified (below) | Demo green (`long-session`, `extensions`). |
+| 7 | 25 | – | – | in progress |
 
 ### Sprint 0 review (2026-10-22)
 
@@ -1656,3 +1657,43 @@ the real `larp-rpc` binary in a language-neutral conformance suite. `RunTask` ga
 
 **Re-estimates:** none. The web-UI teammate can drive the engine over `larp-rpc` now, and the TUI teammate can build
 a session picker from `list_sessions`/`resume_session`.
+
+### Sprint 6 review (2026-10-23)
+
+**Done:** all 6 tickets.
+- Long sessions compact automatically (threshold, provider overflow, or on request). The session file keeps every
+  message.
+- The system prompt is built from the base instructions, tool notes, `AGENTS.md` files and the environment, and is
+  rebuilt only when an input changes.
+- Compiled-in extensions can add, replace, block, rewrite and observe. `bashguard` and `cachebreak` are the
+  worked examples, and `docs/extensions.md` is the guide.
+
+**Found and fixed along the way:**
+- **Compaction never ran on small models.** The default response reserve (16k) exceeded the whole window of models
+  with 16k or less, giving a limit of 0. The default reserve is now capped at half the window. Found by the
+  `long-session` demo.
+- **One failed attempt disabled compaction for the run.** After a threshold compaction found nothing to cut, it was
+  never retried in that run, even as the context kept growing. It is now retried once the context has grown by a
+  quarter of the kept tail.
+- **`seq` restarted over RPC.** The server replaces its agent on session switches, and each agent numbered events
+  from 1. New agents now continue from the previous agent's last `seq`. Found when the conformance scenario first
+  produced events after `new_session`.
+- **Panic on an out-of-range keep index** from a compactor. It is now validated, and an unusable result leaves the
+  context unchanged.
+- **Hook-modified arguments were not executed.** The executor passed the model's original arguments to the tool. It
+  now runs the prepared (possibly modified) arguments.
+- **Possible deadlock.** The system-prompt builder emitted an event while holding the agent lock. Fixed before the
+  first run.
+
+**Changes vs. plan:**
+- The RPC `compact` response is `{"runId"}`; token counts arrive in `compaction_end` (D-045).
+- A new optional field, `CompactionResult.Warning`, lets a compactor report a fallback (CORE-043).
+- Headless runs leave out the global `AGENTS.md`, so benchmark results do not depend on the machine (D-048).
+- `examples/extensions` is layer 6, so the demo binaries can import the example extensions.
+
+**Not verified:** CORE-041's "within ±25% of a reference tokenizer" criterion. No tokenizer is available offline.
+The estimate is anchored on the provider's reported usage, so its error only covers messages added since the last
+response. The provider teammate should check it against real counts when the first real provider lands.
+
+**Re-estimates:** none. The caching teammate can ship as an extension now (see `cachebreak`), and the benchmark
+teammate can pass extensions to `RunTask`.

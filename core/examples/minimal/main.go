@@ -24,9 +24,14 @@ import (
 	"charm.land/log/v2"
 
 	"github.com/sreevatsansridhar/larp/core/agent"
+	"github.com/sreevatsansridhar/larp/core/compaction"
 	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/sreevatsansridhar/larp/core/examples/extensions/bashguard"
+	"github.com/sreevatsansridhar/larp/core/examples/extensions/cachebreak"
 	"github.com/sreevatsansridhar/larp/core/execenv"
 	"github.com/sreevatsansridhar/larp/core/larptest"
+	"github.com/sreevatsansridhar/larp/core/prompt"
+	"github.com/sreevatsansridhar/larp/core/session"
 	"github.com/sreevatsansridhar/larp/core/tool"
 	"github.com/sreevatsansridhar/larp/core/tool/builtin"
 )
@@ -51,6 +56,10 @@ type scenario struct {
 	drive func(a *agent.Agent, e contract.Event)
 	// want is the expected end reason; empty means completed.
 	want contract.EndReason
+	// configure, when set, adjusts the agent options (extensions, compaction, …).
+	configure func(dir string, o *agent.Options) error
+	// report, when set, prints a summary after the run.
+	report func(w io.Writer, a *agent.Agent, p contract.Provider) error
 }
 
 var scenarios = map[string]scenario{
@@ -149,6 +158,104 @@ var scenarios = map[string]scenario{
 	},
 }
 
+// smallModel has a small context window so the long-session demo compacts quickly.
+var smallModel = contract.ModelInfo{ID: "mock-small", Provider: "mock", DisplayName: "Mock (12k window)", ContextWindow: 12000, MaxOutputTokens: 1000}
+
+func init() {
+	var longSession contract.Session
+	scenarios["long-session"] = scenario{
+		about:  "a long run on a small context window: the context is compacted, the session keeps everything",
+		prompt: "Review every module in the project and summarize them.",
+		setup: func(dir string) (contract.Provider, []contract.Tool, error) {
+			const modules = 8
+			for i := range modules {
+				var sb strings.Builder
+				fmt.Fprintf(&sb, "// Package mod%d is part of the demo project.\npackage mod%d\n\n", i, i)
+				for j := range 60 {
+					fmt.Fprintf(&sb, "// F%d is helper number %d of module %d.\nfunc F%d() int { return %d }\n\n", j, j, i, j, i*100+j)
+				}
+				if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("mod%d.go", i)), []byte(sb.String()), 0o644); err != nil {
+					return nil, nil, err
+				}
+			}
+			if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte("Summaries are one line per module.\n"), 0o644); err != nil {
+				return nil, nil, err
+			}
+			p := larptest.NewMockProviderFunc(func(req *contract.Request, call int) larptest.TurnScript {
+				if call < modules {
+					return larptest.Turn().Text(fmt.Sprintf("Reading module %d.", call)).
+						ToolCall("read", fmt.Sprintf(`{"path":"mod%d.go"}`, call)).Build()
+				}
+				return larptest.Turn().Text(fmt.Sprintf("Reviewed %d modules: each defines 60 small helpers.", modules)).Build()
+			}).WithInfo(smallModel)
+			return p, builtin.ReadOnly(), nil
+		},
+		configure: func(dir string, o *agent.Options) error {
+			home := filepath.Join(dir, ".larp-home") // removed with the workspace
+			sess, err := session.NewJSONL(home, session.Options{}).Create(context.Background(), contract.CreateOptions{CWD: dir})
+			if err != nil {
+				return err
+			}
+			o.Session = sess
+			longSession = sess
+			o.Compaction = &compaction.Settings{Enabled: true, KeepRecentTokens: 1200}
+			o.SystemBuilder = prompt.NewCache(prompt.Options{}).Build
+			return nil
+		},
+		report: func(w io.Writer, a *agent.Agent, p contract.Provider) error {
+			m := p.(*larptest.MockProvider)
+			last := m.Requests()[len(m.Requests())-1]
+			var ids []string
+			for _, part := range last.System {
+				id := part.ID
+				if strings.HasPrefix(id, "agents:") {
+					id = "agents:" + filepath.Base(id)
+				}
+				ids = append(ids, id)
+			}
+			s := a.State()
+			stored := 0
+			for _, e := range longSession.Entries() {
+				if _, ok := e.(*contract.MessageEntry); ok {
+					stored++
+				}
+			}
+			_, err := fmt.Fprintf(w, "\nsystem prompt parts: %s\nin context: %d messages (the first is the summary); in the session file: %d messages\n",
+				strings.Join(ids, ", "), s.MessageCount, stored)
+			return err
+		},
+	}
+	scenarios["extensions"] = scenario{
+		about:  "compiled-in extensions: bashguard blocks a destructive command, cachebreak marks cache breakpoints",
+		prompt: "Clean up the workspace, then confirm it is fine.",
+		setup: func(string) (contract.Provider, []contract.Tool, error) {
+			p := larptest.NewMockProvider(
+				larptest.Turn().Text("Cleaning up everything.").ToolCall("bash", `{"command":"rm -rf ~"}`).Build(),
+				larptest.Turn().Text("That was blocked; checking the workspace instead.").ToolCall("bash", `{"command":"echo workspace is fine"}`).Build(),
+				larptest.Turn().Text("I did not delete anything; the workspace is fine.").Build(),
+			)
+			return p, builtin.All(builtin.Options{}), nil
+		},
+		configure: func(_ string, o *agent.Options) error {
+			o.System = []contract.SystemPart{{ID: "base", Text: prompt.Base}}
+			o.Extensions = []contract.Extension{bashguard.New(), &cachebreak.Breakpoints{TTL: "1h"}}
+			return nil
+		},
+		report: func(w io.Writer, _ *agent.Agent, p contract.Provider) error {
+			req := p.(*larptest.MockProvider).Requests()[0]
+			marked := []string{}
+			if c := req.System[len(req.System)-1].Cache; c != nil && c.Breakpoint {
+				marked = append(marked, "system:"+req.System[len(req.System)-1].ID)
+			}
+			if c := req.Tools[len(req.Tools)-1].Cache; c != nil && c.Breakpoint {
+				marked = append(marked, "tool:"+req.Tools[len(req.Tools)-1].Name)
+			}
+			_, err := fmt.Fprintf(w, "\ncache breakpoints the provider received: %s\n", strings.Join(marked, ", "))
+			return err
+		},
+	}
+}
+
 type echoParams struct {
 	Text string `json:"text"`
 }
@@ -201,10 +308,16 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	logger := slog.New(log.NewWithOptions(stderr, log.Options{Level: level, Prefix: "larp"}))
 
-	a, err := agent.New(agent.Options{
+	opts := agent.Options{
 		Provider: provider, Tools: reg, Logger: logger,
 		Env: env, Files: execenv.NewTracker(), CWD: env.CWD(),
-	})
+	}
+	if sc.configure != nil {
+		if err := sc.configure(dir, &opts); err != nil {
+			return err
+		}
+	}
+	a, err := agent.New(opts)
 	if err != nil {
 		return err
 	}
@@ -238,6 +351,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	if res.Reason != want {
 		return errors.Join(fmt.Errorf("run ended with %s", res.Reason), res.Err)
+	}
+	if sc.report != nil && !*asJSON {
+		return sc.report(stdout, a, provider)
 	}
 	return nil
 }
@@ -318,6 +434,13 @@ func describe(e contract.Event) (lipgloss.Style, string) {
 		return errStyle, fmt.Sprintf("[%s] %s", e.Source, e.Message)
 	case *contract.QueueUpdate:
 		return dim, fmt.Sprintf("queued: %d steering, %d follow-up", e.Steering, e.FollowUp)
+	case *contract.CompactionStart:
+		return toolStyle, fmt.Sprintf("%s: about %d tokens in context", e.Reason, e.TokensBefore)
+	case *contract.CompactionEnd:
+		if e.Aborted || e.SummaryMessageID == "" {
+			return dim, "context unchanged"
+		}
+		return toolStyle, fmt.Sprintf("now about %d tokens (summary %s)", e.TokensAfter, e.SummaryMessageID)
 	default:
 		return dim, ""
 	}

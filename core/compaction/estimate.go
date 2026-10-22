@@ -17,7 +17,8 @@ type Settings struct {
 	// Enabled turns automatic (threshold) compaction on. Overflow and manual compaction
 	// work regardless.
 	Enabled bool
-	// ReserveTokens is kept free for the response; 0 means max(MaxOutputTokens, 16k).
+	// ReserveTokens is kept free for the response; 0 means max(MaxOutputTokens, 16k),
+	// capped at half the context window.
 	ReserveTokens int
 	// KeepRecentTokens is roughly how much recent conversation is kept verbatim; 0 means
 	// 20k tokens.
@@ -31,7 +32,7 @@ var DefaultSettings = Settings{Enabled: true}
 func (s Settings) Limit(model contract.ModelInfo) int {
 	reserve := s.ReserveTokens
 	if reserve <= 0 {
-		reserve = max(model.MaxOutputTokens, minReserve)
+		reserve = min(max(model.MaxOutputTokens, minReserve), model.ContextWindow/2)
 	}
 	return max(model.ContextWindow-reserve, 0)
 }
