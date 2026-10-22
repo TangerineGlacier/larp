@@ -85,6 +85,13 @@ func serve(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writ
 		return err
 	}
 	opts := rpc.Options{Provider: provider, CWD: f.cwd, MaxTurns: f.maxTurns, Logger: logger}
+	home := f.home
+	if home == "" {
+		if home, err = session.DefaultHome(); err != nil {
+			return err
+		}
+	}
+	opts.GlobalDir = home
 	switch f.compactor {
 	case "digest":
 	case "summary":
@@ -93,12 +100,6 @@ func serve(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writ
 		return fmt.Errorf(`--compactor must be "digest" or "summary", not %q`, f.compactor)
 	}
 	if !f.memory {
-		home := f.home
-		if home == "" {
-			if home, err = session.DefaultHome(); err != nil {
-				return err
-			}
-		}
 		opts.Store = session.NewJSONL(home, session.Options{})
 	}
 	logger.Debug("serving", "cwd", f.cwd, "model", provider.Info().ID)

@@ -285,8 +285,9 @@ func (a *Agent) buildRequest(ctx context.Context, r *Run, turn int, provider con
 	msgs := append(contract.Messages(nil), a.messages...)
 	a.mu.Unlock()
 	meta, _ := json.Marshal(map[string]string{"runId": r.ID}) // cannot fail
+	system := a.buildSystem(ctx, r, provider)
 	req := &contract.Request{
-		System:          append([]contract.SystemPart(nil), a.opts.System...),
+		System:          append([]contract.SystemPart(nil), system...),
 		Messages:        providerView(msgs),
 		Tools:           a.opts.Tools.Specs(),
 		MaxOutputTokens: a.opts.MaxOutputTokens,
@@ -312,6 +313,42 @@ func (a *Agent) buildRequest(ctx context.Context, r *Run, turn int, provider con
 		return req, nil
 	}
 	return out, nil
+}
+
+// buildSystem returns the system prompt for the next request.
+func (a *Agent) buildSystem(ctx context.Context, r *Run, provider contract.Provider) []contract.SystemPart {
+	if a.opts.SystemBuilder == nil {
+		return a.opts.System
+	}
+	pc := contract.PromptContext{CWD: a.opts.CWD, Tools: a.opts.Tools.Specs(), Model: provider.Info(), Env: a.opts.Env}
+	parts, err := callBuilder(ctx, a.opts.SystemBuilder, pc)
+	if err == nil && len(parts) == 0 {
+		err = errors.New("built an empty system prompt")
+	}
+	if err != nil {
+		if ctx.Err() == nil {
+			a.emit(r, &contract.ErrorEvent{
+				Message: "Building the system prompt failed; using the previous one: " + err.Error(),
+				Source:  contract.SourceEngine, Code: "system_prompt",
+			})
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.system
+	}
+	a.mu.Lock()
+	a.system = parts
+	a.mu.Unlock()
+	return parts
+}
+
+func callBuilder(ctx context.Context, fn contract.PromptContributor, pc contract.PromptContext) (parts []contract.SystemPart, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			parts, err = nil, fmt.Errorf("panic: %v", v)
+		}
+	}()
+	return fn(ctx, pc)
 }
 
 func callTransform(ctx context.Context, hook contract.TransformContextHook, req *contract.Request, info contract.TurnInfo) (out *contract.Request, err error) {

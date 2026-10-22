@@ -36,8 +36,11 @@ type Options struct {
 	Store contract.SessionStore
 	// Tools are the available tools; nil means all built-in tools.
 	Tools []contract.Tool
-	// System is the system prompt; nil means the base instructions.
+	// System is a fixed system prompt. When nil, the prompt is built (prompt.Cache) from
+	// the base instructions, the tools, the AGENTS.md files and the environment.
 	System []contract.SystemPart
+	// GlobalDir holds the global AGENTS.md (normally $LARP_HOME); "" means none.
+	GlobalDir string
 	// MaxTurns caps each run; 0 means the agent default.
 	MaxTurns int
 	// Compactor and Compaction configure context compaction (see agent.Options); nil
@@ -67,6 +70,8 @@ type server struct {
 	// written, so a command's response always precedes the events it causes.
 	gate sync.RWMutex
 
+	prompts *prompt.Cache // shared by the agents of this server
+
 	mu      sync.Mutex // guards the fields below
 	agent   *agent.Agent
 	session contract.Session
@@ -87,6 +92,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, opts Options) error
 	if s.opts.Store == nil {
 		s.opts.Store = session.NewMemory(session.Options{})
 	}
+	s.prompts = prompt.NewCache(prompt.Options{Warn: func(msg string) { s.log.Warn(msg) }})
 	s.env = opts.Env
 	if s.env == nil {
 		env, err := execenv.NewLocal(opts.CWD)
@@ -348,14 +354,16 @@ func (s *server) attach(sess contract.Session, p contract.Provider, resume bool)
 	if err != nil {
 		return fmt.Errorf("rpc: tools: %w", err)
 	}
-	system := s.opts.System
-	if system == nil {
-		system = []contract.SystemPart{{ID: "base", Text: prompt.Base}}
-	}
 	opts := agent.Options{
 		Provider: p, Tools: reg, Env: s.env, Files: execenv.NewTracker(), CWD: s.env.CWD(),
-		System: system, MaxTurns: s.opts.MaxTurns, Logger: s.opts.Logger, Session: sess,
+		System: s.opts.System, MaxTurns: s.opts.MaxTurns, Logger: s.opts.Logger, Session: sess,
 		Compactor: s.opts.Compactor, Compaction: s.opts.Compaction,
+	}
+	if opts.System == nil {
+		opts.SystemBuilder = func(ctx context.Context, pc contract.PromptContext) ([]contract.SystemPart, error) {
+			pc.GlobalDir = s.opts.GlobalDir
+			return s.prompts.Build(ctx, pc)
+		}
 	}
 	if prev := s.current(); prev != nil {
 		opts.SeqStart = prev.LastSeq() // keep seq increasing on this connection

@@ -254,6 +254,10 @@ res := headless.RunTask(ctx, contract.TaskOptions{
 `RunTask` never returns an error. Failures show up in `EndReason` (`completed`, `max_turns`, `aborted`, `error`,
 `timeout`) and `Error`. `TaskResult` marshals to JSON and decodes back with its events intact.
 
+The system prompt is built as in interactive use (base instructions, tool notes, the task repository's `AGENTS.md`
+files, environment), except that the global `$LARP_HOME/AGENTS.md` is left out so results do not depend on the
+machine. `SystemPrompt` replaces only the base instructions.
+
 ## RPC
 
 See [rpc.md](rpc.md). Go clients decode server lines with `contract.UnmarshalRPCOutLine`.

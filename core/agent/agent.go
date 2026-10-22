@@ -44,8 +44,13 @@ type Options struct {
 	Files contract.FileTracker
 	// CWD is the working directory passed to tools.
 	CWD string
-	// System is the system prompt.
+	// System is the system prompt. SystemBuilder, when set, takes precedence.
 	System []contract.SystemPart
+	// SystemBuilder, when set, builds the system prompt before every request from the
+	// current tools and model (see prompt.Cache, which rebuilds only when an input
+	// changed). If it fails, a non-fatal error is emitted and the last good prompt (or
+	// System) is used.
+	SystemBuilder contract.PromptContributor
 	// Messages seeds the conversation (e.g. when resuming).
 	Messages contract.Messages
 	// Session, when set, receives every message and model change as it happens. Use
@@ -90,7 +95,8 @@ type Agent struct {
 	messages contract.Messages
 	usage    contract.Usage
 	run      *Run
-	pending  map[string]bool // tool call IDs currently executing
+	system   []contract.SystemPart // the last system prompt sent
+	pending  map[string]bool       // tool call IDs currently executing
 	closed   bool
 	steering []*contract.UserMessage // injected at the next turn boundary
 	followUp []*contract.UserMessage // injected when the run would otherwise end
@@ -162,6 +168,7 @@ func New(opts Options) (*Agent, error) {
 		log:      opts.Logger,
 		provider: opts.Provider,
 		messages: append(contract.Messages(nil), opts.Messages...),
+		system:   opts.System,
 		pending:  map[string]bool{},
 	}
 	if a.clock == nil {

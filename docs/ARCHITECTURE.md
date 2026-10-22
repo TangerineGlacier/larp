@@ -509,8 +509,11 @@ The parts come in a stable order so prompt caching works:
 4. `env`: CWD, OS, and the date (no time)
 5. `ext:<name>` contributions
 
-The prompt is rebuilt only when the tools or context files change. `Options.Base` replaces the base part.
-`Options.Builder` replaces the whole builder.
+The prompt is rebuilt only when the tools or context files change (`prompt.Cache`, keyed on the tool specs, the
+model, the context files' size and modification time, and the date). `Options.Base` replaces the base part.
+`Options.Builder` replaces the whole builder. The agent takes it as `agent.Options.SystemBuilder` and calls it before
+every request; a failure keeps the previous prompt and emits a non-fatal `system_prompt` error. Context files over
+64 KB are truncated with a note. See D-048.
 
 ### 3.10 Headless API and RPC (benchmark and web UI teammates)
 

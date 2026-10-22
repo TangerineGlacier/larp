@@ -298,6 +298,21 @@ to the digest, with a `compaction_fallback` warning, when the call fails, times 
 at the output limit, or returns an empty or over-long summary. Cancelling the run is an abort, not a fallback. The
 default stays `Digest`: it costs nothing and cannot fail; `larp-rpc --compactor summary` opts in.
 
+### D-048 System prompt assembly details (CORE-044)
+
+- **Where files are read:** repository `AGENTS.md` files go through the `ExecEnv` (so a container env sees the
+  container's checkout); the global `$LARP_HOME/AGENTS.md` is read from the local disk, where `$LARP_HOME` lives.
+- **Headless runs skip the global file.** A benchmark result must not depend on the machine it ran on. Repository
+  files are still included because they belong to the task. `larp-rpc` includes the global file (`--home` or
+  `$LARP_HOME`); `rpc.Options.GlobalDir` empty means none, which keeps tests independent of the developer's home.
+- **Change detection** uses each file's size and modification time rather than its contents, so an unchanged prompt
+  costs a few `stat` calls per turn. The date is part of the env part (and the key), so the prompt changes once a day;
+  it never contains the time, which would defeat prompt caching.
+- **Tool guidance** is a short note per built-in tool (the full descriptions already travel with the tool
+  definitions); other tools get the first line of their description.
+- **Part IDs** of extension contributions always start with `ext:`; parts without the prefix get `ext:<name>:`. A
+  contributor that fails or panics is skipped with a warning.
+
 ## Dependencies
 
 | Module | Used in | Justification |

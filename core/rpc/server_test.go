@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -397,6 +398,31 @@ func TestCompactOverRPC(t *testing.T) {
 	msgs := data[map[string]contract.Messages](t, r)["messages"]
 	if len(msgs) != 2 {
 		t.Errorf("new session has %d messages", len(msgs))
+	}
+}
+
+func TestSystemPromptOverRPC(t *testing.T) {
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "AGENTS.md"), []byte("global rule"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := larptest.NewMockProvider(larptest.Turn().Text("a").Build(), larptest.Turn().Text("b").Build())
+	c := startServer(t, Options{Provider: p, GlobalDir: home})
+	c.next()
+	c.response(c.send(map[string]any{"type": "prompt", "content": "x"}))
+	c.until(contract.EventAgentEnd)
+	sys := p.Requests()[0].System
+	if len(sys) != 4 || sys[0].ID != "base" || sys[1].ID != "tools" || sys[2].Text == "" || sys[3].ID != "env" ||
+		!strings.Contains(sys[2].Text, "global rule") {
+		t.Fatalf("system %+v", sys)
+	}
+	// A fixed prompt replaces the builder.
+	c2 := startServer(t, Options{Provider: p, GlobalDir: home, System: []contract.SystemPart{{ID: "x", Text: "fixed"}}})
+	c2.next()
+	c2.response(c2.send(map[string]any{"type": "prompt", "content": "y"}))
+	c2.until(contract.EventAgentEnd)
+	if sys := p.Requests()[1].System; len(sys) != 1 || sys[0].Text != "fixed" {
+		t.Errorf("fixed system %+v", sys)
 	}
 }
 

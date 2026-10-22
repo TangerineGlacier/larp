@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -29,6 +30,9 @@ func tempDir(t *testing.T) string {
 func TestRunTaskEndToEnd(t *testing.T) {
 	dir := tempDir(t)
 	if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("todo: ship\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte("Use tabs.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	p := larptest.NewMockProvider(
@@ -62,9 +66,21 @@ func TestRunTaskEndToEnd(t *testing.T) {
 	if len(res.Messages) != 6 || res.Messages[0].(*contract.UserMessage).Content.Text() != "mark it done" {
 		t.Errorf("%d messages", len(res.Messages))
 	}
-	// The system prompt defaults to the base instructions.
-	if sys := p.Requests()[0].System; len(sys) != 1 || !strings.Contains(sys[0].Text, "L.A.R.P.") {
-		t.Errorf("system %+v", sys)
+	// The system prompt is built from the base instructions, tools, AGENTS.md and env,
+	// and is identical in every request.
+	sys := p.Requests()[0].System
+	var ids []string
+	for _, part := range sys {
+		ids = append(ids, part.ID)
+	}
+	if strings.Join(ids, ",") != "base,tools,agents:"+filepath.Join(dir, "AGENTS.md")+",env" ||
+		!strings.Contains(sys[0].Text, "L.A.R.P.") || !strings.Contains(sys[2].Text, "Use tabs.") {
+		t.Errorf("system %v", ids)
+	}
+	for _, req := range p.Requests()[1:] {
+		if !reflect.DeepEqual(req.System, sys) {
+			t.Error("system prompt changed between requests")
+		}
 	}
 	if tools := p.Requests()[0].Tools; len(tools) != 7 {
 		t.Errorf("default tools: %d", len(tools))

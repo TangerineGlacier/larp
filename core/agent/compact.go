@@ -46,8 +46,9 @@ func (a *Agent) Compact(ctx context.Context) (*Run, error) {
 func (a *Agent) contextRequest() *contract.Request {
 	a.mu.Lock()
 	msgs := append(contract.Messages(nil), a.messages...)
+	system := a.system
 	a.mu.Unlock()
-	return &contract.Request{System: a.opts.System, Messages: providerView(msgs), Tools: a.opts.Tools.Specs()}
+	return &contract.Request{System: system, Messages: providerView(msgs), Tools: a.opts.Tools.Specs()}
 }
 
 // maybeCompact compacts when the context has reached the limit.
@@ -115,7 +116,10 @@ func (a *Agent) compact(ctx context.Context, st *runState, reason contract.Compa
 		a.emit(r, &contract.ErrorEvent{Message: res.Warning, Source: contract.SourceEngine, Code: "compaction_fallback"})
 	}
 	newMsgs := append(contract.Messages{&summary}, msgs[keep:]...)
-	after := compaction.MessagesTokens(providerView(newMsgs)) + compaction.Estimate(&contract.Request{System: a.opts.System, Tools: a.opts.Tools.Specs()})
+	a.mu.Lock()
+	system := a.system
+	a.mu.Unlock()
+	after := compaction.MessagesTokens(providerView(newMsgs)) + compaction.Estimate(&contract.Request{System: system, Tools: a.opts.Tools.Specs()})
 	if s := a.opts.Session; s != nil && r.persistErr == nil {
 		firstKept, ok := entryFor(s, msgs[keep].MessageID())
 		if !ok {

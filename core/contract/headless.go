@@ -25,7 +25,8 @@ type TaskOptions struct {
 	// Timeout cancels the run; 0 means no timeout.
 	Timeout    time.Duration
 	Extensions []Extension
-	// SystemPrompt replaces the base instructions when set.
+	// SystemPrompt replaces the base instructions when set. Tool notes, the repository's
+	// AGENTS.md files and the environment part are still added.
 	SystemPrompt string
 	// Env is the execution backend; nil means the local machine rooted at CWD.
 	Env ExecEnv

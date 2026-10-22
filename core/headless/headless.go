@@ -55,10 +55,13 @@ func RunTask(ctx context.Context, opts contract.TaskOptions) contract.TaskResult
 	if maxTurns <= 0 {
 		maxTurns = DefaultMaxTurns
 	}
-	base := opts.SystemPrompt
-	if base == "" {
-		base = prompt.Base
-	}
+	// Repository AGENTS.md files are included; the global one is not, so a benchmark run
+	// does not depend on the machine it runs on.
+	system := prompt.NewCache(prompt.Options{Base: opts.SystemPrompt, Warn: func(msg string) {
+		if opts.Logger != nil {
+			opts.Logger.Warn(msg)
+		}
+	}})
 	var sess contract.Session
 	if opts.Persist {
 		home, err := session.DefaultHome()
@@ -73,7 +76,7 @@ func RunTask(ctx context.Context, opts contract.TaskOptions) contract.TaskResult
 	}
 	a, err := agent.New(agent.Options{
 		Provider: opts.Provider, Tools: reg, Env: env, Files: execenv.NewTracker(), CWD: env.CWD(), Session: sess,
-		System: []contract.SystemPart{{ID: "base", Text: base}}, MaxTurns: maxTurns, Logger: opts.Logger,
+		SystemBuilder: system.Build, MaxTurns: maxTurns, Logger: opts.Logger,
 	})
 	if err != nil {
 		return fail(err)

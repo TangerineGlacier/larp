@@ -30,6 +30,9 @@ Additive, plus clarifications. The version is bumped once at the release candida
   separating a tool call from its result. (CORE-042)
 - **`CompactionResult.Warning`** (new, optional): reported by the engine as a non-fatal `error` event with code
   `compaction_fallback`. (CORE-043)
+- **`TaskOptions.SystemPrompt`** (clarification): it replaces only the base instructions; tool notes, the task
+  repository's `AGENTS.md` files and the environment part are still added. Headless runs leave out the global
+  `AGENTS.md`. (CORE-044)
 - **Provider requests** no longer include failed assistant messages (`stopReason: "error"`) or empty aborted ones. They
   remain in the history and the session. (CORE-042)
 
