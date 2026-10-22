@@ -1,40 +1,233 @@
-// Command minimal wires the L.A.R.P. engine to a MockProvider and prints every event.
+// Command minimal wires the L.A.R.P. engine to a scripted MockProvider and prints every
+// event. It proves the engine works end to end; it is not the TUI.
 //
-// It proves the engine works end to end; it is not the TUI. Each sprint adds a scenario
-// (see docs/SPRINT_PLAN.md). Run it with:
-//
-//	go run ./examples/minimal
+//	go run ./examples/minimal                    # styled, one line per event
+//	go run ./examples/minimal -json | jq -c .    # raw JSON lines
+//	go run ./examples/minimal -scenario echo     # pick a scenario (see -h)
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
+	"os/signal"
+	"sort"
+	"strings"
 
 	"charm.land/lipgloss/v2"
+	"charm.land/log/v2"
 
+	"github.com/sreevatsansridhar/larp/core/agent"
 	"github.com/sreevatsansridhar/larp/core/contract"
-)
-
-var (
-	titleStyle = lipgloss.NewStyle().
-			Bold(true).
-			Foreground(lipgloss.Color("#FAFAFA")).
-			Background(lipgloss.Color("#7D56F4")).
-			Padding(0, 1)
-	dimStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#888888"))
+	"github.com/sreevatsansridhar/larp/core/larptest"
+	"github.com/sreevatsansridhar/larp/core/tool"
 )
 
 func main() {
-	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	err := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	stop()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "minimal:", err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
-	if _, err := lipgloss.Println(titleStyle.Render("L.A.R.P.") + " " + dimStyle.Render("core engine · contracts "+contract.ContractVersion)); err != nil {
+// scenario is a scripted demo: a provider script, the tools it uses, and the prompt.
+type scenario struct {
+	about  string
+	prompt string
+	setup  func() (contract.Provider, []contract.Tool, error)
+}
+
+var scenarios = map[string]scenario{
+	"echo": {
+		about:  "one tool call to a demo echo tool, then a text answer",
+		prompt: "Say hello through the echo tool.",
+		setup: func() (contract.Provider, []contract.Tool, error) {
+			p := larptest.NewMockProvider(
+				larptest.Turn().Thinking("The user wants a greeting via echo.", "sig-demo").
+					Text("I'll use the echo tool.").ToolCall("echo", `{"text":"hello, world"}`).Usage(120, 30).Build(),
+				larptest.Turn().Text("The echo tool said: hello, world.").Usage(180, 12).Build(),
+			)
+			return p, []contract.Tool{echoTool()}, nil
+		},
+	},
+}
+
+type echoParams struct {
+	Text string `json:"text"`
+}
+
+func echoTool() contract.Tool {
+	spec := contract.ToolSpec{
+		Name:        "echo",
+		Description: "Echo the given text back. A demo tool.",
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"text":{"type":"string","description":"Text to echo."}},"required":["text"],"additionalProperties":false}`),
+	}
+	return tool.New(spec, func(_ context.Context, p echoParams, tc *contract.ToolContext) (contract.ToolResult, error) {
+		tc.Update(contract.ToolUpdate{Kind: contract.UpdateProgress, Message: "echoing " + p.Text})
+		return tool.Text(p.Text), nil
+	}).WithConcurrency(func(echoParams, *contract.ToolContext) contract.Concurrency { return tool.Shared() })
+}
+
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("minimal", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	asJSON := fs.Bool("json", false, "print raw JSON events, one per line")
+	name := fs.String("scenario", "echo", "scenario to run: "+strings.Join(scenarioNames(), ", "))
+	verbose := fs.Bool("v", false, "log engine diagnostics to stderr")
+	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	_, err := lipgloss.Println(dimStyle.Render("The agent loop arrives in Sprint 1 (CORE-016)."))
+	sc, ok := scenarios[*name]
+	if !ok {
+		return fmt.Errorf("unknown scenario %q (have %s)", *name, strings.Join(scenarioNames(), ", "))
+	}
+	provider, tools, err := sc.setup()
+	if err != nil {
+		return err
+	}
+	reg, err := tool.NewRegistry(tools...)
+	if err != nil {
+		return err
+	}
+	level := log.WarnLevel
+	if *verbose {
+		level = log.DebugLevel
+	}
+	logger := slog.New(log.NewWithOptions(stderr, log.Options{Level: level, Prefix: "larp"}))
+
+	a, err := agent.New(agent.Options{Provider: provider, Tools: reg, Logger: logger})
+	if err != nil {
+		return err
+	}
+	defer a.Close()
+
+	r, err := a.PromptText(ctx, sc.prompt)
+	if err != nil {
+		return err
+	}
+	var printErr error
+	for e := range r.Events() {
+		if printErr != nil {
+			continue // keep draining so the run can finish
+		}
+		if *asJSON {
+			printErr = printJSON(stdout, e)
+		} else {
+			_, printErr = lipgloss.Fprintln(stdout, render(e))
+		}
+	}
+	res := r.Wait()
+	if printErr != nil {
+		return printErr
+	}
+	if res.Reason != contract.EndCompleted {
+		return errors.Join(fmt.Errorf("run ended with %s", res.Reason), res.Err)
+	}
+	return nil
+}
+
+func scenarioNames() []string {
+	names := make([]string, 0, len(scenarios))
+	for n := range scenarios {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func printJSON(w io.Writer, e contract.Event) error {
+	data, err := json.Marshal(e)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "%s\n", data)
 	return err
+}
+
+var (
+	dim       = lipgloss.NewStyle().Foreground(lipgloss.Color("#7a7a7a"))
+	lifecycle = lipgloss.NewStyle().Foreground(lipgloss.Color("#7D56F4")).Bold(true)
+	message   = lipgloss.NewStyle().Foreground(lipgloss.Color("#3FA7D6"))
+	delta     = lipgloss.NewStyle().Foreground(lipgloss.Color("#9CCC65"))
+	toolStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#FFB74D"))
+	errStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("#EF5350")).Bold(true)
+)
+
+// render formats one event as "seq type summary".
+func render(e contract.Event) string {
+	style, summary := describe(e)
+	return fmt.Sprintf("%s %s %s", dim.Render(fmt.Sprintf("%4d", e.Meta().Seq)), style.Render(fmt.Sprintf("%-21s", e.Type())), summary)
+}
+
+func describe(e contract.Event) (lipgloss.Style, string) {
+	switch e := e.(type) {
+	case *contract.AgentStart:
+		return lifecycle, fmt.Sprintf("model=%s contract=%s", e.Model.ID, e.ContractVersion)
+	case *contract.TurnStart:
+		return lifecycle, fmt.Sprintf("turn %d", e.Turn)
+	case *contract.TurnEnd:
+		return lifecycle, fmt.Sprintf("turn %d, %d tool result(s)", e.Turn, len(e.ToolResults))
+	case *contract.AgentEnd:
+		return lifecycle, fmt.Sprintf("%s after %d turn(s), %d in / %d out tokens", e.Reason, e.Turns, e.Usage.InputTokens, e.Usage.OutputTokens)
+	case *contract.MessageStart:
+		return message, string(e.Message.Role())
+	case *contract.MessageEnd:
+		return message, describeMessage(e.Message)
+	case *contract.TextDelta:
+		return delta, fmt.Sprintf("%q", e.Delta)
+	case *contract.ThinkingDelta:
+		return delta, dim.Render(fmt.Sprintf("%q", e.Delta))
+	case *contract.ToolCallStart:
+		return toolStyle, fmt.Sprintf("%s (%s)", e.ToolName, e.ToolCallID)
+	case *contract.ToolCallArgsDelta:
+		return toolStyle, e.Delta
+	case *contract.ToolCallEnd:
+		return toolStyle, string(e.Args)
+	case *contract.ToolExecutionStart:
+		return toolStyle, fmt.Sprintf("%s %s", e.ToolName, e.Args)
+	case *contract.ToolExecutionUpdate:
+		if e.Update.Kind == contract.UpdateOutput {
+			return toolStyle, fmt.Sprintf("%s: %q", e.Update.Stream, e.Update.Chunk)
+		}
+		return toolStyle, e.Update.Message
+	case *contract.ToolExecutionEnd:
+		status := "ok"
+		if e.Result.IsError {
+			status = errStyle.Render("error")
+		}
+		return toolStyle, fmt.Sprintf("%s %s in %dms: %q", e.ToolName, status, e.DurationMs, preview(e.Result.Content.Text()))
+	case *contract.UsageReport:
+		return dim, fmt.Sprintf("turn %d: %d in / %d out", e.Turn, e.Usage.InputTokens, e.Usage.OutputTokens)
+	case *contract.ErrorEvent:
+		return errStyle, fmt.Sprintf("[%s] %s", e.Source, e.Message)
+	default:
+		return dim, ""
+	}
+}
+
+func describeMessage(m contract.Message) string {
+	switch m := m.(type) {
+	case *contract.AssistantMessage:
+		return fmt.Sprintf("assistant (%s): %q", m.StopReason, preview(m.Content.Text()))
+	case *contract.ToolResultMessage:
+		return fmt.Sprintf("tool_result for %s", m.ToolCallID)
+	default:
+		return fmt.Sprintf("%s: %q", m.Role(), preview(m.(*contract.UserMessage).Content.Text()))
+	}
+}
+
+func preview(s string) string {
+	const n = 60
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
 }
