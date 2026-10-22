@@ -6,6 +6,8 @@ guarantees consumers can rely on.
 
 - **JSON-safe.** Every event is a flat JSON object with a `"type"` field. It survives `json.Marshal` →
   `contract.UnmarshalEvent` unchanged. The RPC server writes events one per line.
+- **Read-only.** In Go, every consumer receives the same event values. Never modify an event; copy it if you need
+  a changed version.
 - **Forward compatible.** Ignore unknown `type` values and unknown fields. New ones are additive (minor version).
 - **Verified.** Every example below comes from the fixture streams in `core/larptest/testdata/streams/`. Those
   streams pass `larptest.CheckEventOrder`, and a test parses every JSON block on this page.
