@@ -1,21 +1,21 @@
-# CORE-008: MockProvider: scripted responses, tool calls, errors, delays, abort
+# CORE-008: MockProvider: scripted responses, tool calls, errors, delays, pause points
 
 Labels: `core`, `area:testing`, `sprint-0`, `must-have`, `points:5`
 
 ## Description
 
-A `ModelProvider` that replays scripted turns. Used by every engine test and by teammates building UIs without API keys. Builders keep scripts short: `mock.turn().text("hi").toolCall("read", {path})`.
+A `contract.Provider` in `larptest` that replays scripted turns. Used by every engine test and by teammates building UIs without API keys. Fluent builders: `larptest.Turn().Text("hi").ToolCall("read", `{"path":"a"}`)`.
 
 ## Acceptance criteria
 
-- [ ] `new MockProvider({ info?, script })` where script is an array of turns or a function `(request, callIndex) => turn`
-- [ ] Text is chunked into configurable delta sizes; tool-call args streamed as JSON fragments; thinking blocks with signature supported
-- [ ] Can emit `usage`, `retry`, `error` (any code), `max_tokens` stop, malformed args JSON, and a provider that throws (to test core's defensiveness)
-- [ ] `delayMs` per event and `pauseAt(eventType, n)` returning a promise resolved when reached (for abort tests)
-- [ ] Honours `signal`: stops emitting promptly and ends without `done`
-- [ ] `mock.requests` records every `ProviderRequest` received (deep-cloned) so tests can assert on cache hints and context
-- [ ] Scripts load from JSON (`MockProvider.fromFile`) for the `larp-rpc --mock` mode
-- [ ] 100% line coverage on MockProvider itself
+- [ ] `larptest.NewMockProvider(script ...TurnScript)` or `WithScriptFunc(func(req *contract.Request, call int) TurnScript)`
+- [ ] Text chunked into configurable delta sizes; tool args streamed as JSON fragments; thinking with signature
+- [ ] Can emit usage, retry, error (any code), max_tokens, malformed args JSON, close-without-terminal, and an out-of-range index
+- [ ] Per-event delay and `PauseAt(kind, n) <-chan struct{}` + `Resume()` for deterministic abort tests (no sleeps)
+- [ ] Honours ctx: stops and closes the channel promptly; goleak-clean
+- [ ] `Requests()` returns deep copies of every `Request` received (to assert cache hints and context)
+- [ ] `LoadScript(path)` reads JSON scripts for `larp-rpc --mock`
+- [ ] ≥ 95% coverage on the mock itself
 
 ## Details
 
@@ -29,7 +29,7 @@ A `ModelProvider` that replays scripted turns. Used by every engine test and by 
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-008:`

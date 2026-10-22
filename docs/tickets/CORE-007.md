@@ -4,15 +4,15 @@ Labels: `core`, `area:contracts`, `sprint-0`, `must-have`, `points:5`
 
 ## Description
 
-Define the remaining interfaces (ARCHITECTURE §3.4–3.10) as types only: `ToolDefinition`, `ToolResult`, `ToolContext`, `ToolUpdate`, `ToolConcurrency`, `ExecEnv`, `Extension`/`ExtensionApi` and hook signatures, `Session`/`SessionStore`/`SessionEntry`, `Compactor`, `RunTaskOptions`/`TaskResult`, and the RPC line protocol.
+Remaining interfaces (ARCHITECTURE §3.4–3.10), types only: `Tool`, `ToolSpec`, `ToolResult`, `ToolContext`, `ToolUpdate`, `Concurrency`, `FileTracker`, `ExecEnv`, `Extension`/`ExtensionAPI` and hook func types, `Session`/`SessionStore`/`SessionEntry` variants, `Compactor`, `TaskOptions`/`TaskResult`, RPC line types.
 
 ## Acceptance criteria
 
-- [ ] All listed types exported from `@larp/core/contracts` with TSDoc on every member
-- [ ] `CONTRACT_VERSION = "0.1.0"` exported
-- [ ] `docs/rpc.md` drafted with every command/response and an example session transcript
-- [ ] Benchmark teammate approved `RunTaskOptions`/`TaskResult`; web-UI teammate approved RPC; caching teammate approved `transformContext` signature + `CacheHint`
-- [ ] No runtime code in `src/contracts/` except `CONTRACT_VERSION`
+- [ ] All types exported from `contract` with doc comments
+- [ ] `SessionEntry` sealed union incl. `UnknownEntry` that preserves raw JSON
+- [ ] `docs/rpc.md` drafted with every command/response and an example transcript
+- [ ] Benchmark teammate approved `TaskOptions`/`TaskResult`; web-UI teammate approved RPC; caching teammate approved `TransformContextHook` + `CacheHint`
+- [ ] `contract` still imports only the standard library (archtest)
 
 ## Details
 
@@ -26,7 +26,7 @@ Define the remaining interfaces (ARCHITECTURE §3.4–3.10) as types only: `Tool
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-007:`

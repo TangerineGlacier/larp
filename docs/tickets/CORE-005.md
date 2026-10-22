@@ -1,17 +1,18 @@
-# CORE-005: Contracts: ModelProvider, ModelInfo, ProviderRequest, ProviderEvent
+# CORE-005: Contracts: Provider, ModelInfo, Request, ProviderEvent, provider registry
 
 Labels: `core`, `area:contracts`, `sprint-0`, `must-have`, `points:3`
 
 ## Description
 
-Define the provider interface the model-selector teammate implements (ARCHITECTURE §3.2), including the stream event protocol, error codes, retry events and model metadata (context window, max output, image/thinking support, pricing).
+The provider interface the model-selector teammate implements (ARCHITECTURE §3.2): channel-based stream, event protocol, error codes, retry events, model metadata (context window, max output, image/thinking support, pricing), and a `database/sql`-style registry.
 
 ## Acceptance criteria
 
-- [ ] `ModelProvider`, `ModelInfo`, `ModelPricing`, `ToolSpec`, `SystemPromptPart`, `ThinkingLevel`, `ProviderRequest`, `ProviderEvent`, `ProviderError`, `ModelResolver` exported with TSDoc
-- [ ] TSDoc on `stream()` states the contract: never throw, exactly one terminal `done`|`error`, honour `signal`, `index` semantics
-- [ ] `docs/contracts.md` has a "Writing a provider" section with an annotated event sequence for text + 2 tool calls
-- [ ] Model-selector teammate has reviewed and approved the shape (link to review comment in PR)
+- [ ] `Provider`, `ModelInfo`, `ModelPricing`, `ToolSpec`, `SystemPart`, `ThinkingLevel`, `Request`, `ProviderEvent` (+ 10 variants), `ProviderError`, `ErrorCode` exported with doc comments
+- [ ] `Stream` doc comment states the contract: exactly one terminal event, then close; honour ctx; never panic for request/model failures; `Index` semantics
+- [ ] `RegisterProvider(name, Factory)` / `OpenProvider(name, model)` / `Providers()`; duplicate registration panics (like `sql.Register`)
+- [ ] `docs/contracts.md` "Writing a provider" section with an annotated event sequence for text + 2 tool calls
+- [ ] Model-selector teammate approved (link to PR review)
 
 ## Details
 
@@ -25,7 +26,7 @@ Define the provider interface the model-selector teammate implements (ARCHITECTU
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-005:`

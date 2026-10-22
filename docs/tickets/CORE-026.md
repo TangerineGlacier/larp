@@ -1,19 +1,19 @@
-# CORE-026: Abort semantics across the whole loop
+# CORE-026: Cancellation semantics across the whole loop
 
 Labels: `core`, `area:agent`, `sprint-3`, `must-have`, `points:5`
 
 ## Description
 
-Implement the abort table in ARCHITECTURE §5.3: one AbortController per run, external `signal` support, synthetic results for orphaned tool calls, agent reusable afterwards.
+Implement ARCHITECTURE §5.3: one `context.WithCancelCause` per run, `Agent.Abort()`, synthetic results for orphaned calls, agent reusable afterwards.
 
 ## Acceptance criteria
 
-- [ ] `agent.abort()` and `prompt(content, {signal})` both abort
-- [ ] Abort while streaming keeps partial text, drops incomplete tool calls, synthesizes `Aborted by user` results for complete ones
-- [ ] Abort during tools: running tools get the signal; unstarted ones get `Aborted before execution`; results in source order
-- [ ] `assertConsistent(messages)` helper (exported from `./testing`) passes after every abort
-- [ ] `agent_end{reason:aborted}` always emitted exactly once; `done` resolves (not rejects)
-- [ ] After abort, `prompt()` works and the provider receives a valid context
+- [ ] `Agent.Abort()` and cancelling the caller's ctx both abort; `context.Cause` is `ErrAborted` or the caller's cause
+- [ ] Mid-stream: partial text kept, incomplete calls dropped, complete calls get `Aborted by user` results
+- [ ] Mid-tools: running tools see ctx.Done; unstarted get `Aborted before execution`; source order kept
+- [ ] `larptest.AssertConsistent(t, messages)` passes after every abort
+- [ ] Exactly one `AgentEnd{aborted}`; `Run.Wait()` returns normally
+- [ ] `Prompt` works after an abort; provider receives a valid context
 - [ ] Abort while idle is a no-op
 
 ## Details
@@ -28,7 +28,7 @@ Implement the abort table in ARCHITECTURE §5.3: one AbortController per run, ex
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-026:`

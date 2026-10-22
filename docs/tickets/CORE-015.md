@@ -1,20 +1,20 @@
-# CORE-015: Agent public API: prompt/continue, state snapshot, transformContext option
+# CORE-015: Agent public API: New, Prompt/Continue, State, TransformContext option, logging
 
 Labels: `core`, `area:agent`, `sprint-1`, `must-have`, `points:3`
 
 ## Description
 
-The `Agent` class surface used by every consumer: `prompt()`, `continue()`, `abort()` (basic), `subscribe()`, `events()`, `state`, `setProvider()`, `dispose()`, and the single-function `transformContext` option so caching can start early.
+The `agent.Agent` surface used by every consumer, plus the single-function `TransformContext` option so caching can start early. Engine logging goes through `*slog.Logger` (Charm's `log` plugs in as the handler).
 
 ## Acceptance criteria
 
-- [ ] `prompt(content)` returns `AgentRun { runId, events, done: Promise<RunResult> }`; `done` never rejects for agent-level failures
-- [ ] `prompt()` while running throws `AgentBusyError`
-- [ ] `state` returns a deep-frozen snapshot: messages, isRunning, pendingToolCallIds, cumulative usage, model info
-- [ ] `transformContext(request, info, signal)` called before each provider call; receives a clone; output sent to provider; agent state unchanged (verified via `mock.requests`)
-- [ ] `cacheHint` on messages/blocks/system parts/tool specs reaches the provider untouched (test)
-- [ ] `setProvider()` between runs changes the model; emits nothing until the next run's `agent_start`
-- [ ] Every public member has TSDoc
+- [ ] `agent.New(opts Options) (*Agent, error)`; `Prompt(ctx, content) (*Run, error)` where `Run` has `ID`, `Events()`, `Wait() RunResult`
+- [ ] `Prompt` while running → `ErrBusy`
+- [ ] `State()` returns a deep copy: messages, running flag, pending tool call IDs, usage, model info
+- [ ] `Options.TransformContext` called before each provider call with a deep copy; output sent; agent state unchanged (via `MockProvider.Requests()`)
+- [ ] `CacheHint` on messages, blocks, system parts and tool specs reaches the provider untouched
+- [ ] `SetProvider` between runs; `Options.Logger *slog.Logger` (default discard)
+- [ ] Doc comment on every exported identifier
 
 ## Details
 
@@ -28,7 +28,7 @@ The `Agent` class surface used by every consumer: `prompt()`, `continue()`, `abo
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-015:`

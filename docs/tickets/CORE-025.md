@@ -4,17 +4,17 @@ Labels: `core`, `area:tools`, `sprint-3`, `must-have`, `points:5`
 
 ## Description
 
-Implements `bash` per ARCHITECTURE §6 on top of `ExecEnv.exec`.
+Implements `bash` per ARCHITECTURE §6 on top of `ExecEnv.Exec`.
 
 ## Acceptance criteria
 
-- [ ] Streams `tool_execution_update{kind:output}`, coalesced to ≤ 20 updates/s per call
-- [ ] `timeoutSec` default 120, max 600; invalid → validation error
-- [ ] Output > 2000 lines or 50 KB → keep first 200 + last 1800 lines (byte-capped), note with omitted count and temp-file path containing full output
-- [ ] Result text ends with `[exit code: N]`; non-zero exit → `isError: true` (decision: model sees failures as errors) with output
-- [ ] Timeout → isError `Command timed out after Ns` + partial output; abort → `Command aborted` + partial output
-- [ ] 1 M-line output test completes < 5 s and memory stays bounded (spills to temp file while streaming)
-- [ ] `details`: `{exitCode, timedOut, aborted, truncated, fullOutputPath?, durationMs}`; concurrency `exclusive`
+- [ ] Streams `ToolUpdate{Kind: output}` coalesced to ≤ 20/s per call
+- [ ] `timeoutSec` default 120, max 600
+- [ ] > 2000 lines or 50 KB → first 200 + last 1800 lines (byte-capped) + note with omitted count and temp-file path holding full output
+- [ ] Result ends with `[exit code: N]`; non-zero → `IsError` (D-015)
+- [ ] Timeout / abort → `IsError` with partial output
+- [ ] 1M-line output test: < 5 s, bounded memory (spills to temp file while streaming)
+- [ ] `Details`: `{exitCode,timedOut,aborted,truncated,fullOutputPath,durationMs}`; concurrency `exclusive`
 
 ## Details
 
@@ -28,7 +28,7 @@ Implements `bash` per ARCHITECTURE §6 on top of `ExecEnv.exec`.
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-025:`

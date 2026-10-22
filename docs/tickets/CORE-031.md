@@ -4,16 +4,16 @@ Labels: `core`, `area:tools`, `sprint-4`, `must-have`, `points:3`
 
 ## Description
 
-Wire the edit engine into the `edit` tool with file I/O, stale-write protection and UI details. Also back-fill the overwrite diff in `write`.
+Wire the edit engine into the `edit` tool with I/O, stale-write protection and UI details (`go-udiff`). Back-fill the overwrite diff in `write`.
 
 ## Acceptance criteria
 
-- [ ] Schema: `{path, edits: [{oldText, newText, replaceAll?}] (minItems 1)}`
-- [ ] Missing file → isError suggesting `write`; stale file → isError asking to re-read
-- [ ] Writes atomically; updates FileStateTracker
-- [ ] `details`: `{path, diff (unified, 3 lines context), firstChangedLine, replacements}`; model content is a short summary, not the diff
+- [ ] Schema `{path, edits:[{oldText,newText,replaceAll?}] (minItems 1)}`
+- [ ] Missing file → `IsError` suggesting `write`; stale → `IsError` asking to re-read
+- [ ] Atomic write; FileTracker updated
+- [ ] `Details`: `{path,diff,firstChangedLine,replacements}`; model content is a short summary
 - [ ] Concurrency `keyed` on realpath
-- [ ] Edge tests: CRLF file, BOM file, empty file, no trailing newline, emoji/combining marks, file changed on disk mid-session, path outside cwd
+- [ ] Edge tests: CRLF, BOM, empty file, no trailing newline, emoji/combining marks, changed on disk mid-session, outside CWD
 
 ## Details
 
@@ -27,7 +27,7 @@ Wire the edit engine into the `edit` tool with file I/O, stale-write protection 
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-031:`

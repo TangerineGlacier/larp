@@ -8,13 +8,11 @@ Implements `write` per ARCHITECTURE §6.
 
 ## Acceptance criteria
 
-- [ ] Creates parent directories; atomic write via ExecEnv
+- [ ] Creates parents; atomic via ExecEnv
 - [ ] Returns `Wrote N bytes (L lines) to path`
-- [ ] Existing file changed since last read → isError (stale)
-- [ ] Existing file never read → isError asking to read first (option `requireReadBeforeOverwrite`, default true)
-- [ ] Path outside cwd refused unless `allowWritesOutsideCwd`; symlink escape refused
-- [ ] `details`: `{path, bytes, lines, created: boolean, diff?}` (diff when overwriting, via CORE-031 helper once available; until then omitted)
-- [ ] Concurrency: `keyed` on realpath
+- [ ] Stale → `IsError`; existing-but-never-read → `IsError` (option `RequireReadBeforeOverwrite`, default true)
+- [ ] Outside CWD refused unless `AllowWritesOutsideCWD`; symlink escape refused
+- [ ] `Details`: `{path,bytes,lines,created,diff?}` (diff back-filled in CORE-031); concurrency `keyed` on realpath
 
 ## Details
 
@@ -28,7 +26,7 @@ Implements `write` per ARCHITECTURE §6.
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-021:`

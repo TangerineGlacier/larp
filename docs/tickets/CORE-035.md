@@ -8,10 +8,10 @@ The flagship end-to-end test from the spec.
 
 ## Acceptance criteria
 
-- [ ] Temp dir with `src/math.js` (bug) and a `test.js`; MockProvider script: read file, parallel read of test, edit fix, run `node test.js`, final text
-- [ ] Asserts final file bytes exactly
-- [ ] Asserts the full event-type sequence against `test/fixtures/sequences/read-edit-bash.txt` (seq/ts normalized)
-- [ ] Asserts every event JSON round-trips
+- [ ] Temp Go module with a failing test; MockProvider script: read, parallel read of test file, edit fix, `go test ./...`, final text
+- [ ] Final file bytes asserted exactly
+- [ ] Full event-type sequence vs `testdata/sequences/read-edit-bash.golden` (seq/ts normalized; `-update` flag)
+- [ ] Every event JSON round-trips
 - [ ] Runs on all 3 OSes
 
 ## Details
@@ -26,7 +26,7 @@ The flagship end-to-end test from the spec.
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-035:`

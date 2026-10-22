@@ -4,15 +4,15 @@ Labels: `core`, `area:session`, `sprint-5`, `must-have`, `points:5`
 
 ## Description
 
-Tree operations over `id`/`parentId`: rebuild context along the leaf path, move the leaf to branch, copy a path into a new file to fork, list sessions with summaries.
+Tree operations over ID/ParentID.
 
 ## Acceptance criteria
 
-- [ ] `pathTo(entryId)` returns root→entry; `buildContext()` applies the latest compaction on the path
-- [ ] `branchFrom(entryId)` appends a `branch` entry; subsequent appends have `parentId` = branch point; reopening the file lands on the new leaf
-- [ ] `fork(sessionId, entryId)` creates a new file with header `parentSessionId`, `forkedFromEntryId`, containing the path entries (ids preserved)
-- [ ] Branching from a tool-call assistant message whose results are not on the path is rejected (would orphan calls) with a clear error; branching from the matching tool result is allowed
-- [ ] `list({cwd, limit})` sorted by `updatedAt` desc, includes `firstUserText` and `name` metadata; reads only the head/tail of each file
+- [ ] `PathTo`; `BuildContext` applies the latest compaction on the path
+- [ ] `BranchFrom` appends a `BranchEntry`; later appends parent to the branch point; reopen lands on the new leaf
+- [ ] `Fork` creates a new file with `ParentSessionID`, `ForkedFromEntryID`, path entries (IDs preserved)
+- [ ] Branching from an assistant message whose tool results are not on the path is rejected
+- [ ] `List` sorted by `UpdatedAt` desc with `FirstUserText` and name; reads only head/tail of each file
 
 ## Details
 
@@ -26,7 +26,7 @@ Tree operations over `id`/`parentId`: rebuild context along the leaf path, move 
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-037:`

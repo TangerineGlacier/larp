@@ -1,17 +1,17 @@
-# CORE-011: ToolRegistry: add, replace, remove, list, toSpecs
+# CORE-011: tool.Registry: Add, Replace, Remove, List, Specs
 
 Labels: `core`, `area:tools`, `sprint-1`, `must-have`, `points:2`
 
 ## Description
 
-The pluggable tool registry described in ARCHITECTURE §3.4. Built-ins register through the same public API.
+The pluggable registry from ARCHITECTURE §3.4. Built-ins register through the same API.
 
 ## Acceptance criteria
 
-- [ ] `add` throws `DuplicateToolError` on name clash; `replace` overrides (including built-ins); `remove` returns boolean
-- [ ] Tool name validated against `/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/`; schema must be an object schema
-- [ ] `toSpecs()` returns `ToolSpec[]` in registration order (stable for caching); replacing keeps the original position
-- [ ] `onChange` callback lets the agent know to rebuild the system prompt
+- [ ] `Add` returns `ErrDuplicateTool`; `Replace` overrides (incl. built-ins) and keeps position; `Remove` reports whether it existed
+- [ ] Name validated against `^[a-zA-Z][a-zA-Z0-9_-]{0,63}$`; schema must be a JSON object schema
+- [ ] `Specs()` stable registration order (caching-friendly)
+- [ ] `OnChange` callback; safe for concurrent use (`-race` test)
 
 ## Details
 
@@ -25,7 +25,7 @@ The pluggable tool registry described in ARCHITECTURE §3.4. Built-ins register 
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-011:`

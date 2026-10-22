@@ -4,14 +4,14 @@ Labels: `core`, `area:tools`, `sprint-4`, `must-have`, `points:3`
 
 ## Description
 
-Glob file search via `rg --files --glob` or the JS walker + `picomatch`.
+Glob file search via `rg --files --glob` or the Go walker + `doublestar`.
 
 ## Acceptance criteria
 
-- [ ] Params: `pattern, path?, limit? (default 1000)`; results relative to search root, sorted
-- [ ] `**/*.ts`, `src/**`, brace and negation globs behave identically on both backends (shared suite)
-- [ ] Respects `.gitignore`; does not descend into `.git` or `node_modules` when ignored
-- [ ] Windows: results use `/` separators for model consistency (decision recorded)
+- [ ] Params `pattern, path?, limit? (1000)`; results relative and sorted
+- [ ] `**/*.go`, `src/**`, braces behave identically on both backends (shared suite)
+- [ ] Respects `.gitignore`
+- [ ] Results use `/` separators on all OSes (D-027)
 - [ ] Concurrency `shared`
 
 ## Details
@@ -26,7 +26,7 @@ Glob file search via `rg --files --glob` or the JS walker + `picomatch`.
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-033:`

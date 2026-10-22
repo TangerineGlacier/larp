@@ -1,15 +1,15 @@
-# CORE-054: Provider recorder: capture real provider streams into MockProvider scripts
+# CORE-054: Provider recorder: capture real streams into MockProvider scripts
 
 Labels: `core`, `area:testing`, `sprint-7`, `nice-to-have`, `points:2`
 
 ## Description
 
-A wrapper `ModelProvider` that records events to a JSON script, so bugs found with real models become deterministic tests.
+A wrapping Provider that records events to a JSON script for deterministic regression tests.
 
 ## Acceptance criteria
 
-- [ ] `recordProvider(inner, path)` writes a script `MockProvider.fromFile` can replay
-- [ ] Secrets (API keys in metadata) never written
+- [ ] `larptest.Record(inner, path)` output replays with `LoadScript`
+- [ ] Request metadata secrets never written
 
 ## Details
 
@@ -23,7 +23,7 @@ A wrapper `ModelProvider` that records events to a JSON script, so bugs found wi
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-054:`

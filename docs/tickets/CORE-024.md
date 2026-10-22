@@ -1,20 +1,21 @@
-# CORE-024: ExecEnv.exec + process-tree kill on POSIX and Windows
+# CORE-024: ExecEnv.Exec + process-tree kill (Unix process groups, Windows Job Objects)
 
 Labels: `core`, `area:exec`, `sprint-3`, `must-have`, `points:5`
 
 ## Description
 
-Implement `LocalExecEnv.exec` (shell string or argv) with streaming stdout/stderr, timeout and abort that kill the whole process tree. POSIX: spawn detached in a new process group, `SIGTERM` the group, `SIGKILL` after 2 s grace. Windows: `taskkill /PID <pid> /T /F`.
+Implement `Local.Exec` (shell string or argv) with streaming output, timeout and cancellation that kill the whole tree. Unix: `Setpgid`, `SIGTERM` to the group, `SIGKILL` after 2 s. Windows: assign the child to a Job Object with `KILL_ON_JOB_CLOSE` and close it to kill.
 
 ## Acceptance criteria
 
-- [ ] Shell on POSIX: `$SHELL` if bash/zsh/sh, else `/bin/sh`; on Windows: Git Bash if found, else `cmd.exe /d /s /c` (decision recorded)
-- [ ] Test spawns a shell that spawns a grandchild `sleep`; after abort, neither PID is alive (checked via `process.kill(pid, 0)` / `tasklist`) on all 3 OSes
-- [ ] Timeout sets `timedOut: true`, abort sets `aborted: true`; exit code `null` + signal name when killed
-- [ ] Output decoded as UTF-8 with a streaming decoder (no split multi-byte chars across chunks)
-- [ ] stdin closed immediately unless `stdin` given (prevents hangs on interactive commands)
-- [ ] No zombie / handle leak: test runs 200 spawns and checks open handles
-- [ ] Promise settles even if a detached grandchild keeps stdout open (close on parent exit + drain timeout)
+- [ ] Build-tagged `proc_unix.go` / `proc_windows.go`
+- [ ] Shell: Unix `$SHELL` if bash/zsh/sh else `/bin/sh -c`; Windows: Git Bash if found else `cmd.exe /d /s /c` (DECISIONS D-016)
+- [ ] Grandchild test: shell spawns a background `sleep`; after cancel neither PID is alive, on all 3 OSes
+- [ ] `TimedOut`/`Aborted`/`Killed` set correctly; exit code and signal reported
+- [ ] Output chunks are split only on rune boundaries before reaching `OnStdout`
+- [ ] Stdin is empty unless given (no hangs on interactive commands)
+- [ ] `Exec` returns even if a detached grandchild holds the pipes open (`cmd.WaitDelay`)
+- [ ] 200 sequential spawns leak no goroutines or handles (goleak)
 
 ## Details
 
@@ -28,7 +29,7 @@ Implement `LocalExecEnv.exec` (shell string or argv) with streaming stdout/stder
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-024:`

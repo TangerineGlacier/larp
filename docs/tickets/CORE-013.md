@@ -4,16 +4,16 @@ Labels: `core`, `area:agent`, `sprint-1`, `must-have`, `points:5`
 
 ## Description
 
-Consume a provider stream and build the assistant message incrementally, emitting `message_start`, `text_delta`, `thinking_delta`, `tool_call_start`, `tool_call_args_delta`, `tool_call_end`, `message_end`, `provider_retry` and `usage`. Compute cost from `ModelInfo.pricing` when the provider omits it.
+Consume the provider channel with `select` on ctx, build the assistant message, and emit `MessageStart`, `TextDelta`, `ThinkingDelta`, `ToolCallStart`, `ToolCallArgsDelta`, `ToolCallEnd`, `MessageEnd`, `ProviderRetry`, `UsageReport`. Compute cost from pricing when the provider omits it.
 
 ## Acceptance criteria
 
-- [ ] Interleaved block indices handled; blocks ordered by index in the final message
-- [ ] Tool-call args parsed at `block_end`; invalid JSON → `args: {}` + `argsError`
-- [ ] Defensive: provider throws, ends without terminal event, sends unknown index, or sends deltas after `done` → message ends with `stopReason: error` and an `error` event; never an unhandled rejection
-- [ ] `usage` events merge (last value per field wins); cost computed per field from pricing per million tokens
-- [ ] Abort mid-stream: iterator `return()` called, partial text kept, incomplete tool calls dropped, `stopReason: aborted`
-- [ ] Golden test of the exact event sequence for: text only, thinking + text, text + 2 tool calls, retry then success
+- [ ] Interleaved indices handled; blocks ordered by index
+- [ ] Tool args parsed at `BlockEnd`; invalid JSON → `Args: {}` + `ArgsError`
+- [ ] Defensive: channel closed without a terminal event, events after terminal, unknown index → `StopReason: error` + `ErrorEvent`, never a panic
+- [ ] Usage events merge (last value per field wins); cost per field = tokens × price / 1e6
+- [ ] Cancel mid-stream: stop selecting, drain the channel in a goroutine, keep partial text, drop incomplete tool calls, `StopReason: aborted`; goleak clean
+- [ ] Golden sequences: text only, thinking + text, text + 2 tool calls, retry then success
 
 ## Details
 
@@ -27,7 +27,7 @@ Consume a provider stream and build the assistant message incrementally, emittin
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-013:`

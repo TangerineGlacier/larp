@@ -4,13 +4,13 @@ Labels: `core`, `area:context`, `sprint-6`, `must-have`, `points:2`
 
 ## Description
 
-Estimate context size before each provider call: last real `usage.inputTokens` + chars/4 for newer messages (images counted at a fixed 1600 tokens).
+Estimate request size: last real `InputTokens` + chars/4 for newer messages, 1600 per image.
 
 ## Acceptance criteria
 
-- [ ] `estimateTokens(request)` documented as approximate; within ±25% of a reference tokenizer on fixture conversations (fixture counts committed)
-- [ ] `shouldCompact(estimate, model, settings)` uses `contextWindow − max(maxOutputTokens, 16k)` and a configurable threshold
-- [ ] Settings: `compaction: {enabled, reserveTokens, keepRecentTokens}`
+- [ ] `compaction.Estimate(req)` documented as approximate; within ±25% of committed reference counts on fixtures
+- [ ] `ShouldCompact` uses `ContextWindow − max(MaxOutputTokens, 16k)` and a configurable threshold
+- [ ] Settings `{Enabled, ReserveTokens, KeepRecentTokens}`
 
 ## Details
 
@@ -24,7 +24,7 @@ Estimate context size before each provider call: last real `usage.inputTokens` +
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-041:`

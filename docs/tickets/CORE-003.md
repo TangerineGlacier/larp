@@ -4,15 +4,16 @@ Labels: `core`, `area:infra`, `sprint-0`, `must-have`, `points:2`
 
 ## Description
 
-One workflow running install, `npm run check`, `npm test` and coverage on ubuntu-latest, macos-latest and windows-latest with Node 22. Install ripgrep on one leg only, so both the `rg` and JS-fallback paths are exercised in CI.
+One workflow: lint once (Linux), then build + `go test -race` + coverage on ubuntu, macOS and Windows, for the minimum Go (1.26) and `stable`. ripgrep is installed on one leg only so both grep/find backends are exercised.
 
 ## Acceptance criteria
 
-- [ ] `.github/workflows/ci.yml` runs on push and pull_request
-- [ ] Matrix: {ubuntu, macos, windows} × Node 22; all green on an empty test suite plus one smoke test
-- [ ] ripgrep present on ubuntu, absent on macos leg (documented in workflow comments); Windows leg uses default runner image
-- [ ] Coverage report uploaded as an artifact from the ubuntu leg
-- [ ] `git config core.autocrlf false` on Windows so CRLF fixtures are byte-exact
+- [ ] `.github/workflows/ci.yml` on push and pull_request; `actions/setup-go` with `go-version-file: core/go.mod` plus a `stable` leg
+- [ ] golangci-lint-action job on ubuntu; build/test matrix {ubuntu, macos, windows}
+- [ ] ripgrep installed on ubuntu, absent on macOS (comment explains why)
+- [ ] `git config --global core.autocrlf false` before checkout on Windows
+- [ ] Coverage profile uploaded as an artifact; `covercheck` gate runs on ubuntu
+- [ ] Weekly scheduled job runs flaky-prone suites with `-count=20`
 
 ## Details
 
@@ -26,7 +27,7 @@ One workflow running install, `npm run check`, `npm test` and coverage on ubuntu
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-003:`

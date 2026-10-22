@@ -4,15 +4,15 @@ Labels: `core`, `area:context`, `sprint-6`, `must-have`, `points:3`
 
 ## Description
 
-Implement `buildSystemPrompt` per ARCHITECTURE §3.9: base + tool guide + context files + env + extension parts, in a stable order, overridable.
+`prompt.Build` per ARCHITECTURE §3.9.
 
 ## Acceptance criteria
 
-- [ ] Loads `$LARP_HOME/AGENTS.md`, then `AGENTS.md` from repo root (nearest `.git` dir or file) down to cwd; no repo → cwd only
-- [ ] Each file a separate `SystemPromptPart` with id `agents:<path>`; files > 64 KB truncated with a note
-- [ ] Output byte-identical across two calls with the same inputs (caching stability test)
-- [ ] `AgentOptions.systemPrompt` accepts a string (replaces base) or a builder (replaces everything)
-- [ ] Prompt rebuilt only when tools or context files change (registry `onChange`, mtime check at run start)
+- [ ] Loads `$LARP_HOME/AGENTS.md`, then `AGENTS.md` from repo root (nearest `.git` dir or file) down to CWD; no repo → CWD only
+- [ ] One `SystemPart` per file (`agents:<path>`); > 64 KB truncated with a note
+- [ ] Byte-identical output for identical inputs (caching stability test)
+- [ ] `Options.Base` replaces base; `Options.Builder` replaces everything
+- [ ] Rebuilt only when tools or context files change
 
 ## Details
 
@@ -26,7 +26,7 @@ Implement `buildSystemPrompt` per ARCHITECTURE §3.9: base + tool guide + contex
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-044:`

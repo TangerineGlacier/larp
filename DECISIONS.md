@@ -1,121 +1,129 @@
 # Decisions
 
-Non-obvious decisions for `@larp/core`, including every deviation from Pi (studied at `earendil-works/pi@bd3c9b8`).
-Newest last. Format: context → decision → consequence. **[contract]** marks decisions that shape a teammate-facing
-interface. Changing one of those goes through the contract-change policy in `docs/SPRINT_PLAN.md` §4.
+Non-obvious decisions for the L.A.R.P. core engine (`core/`), including every deviation from Pi
+(`earendil-works/pi@bd3c9b8`). Newest last. **[contract]** marks decisions that shape a teammate-facing interface.
+Changing one goes through the contract-change policy in `docs/SPRINT_PLAN.md` §4.
 
 ## Phase 0
 
-### D-001 `docs/plan.md` is a separate, earlier idea
-`docs/plan.md` describes a Go port of Pi with a decision layer. The core engine here is TypeScript, per the project
-spec. `plan.md` is left untouched and does not bind this plan.
+### D-001 Go + Charm, not TypeScript
+The original task spec named TypeScript/npm/Vitest/Biome. The project direction is **Go with the Charm ecosystem**
+(charm.sh), as in the earlier `docs/plan.md`. A first TypeScript scaffold was discarded. Spec items are translated to
+Go equivalents:
 
-### D-002 Package name `@larp/core`, three subpath exports **[contract]**
-`.`, `./contracts` (types only, zero runtime deps), and `./testing` (`MockProvider`, fixtures). Teammates who only need
-types never pull in the runtime deps.
+| Spec (TS) | Go |
+|---|---|
+| `AbortSignal` | `context.Context` with cancel cause |
+| async iterator | `iter.Seq` (range-over-func) + channels |
+| npm workspaces / `packages/core` | `go.work` + `core/` module |
+| Vitest | `go test -race`, native fuzzing, golden files |
+| Biome | golangci-lint v2 + gofumpt |
+| "no `any`" | no `any`/`interface{}` as a value type in exported APIs (AST test) |
+| TSDoc | Go doc comments (revive `exported`) |
+| semver on the package | Go submodule tags `core/vX.Y.Z` |
+
+`docs/plan.md` stays as background reading. It does not bind this plan. Its Bifrost and decision-layer ideas belong to
+other workstreams.
+
+### D-002 Module path `github.com/sreevatsansridhar/larp/core` (placeholder) **[contract]**
+There is no remote yet. This path is a placeholder and **must be confirmed before the `core/v0.1.0` tag**, because
+teammates import it. Changing it after the tag is a breaking change.
 
 ### D-003 Flat events instead of Pi's `message_update` wrapper **[contract]**
-Pi emits `message_update` carrying the provider event plus the full partial message. Doing that on every token over a
-socket is O(n²) bytes. We emit flat `text_delta`/`tool_call_args_delta`/… events with `messageId` + `index`. The final
-message comes once, in `message_end`.
+Pi resends the full partial message on every token. We emit flat deltas with `MessageID` + `Index`. The final message
+comes once, in `MessageEnd`.
 
-### D-004 Every event carries `seq`, `ts`, `runId` **[contract]**
-Web UI clients need ordering and de-duplication across reconnects. Tests inject the clock, so golden sequences are
-deterministic.
+### D-004 Every event carries `Seq`, `TS`, `RunID` **[contract]**
+The web UI needs ordering and de-duplication across reconnects. The clock is injectable for golden tests.
 
-### D-005 System prompt as `SystemPromptPart[]`, not transcript messages **[contract]**
-Pi carries system prompt and tool changes as system messages in the transcript. We keep the system prompt beside the
-messages, as ordered parts with ids and optional `cacheHint`. This gives the caching teammate stable prefix units and
-keeps provider adapters simple. Consequence: mid-conversation tool changes are not announced to the model in the
-transcript. If that is ever needed, it becomes an additive contract change.
+### D-005 System prompt as `[]SystemPart`, not transcript messages **[contract]**
+Stable, cacheable prefix units with `CacheHint`, and simpler provider adapters. Mid-conversation tool changes are not
+announced to the model in the transcript (that would be an additive change later).
 
-### D-006 Core assembles the assistant message from deltas **[contract]**
-Pi providers build the partial message. Ours only emit deltas plus a terminal event, and core does the assembly. The
-model-selector teammate writes less code, and every provider gets the same defensive handling (throws, missing
-terminal event, bad indices).
+### D-006 Core assembles the assistant message; providers stream a channel **[contract]**
+`Stream(ctx, req) <-chan ProviderEvent`. A channel, not `iter.Seq`, so the assembler can `select` on `ctx.Done()`
+even when a provider is blocked in I/O. Core drains the abandoned channel in the background so the producer can't leak.
 
 ### D-007 Providers own retries; core only reports them **[contract]**
-Per spec. `ProviderEvent.retry` → `AgentEvent.provider_retry`. Core never re-sends a request, except once after
-compaction for `context_overflow` (that is a context change, not a transport retry).
+`RetryEvent` → `ProviderRetry`. The one exception: compaction followed by a single retry on `context_overflow`.
 
 ### D-008 One `ExecEnv` instead of per-tool `*Operations`
-Pi gives each tool its own operations interface. One interface is a single seam for Docker/VM backends, and the
-layering lint rule can enforce it.
+A single seam for Docker/VM backends, enforced by depguard (`tool/...` cannot import `os`/`os/exec`).
 
-### D-009 Edit misses fail with a hint and never apply a fuzzy match
-Pi falls back to a normalized (fuzzy) match and applies it. We report *why* the exact match failed (whitespace,
-unicode, nearest window) and let the model retry. A wrong fuzzy apply is a silent corruption. An extra turn is cheap.
+### D-009 Edit misses fail with a hint; fuzzy matches are never applied
+A wrong fuzzy apply is silent corruption. An extra turn costs little.
 
-### D-010 Edit params: `edits[]` with optional per-edit `replaceAll`
-Like Pi, every edit matches against the original file, and overlapping edits are rejected. The spec's `replaceAll` is
-per edit. A single-edit call is just `edits: [{…}]`, with no separate top-level `oldText` form, so the model sees one
-schema.
+### D-010 Edit params: `edits[]` with per-edit `replaceAll`
+Every edit matches against the original file, and overlapping edits are rejected. There is a single schema for the
+model.
 
-### D-011 Stale-write protection by mtime+size, confirmed by hash
-mtime alone false-positives on `touch` and some editors' save-without-change. We compare a sha256 hash only when
-mtime/size moved. Overwriting an existing file the agent never read is refused by default
-(`requireReadBeforeOverwrite`). `edit` on a never-read file is allowed: the exact-match requirement already protects
-it.
+### D-011 Stale-write protection: mtime + size, confirmed by SHA-256
+A touch alone is not stale. Overwriting an existing file that was never read is refused by default. `edit` on a
+never-read file is allowed, because the exact-match requirement already protects it.
 
-### D-012 Writes outside `cwd` refused by default; reads allowed
-The spec lists "a path outside cwd" as a test case but sets no policy. This is the simplest safe default.
-`allowWritesOutsideCwd` opts out. Paths are checked after realpath, so symlinks can't escape.
+### D-012 Writes outside CWD refused by default; reads allowed
+Checked after realpath, so symlinks can't escape. Opt out with `AllowWritesOutsideCWD`.
 
-### D-013 Concurrency model: `shared` / `keyed` / `exclusive`
-Pi has per-tool `parallel`/`sequential`. Keyed locks let edits to *different* files run in parallel while serializing
-same-file edits. Tools without a declared mode default to `exclusive` (safe for unknown extension tools). `bash` is
-exclusive because its side effects are unknowable.
+### D-013 Concurrency: `shared` / `keyed` / `exclusive`
+Edits to different files can run in parallel. Undeclared tools default to `exclusive`.
 
-### D-014 `tool_execution_end` in completion order; tool-result messages in source order **[contract]**
-Same as Pi. UIs see results as soon as they finish, and the transcript stays deterministic.
+### D-014 `ToolExecutionEnd` in completion order; tool-result messages in source order **[contract]**
+Same as Pi.
 
-### D-015 Non-zero bash exit code → `isError: true`
-The model should notice failing commands. Output and exit code are both included. `details.exitCode` is there for UIs.
+### D-015 Non-zero bash exit → `IsError: true`
+The model should notice failing commands. `Details.exitCode` is there for UIs.
 
-### D-016 Bash shell selection
-POSIX: `$SHELL` if it is bash/zsh/sh, else `/bin/sh`. Windows: Git Bash if found, else `cmd.exe`. Final choice is
-confirmed by the Sprint 3 Windows spike.
+### D-016 Windows process trees via Job Objects; shell selection
+Pi uses `taskkill /T /F`. We assign the child to a Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, which the
+kernel enforces and which has no PID-reuse race. On Unix, `Setpgid` plus signals to the group. Shell: Unix `$SHELL` if
+it is bash/zsh/sh, else `/bin/sh`. Windows: Git Bash if found, else `cmd.exe`. The Sprint 3 spike confirms this.
 
-### D-017 Session format is L.A.R.P.-native (version 1), not Pi-compatible **[contract]**
-Our message shape differs (D-005), so byte compatibility with Pi's v3 format is not possible without a translation
-layer. We keep Pi's ideas: append-only, `id`/`parentId` tree, compaction entries, tolerant reader. Readers preserve
-unknown entry types for forward compatibility.
+### D-017 Session format is L.A.R.P.-native v1 **[contract]**
+The message shape differs from Pi (D-005), so the format can't be byte-compatible. We keep Pi's ideas: append-only,
+ID/ParentID tree, compaction entries, tolerant reader, and unknown entries preserved.
 
-### D-018 Branch within a file and fork into a new file
-"Branching/forking from any earlier message" is met two ways. `branchFrom` moves the leaf inside the same file and
-records a `branch` entry, so resume lands correctly. `fork` copies the path into a new file linked via
-`parentSessionId`.
+### D-018 Branch within a file; fork into a new file
+`BranchFrom` records a `BranchEntry` so resume lands on the right leaf. `Fork` copies the path into a new file.
 
-### D-019 Default compactor is deterministic (`DigestCompactor`)
-"Ship a simple default": a digest of requests, files, commands and the last answer needs no model call, is testable,
-and can't fail on provider errors. The LLM `SummaryCompactor` is should-have and falls back to the digest.
+### D-019 Extensions are compiled-in Go values **[contract]**
+Pi loads TS extensions at runtime. Go's `plugin` package is fragile (exact toolchain match, no Windows). Extensions are
+passed to `agent.New`. Out-of-process extensions can come later over RPC.
 
-### D-020 `prompt()` while running throws `AgentBusyError`
-Explicit is better than silently queueing. Callers use `steer()` or `followUp()`.
+### D-020 Providers for binaries via a registry, like `database/sql` drivers **[contract]**
+Go can't import a provider module named on the command line. `contract.RegisterProvider` in the teammate's `init()`,
+plus a blank import in the integrator's `main`. `larp-rpc` itself ships with `--mock` only.
 
-### D-021 RPC bin loads providers from a module path
-`larp-rpc --provider-module <path>` imports `createProvider()` from the model-selector teammate's package, so core
-never depends on it. `--mock <script.json>` drives UI development.
+### D-021 Default compactor is deterministic (`compaction.Digest`)
+Testable, no model call, can't fail on provider errors. The LLM summary is should-have and falls back to the digest.
 
-### D-022 Validation with ajv; schemas are plain JSON Schema **[contract]**
-Pi uses TypeBox. Plain JSON Schema crosses process boundaries (RPC, MCP later), has no authoring-library lock-in, and
-is what providers send anyway. No type coercion and no silent defaults: the model must send what the schema says.
+### D-022 Plain JSON Schema (`json.RawMessage`) validated with jsonschema/v6 **[contract]**
+Schemas cross process and language boundaries (RPC, web UI, MCP later). There is no coercion and no silent defaults.
+`tool.Typed[P]` decodes into a struct after validation.
 
-### D-023 Examples run with Node's built-in type stripping
-Node ≥ 22.18 strips types by default. `erasableSyntaxOnly` keeps source compatible with it, so no `tsx` dev dep is
-needed.
+### D-023 `Prompt` while running returns `ErrBusy`
+Callers use `Steer` or `FollowUp`.
+
+### D-024 Charm at the edges only
+Engine packages (`agent`, `tool`, `session`, …) import no `charm.land` module. They take `*slog.Logger`, and
+`charm.land/log` is plugged in as the handler by binaries. Bubble Tea lives only in `teabridge`. Lip Gloss and Fang live
+only in `examples/` and `cmd/`. A headless benchmark build pulls in no UI code. depguard enforces this.
+
+### D-025 Go 1.26 minimum
+`charm.land/bubbletea/v2` requires Go 1.26. `go 1.26.0` in `go.mod`, with `GOTOOLCHAIN=auto` for older local Go. CI
+tests 1.26 and stable.
 
 ## Dependencies
 
-| Package | Kind | Justification |
+| Module | Used in | Justification |
 |---|---|---|
-| `ajv` | runtime | JSON Schema validation with precise error paths (D-022). Writing our own validator is a bug farm. |
-| `diff` | runtime | Unified diffs for edit/write `details`. Zero deps. |
-| `ignore` | runtime | Correct `.gitignore` semantics (nesting, negation) for the JS grep/find fallback. Zero deps. |
-| `picomatch` | runtime | Glob matching for the find fallback. Zero deps. `path.matchesGlob` is still experimental in Node 22. |
-| `typescript`, `@types/node` | dev | Stack |
-| `vitest`, `@vitest/coverage-v8` | dev | Stack |
-| `@biomejs/biome` | dev | Stack |
-
-Deliberately **not** added: `tree-kill` (own code, ~40 lines, needs Windows testing anyway), `nanoid`/`uuid`
-(`crypto.randomUUID`), `tsx` (D-023), any tokenizer (chars/4 estimate + real usage).
+| `github.com/santhosh-tekuri/jsonschema/v6` | `tool` | Full JSON Schema validation with precise error locations |
+| `github.com/aymanbagabas/go-udiff` | `tool/builtin` | Unified diffs. No dependencies. Maintained by a Charm developer. |
+| `github.com/bmatcuk/doublestar/v4` | `tool/builtin` | `**` globs. No dependencies. |
+| gitignore matcher | `tool/builtin` | Chosen in the CORE-032 spike |
+| `golang.org/x/sys` | `execenv` | Windows Job Objects |
+| `golang.org/x/text` | `internal/textedit` | NFKC for edit hints |
+| `charm.land/bubbletea/v2` | `teabridge` | TUI integration point |
+| `charm.land/lipgloss/v2` | `examples`, `cmd` | Styled output |
+| `charm.land/log/v2` | `examples`, `cmd` | `slog.Handler` for the binaries |
+| `charm.land/fang/v2`, `github.com/spf13/cobra` | `cmd/larp-rpc` | CLI with Charm styling |
+| `github.com/google/go-cmp`, `go.uber.org/goleak` | tests | Diffs, goroutine leak detection |

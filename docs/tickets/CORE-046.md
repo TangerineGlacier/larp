@@ -1,16 +1,16 @@
-# CORE-046: docs/extensions.md + example extensions (bash guard, cache-hint demo)
+# CORE-046: docs/extensions.md + example extensions (bash guard, cache breakpoints)
 
 Labels: `core`, `area:docs`, `sprint-6`, `should-have`, `points:2`
 
 ## Description
 
-Document the extension API and ship two example extensions as tests: one that blocks dangerous bash commands, one that marks the last system part with a cache breakpoint.
+Document the extension API with two compiled-in examples, each with a test.
 
 ## Acceptance criteria
 
-- [ ] `docs/extensions.md` covers every hook with an example
-- [ ] `examples/extensions/bash-guard.ts` blocks `rm -rf /` patterns (test)
-- [ ] `examples/extensions/cache-breakpoints.ts` sets `cacheHint` on system/tools; test asserts provider received it
+- [ ] `docs/extensions.md` covers every hook
+- [ ] `examples/extensions/bashguard` blocks destructive commands (test)
+- [ ] `examples/extensions/cachebreak` sets `CacheHint` on system/tools; test asserts provider received it
 
 ## Details
 
@@ -24,7 +24,7 @@ Document the extension API and ship two example extensions as tests: one that bl
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-046:`

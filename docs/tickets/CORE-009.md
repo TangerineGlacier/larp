@@ -1,17 +1,18 @@
-# CORE-009: Contract freeze: contracts.md, CONTRACTS_CHANGELOG.md, DECISIONS.md, v0.1.0
+# CORE-009: Contract freeze: contracts.md, CONTRACTS_CHANGELOG.md, DECISIONS.md, tag core/v0.1.0
 
 Labels: `core`, `area:docs`, `sprint-0`, `must-have`, `points:2`
 
 ## Description
 
-Publish the frozen contracts. Write `docs/contracts.md` (one section per interface, with who owns which side), start `CONTRACTS_CHANGELOG.md`, record Sprint 0 decisions, tag `core-v0.1.0`.
+Publish the frozen contracts so teammates can depend on a tagged module version.
 
 ## Acceptance criteria
 
-- [ ] `docs/contracts.md` covers every export of `@larp/core/contracts` and links to events.md and rpc.md
-- [ ] `CONTRACTS_CHANGELOG.md` has the 0.1.0 entry and the change policy (SPRINT_PLAN §4)
-- [ ] `DECISIONS.md` lists every dependency with justification and every Pi deviation
-- [ ] Git tag `core-v0.1.0`; announcement posted to the team channel with links
+- [ ] `docs/contracts.md` covers every exported identifier in `contract` and says which side each teammate implements
+- [ ] `CONTRACTS_CHANGELOG.md` 0.1.0 entry + the change policy (SPRINT_PLAN §4)
+- [ ] `ContractVersion = "0.1.0"`
+- [ ] Git tag `core/v0.1.0` (Go submodule tag format) and `go get github.com/sreevatsansridhar/larp/core@v0.1.0` works from a scratch module
+- [ ] Announcement posted with links
 
 ## Details
 
@@ -25,7 +26,7 @@ Publish the frozen contracts. Write `docs/contracts.md` (one section per interfa
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-009:`

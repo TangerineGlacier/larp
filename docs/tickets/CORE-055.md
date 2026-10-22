@@ -4,11 +4,11 @@ Labels: `core`, `area:context`, `sprint-7`, `nice-to-have`, `points:1`
 
 ## Description
 
-Load `CLAUDE.md` where no `AGENTS.md` exists in a directory, for repos that only have that file.
+Load `CLAUDE.md` where a directory has no `AGENTS.md`.
 
 ## Acceptance criteria
 
-- [ ] Option `contextFileNames` default `["AGENTS.md", "CLAUDE.md"]`, first match per directory wins
+- [ ] `Options.ContextFileNames` default `["AGENTS.md", "CLAUDE.md"]`; first match per directory wins
 
 ## Details
 
@@ -22,7 +22,7 @@ Load `CLAUDE.md` where no `AGENTS.md` exists in a directory, for repos that only
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-055:`

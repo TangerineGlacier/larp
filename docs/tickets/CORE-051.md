@@ -1,17 +1,17 @@
-# CORE-051: Release candidate 1.0.0-rc.1
+# CORE-051: Release candidate core/v1.0.0-rc.1
 
 Labels: `core`, `area:release`, `sprint-7`, `must-have`, `points:2`
 
 ## Description
 
-Cut the RC that teammates pin to.
+Cut the RC teammates pin to.
 
 ## Acceptance criteria
 
-- [ ] `npm pack` contents reviewed (no tests/fixtures shipped except `./testing`)
-- [ ] `CHANGELOG.md` + `CONTRACTS_CHANGELOG.md` updated; `CONTRACT_VERSION` = 1.0.0
-- [ ] Each teammate confirms their integration runs against the RC
-- [ ] Tag `core-v1.0.0-rc.1`
+- [ ] `CHANGELOG.md` + `CONTRACTS_CHANGELOG.md` updated; `ContractVersion = "1.0.0"`
+- [ ] `go mod tidy` clean; `govulncheck ./...` clean
+- [ ] Each teammate confirms their integration builds against the RC
+- [ ] Tag `core/v1.0.0-rc.1`
 
 ## Details
 
@@ -25,7 +25,7 @@ Cut the RC that teammates pin to.
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-051:`

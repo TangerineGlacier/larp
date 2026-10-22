@@ -1,19 +1,19 @@
-# CORE-017: LocalExecEnv: fs primitives, atomic writes, path resolution
+# CORE-017: execenv.Local: fs primitives, atomic writes, path resolution
 
 Labels: `core`, `area:exec`, `sprint-2`, `must-have`, `points:5`
 
 ## Description
 
-The only module allowed to touch `node:fs` (besides the session store). Implements `ExecEnv` except `exec`, which lands in CORE-024/025. Path resolution handles `~`, relative paths, normalization, and Windows drive letters / separators.
+The only package (besides `session`) allowed to touch `os`. Implements `ExecEnv` except `Exec` (CORE-024).
 
 ## Acceptance criteria
 
-- [ ] `resolvePath`: `~` and `~/x` → home; relative → against cwd; `..` normalized; on Windows accepts `/` and `\`
-- [ ] `writeFile({atomic:true})`: temp file in the same dir → fsync → rename; keeps existing file mode; temp removed on failure; Windows EPERM/EBUSY rename retried (5× bounded backoff)
-- [ ] `writeFile({mkdirp:true})` creates parents
-- [ ] `stat` returns `null` for ENOENT and throws typed errors for others
-- [ ] `which()` searches PATH (and PATHEXT on Windows)
-- [ ] Tests run on all three OSes; a crash-simulation test shows the original file is intact if the write is interrupted before rename
+- [ ] `ResolvePath`: `~`, `~/x`, relative → CWD, `filepath.Clean`; Windows accepts `/` and `\` and drive letters
+- [ ] `WriteFile{Atomic}`: `os.CreateTemp` in the same dir → write → `Sync` → `Rename`; keeps mode; temp removed on failure; Windows rename retried (5× bounded backoff)
+- [ ] `WriteFile{MkdirAll}` creates parents
+- [ ] `Stat` returns `(nil, nil)` on not-exist, wrapped errors otherwise (`errors.Is(err, fs.ErrPermission)` works)
+- [ ] `LookPath` uses `exec.LookPath` semantics (PATHEXT on Windows)
+- [ ] Interrupted-write test: original intact if the process dies before rename (simulated via fault-injection hook)
 
 ## Details
 
@@ -27,7 +27,7 @@ The only module allowed to touch `node:fs` (besides the session store). Implemen
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-017:`

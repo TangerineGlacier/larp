@@ -1,19 +1,19 @@
-# CORE-034: runTask headless API
+# CORE-034: headless.RunTask
 
 Labels: `core`, `area:headless`, `sprint-4`, `must-have`, `points:3`
 
 ## Description
 
-Implements `runTask` (ARCHITECTURE §3.10) for the benchmark teammate: no UI, collects events, returns metrics.
+The benchmark API (ARCHITECTURE §3.10): no UI, collects events, returns metrics.
 
 ## Acceptance criteria
 
-- [ ] Returns `{finalMessage, events, usage, durationMs, toolCallCount, endReason, messages}`; never rejects for agent failures
-- [ ] `tools`: `"default"`, `"read-only"` (read/grep/find/ls), or explicit list
-- [ ] `timeoutMs` → abort + `endReason: timeout`
-- [ ] `onEvent` called live in addition to collection
-- [ ] Two concurrent `runTask` calls in different temp dirs do not interfere (separate trackers, envs)
-- [ ] Example in `docs/contracts.md` and a test using MockProvider
+- [ ] Returns `TaskResult{FinalMessage, Events, Usage, Duration, ToolCallCount, EndReason, Messages}`; no error return
+- [ ] `Tools: nil` = all built-ins; `headless.ReadOnlyTools()`
+- [ ] `Timeout` → cancel + `EndReason: timeout`
+- [ ] `OnEvent` live callback
+- [ ] Two concurrent `RunTask` calls in different temp dirs do not interfere (`-race`)
+- [ ] Example in `docs/contracts.md` + `ExampleRunTask` test
 
 ## Details
 
@@ -27,7 +27,7 @@ Implements `runTask` (ARCHITECTURE §3.10) for the benchmark teammate: no UI, co
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-034:`

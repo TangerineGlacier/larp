@@ -1,13 +1,14 @@
 # L.A.R.P. core engine: architecture
 
-Status: **Draft for Phase 0 review** · Package: `@larp/core` · Contract version: `0.1.0` (frozen at end of Sprint 0)
+Status: **Draft for review** · Module: `github.com/sreevatsansridhar/larp/core` (placeholder path, see D-002) ·
+Language: **Go 1.26+** · Terminal stack: **Charm** (charm.sh) · Contract version: `0.1.0` (frozen at end of Sprint 0)
 
-L.A.R.P. is a minimal, extensible coding-agent harness. This document covers `packages/core`, the engine that every
-other part of L.A.R.P. plugs into. The TUI, model selector/provider layer, prompt caching, benchmarking, and web UI are
-built by teammates against the contracts defined here.
+L.A.R.P. is a minimal, extensible coding-agent harness, written in Go on the Charm ecosystem. This document covers
+`core/`, the engine that every other part plugs into. The TUI (Bubble Tea), the model selector/provider layer, prompt
+caching, benchmarking and the web UI are built by teammates against the contracts defined here.
 
-The design draws on Pi (`earendil-works/pi`, studied at commit `bd3c9b8`). No Pi code is copied. Where we deviate from
-Pi, the reason is in `DECISIONS.md`.
+The design draws on Pi (`earendil-works/pi`, studied at commit `bd3c9b8`). No Pi code is copied, and Pi is TypeScript,
+so nothing could be anyway. Deviations are recorded in `DECISIONS.md`.
 
 ---
 
@@ -15,250 +16,241 @@ Pi, the reason is in `DECISIONS.md`.
 
 **Goals**
 
-1. A small agent loop that streams from any `ModelProvider`, runs tools (in parallel where safe), and can be aborted or
-   steered at any point without leaving orphaned tool calls.
-2. One typed, JSON-safe event stream that the TUI, web UI, RPC mode, and benchmarks all consume unchanged.
-3. Reliable built-in tools (`read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`) that never touch `fs` or
-   `child_process` directly. They go through an `ExecEnv`, so they can run locally, in Docker, or in a VM.
-4. Append-only JSONL sessions with resume, branching, forking, and compaction that never loses history on disk.
-5. Small, typed extension hooks: tools, `beforeToolCall`, `afterToolCall`, `transformContext`, event listeners, and
+1. A small agent loop that streams from any `contract.Provider`, runs tools (in parallel where safe), and can be
+   cancelled through `context.Context` or steered at any point. No tool call is ever left without a result.
+2. One typed, JSON-safe event stream, consumed unchanged by the Bubble Tea TUI, the web UI (over RPC), and benchmarks.
+3. Reliable built-in tools (`read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`) that never call `os` or `os/exec`
+   directly. They go through an `ExecEnv`, so they can run locally, in Docker, or in a VM.
+4. Append-only JSONL sessions with resume, branching, forking, and compaction that keeps full history on disk.
+5. Small, typed extension hooks: tools, `BeforeToolCall`, `AfterToolCall`, `TransformContext`, event listeners, and
    system-prompt contributions.
 6. Contracts frozen early (end of Sprint 0) and changed only through the policy in `SPRINT_PLAN.md` §4.
+7. **Charm-native at the edges.** The core engine packages import no UI library. `teabridge` turns the event stream into
+   Bubble Tea messages. The example CLI and `larp-rpc` use Lip Gloss, `charm.land/log`, and Fang.
 
-**Non-goals for `@larp/core`**
+**Non-goals for `core/`**
 
-- Real provider adapters (Anthropic, OpenAI, …). The model-selector teammate owns these. Core ships only `MockProvider`.
-- Any terminal or browser rendering. Core emits events; UIs render them.
-- Cache-breakpoint placement. Core carries `cacheHint` through untouched; the caching teammate decides where hints go.
-- Benchmark task suites and scoring. Core ships `runTask`; the benchmark teammate builds on it.
-- MCP, skills, sub-agents, OAuth, and a package manager. These can be built later as extensions.
+- Real provider adapters (Anthropic, OpenAI, …). The model-selector teammate owns them. Core ships only `MockProvider`.
+- The TUI itself (Bubble Tea models, views, keybindings). Core ships only the `teabridge` adapter.
+- Cache-breakpoint placement. Core carries `CacheHint` through untouched.
+- Benchmark suites and scoring. Core ships `headless.RunTask`.
+- MCP, skills, sub-agents, OAuth. These can be built later as extensions.
 
 ---
 
-## 2. Repository and module layout
+## 2. Repository and package layout
 
 ```
 larp/
-├── package.json                  npm workspaces root ("workspaces": ["packages/*"])
-├── biome.json                    lint + format (one config for all packages)
-├── tsconfig.base.json            strict, ESM, NodeNext, erasableSyntaxOnly
-├── DECISIONS.md                  non-obvious decisions and deviations from Pi
-├── CONTRACTS_CHANGELOG.md        every change to a teammate-facing contract
-├── .github/workflows/ci.yml      lint, typecheck, test on ubuntu, macos, windows
-├── examples/
-│   └── minimal.ts                engine + MockProvider, prints events (not the TUI)
-├── docs/
-│   ├── ARCHITECTURE.md           this file
-│   ├── SPRINT_PLAN.md
-│   ├── contracts.md              teammate-facing reference for contracts/
-│   ├── events.md                 every event, with example payloads
-│   ├── rpc.md                    JSON-lines protocol
-│   └── tickets/CORE-XXX.md       one GitHub-issue-ready file per ticket
-└── packages/
-    └── core/
-        ├── package.json          name "@larp/core"; exports ".", "./contracts", "./testing"
-        ├── src/
-        │   ├── contracts/        TYPES ONLY (plus CONTRACT_VERSION). No runtime deps. Teammates import this.
-        │   │   ├── json.ts           JsonValue, JsonObject
-        │   │   ├── messages.ts       Message, content blocks, Usage, StopReason, CacheHint
-        │   │   ├── provider.ts       ModelProvider, ModelInfo, ProviderRequest, ProviderEvent, ProviderError
-        │   │   ├── events.ts         AgentEvent union
-        │   │   ├── tools.ts          ToolDefinition, ToolResult, ToolContext, ToolUpdate
-        │   │   ├── exec-env.ts       ExecEnv, FileStat, ExecSpec, ExecResult
-        │   │   ├── extensions.ts     Extension, ExtensionApi, hook signatures
-        │   │   ├── session.ts        SessionHeader, SessionEntry, SessionStore, Session
-        │   │   ├── compaction.ts     Compactor, CompactionInput, CompactionResult
-        │   │   ├── headless.ts       RunTaskOptions, TaskResult
-        │   │   ├── rpc.ts            RpcCommand, RpcResponse, RpcEventLine
-        │   │   └── index.ts          CONTRACT_VERSION + re-exports
-        │   ├── agent/            Agent class, loop, stream assembler, tool scheduler, queues, abort
-        │   ├── events/           EventBus (subscribe + async iterator), seq/ts stamping
-        │   ├── tools/            registry, validation, the 7 built-ins, truncation, edit engine, diff
-        │   ├── exec/             LocalExecEnv, path resolution, process-tree kill, FileStateTracker
-        │   ├── session/          JsonlSessionStore, InMemorySessionStore, tree + context projection
-        │   ├── context/          system-prompt builder, AGENTS.md discovery, token estimation, compaction
-        │   ├── extensions/       hook runner, extension loader
-        │   ├── headless/         runTask, RPC server (stdin/stdout JSON lines), larp-rpc bin
-        │   ├── testing/          MockProvider, script builders, temp-dir helpers (exported as ./testing)
-        │   └── index.ts
-        └── test/                 unit/ integration/ abort/ rpc/ fixtures/
+├── go.work                       Go workspace: core/ plus teammates' modules (tui/, providers/, …)
+├── .golangci.yml                 golangci-lint v2: gofumpt, revive (doc comments), depguard (layering), …
+├── Makefile                      make check | test | cover | build (thin wrappers around go commands)
+├── DECISIONS.md
+├── CONTRACTS_CHANGELOG.md
+├── .github/workflows/ci.yml      lint, vet, test -race on ubuntu, macos, windows
+├── docs/                         ARCHITECTURE, SPRINT_PLAN, contracts, events, rpc, extensions, tickets/
+└── core/                         module github.com/sreevatsansridhar/larp/core
+    ├── go.mod                    go 1.26.0
+    ├── contract/                 TYPES + JSON codecs ONLY (stdlib imports only). Teammates import this.
+    │   ├── message.go            Message, content blocks, Usage, StopReason, CacheHint
+    │   ├── provider.go           Provider, ModelInfo, Request, ProviderEvent, ProviderError
+    │   ├── event.go              Event (sealed) + every concrete event type
+    │   ├── tool.go               Tool, ToolSpec, ToolResult, ToolContext, ToolUpdate, Concurrency
+    │   ├── execenv.go            ExecEnv, FileStat, ExecSpec, ExecResult
+    │   ├── extension.go          Extension, ExtensionAPI, hook types
+    │   ├── session.go            SessionHeader, SessionEntry, Session, SessionStore
+    │   ├── compaction.go         Compactor, CompactionInput, CompactionResult
+    │   ├── headless.go           TaskOptions, TaskResult
+    │   ├── rpc.go                RPC command/response/event line types
+    │   └── version.go            const ContractVersion
+    ├── event/                    Bus: Subscribe, Events (iter.Seq), Chan; seq/ts stamping
+    ├── execenv/                  LocalEnv, path resolution, process-tree kill, FileTracker
+    ├── tool/                     Registry, argument validation, truncation helpers, typed-tool helper
+    │   └── builtin/              read, write, edit, bash, grep, find, ls
+    ├── internal/textedit/        pure edit engine (EOL/BOM handling, matching, hints)
+    ├── agent/                    Agent, loop, stream assembler, tool scheduler, queues
+    ├── session/                  JSONL store, memory store, tree + context projection
+    ├── prompt/                   system-prompt builder, AGENTS.md discovery
+    ├── compaction/               token estimation, cut points, Digest and Summary compactors
+    ├── extension/                hook runner
+    ├── headless/                 RunTask
+    ├── rpc/                      JSON-lines server (stdin/stdout)
+    ├── teabridge/                Bubble Tea adapter (the ONLY core package importing bubbletea)
+    ├── larptest/                 MockProvider, script builders, fixture streams, AssertConsistent, goleak helpers
+    ├── cmd/larp-rpc/             RPC binary (Fang + Cobra)
+    └── examples/minimal/         engine + MockProvider; prints events with Lip Gloss (not the TUI)
 ```
 
-**Layering rule** (enforced by a Biome `noRestrictedImports` rule plus a test):
+**Layering rule** (enforced by `depguard` in golangci-lint and by an import-graph test):
 
 ```
-contracts  ←  events  ←  exec  ←  tools  ←  agent  ←  context/session/extensions  ←  headless
-   ▲ teammates import only from here (and testing/ for MockProvider)
+contract ← event ← execenv ← tool ← agent ← session/prompt/compaction/extension ← headless/rpc
+    ▲ teammates import contract (and larptest for MockProvider, teabridge for the TUI)
 ```
 
-- `contracts/` imports nothing outside itself.
-- `tools/` may import only `contracts/` and `exec/` helpers that take an `ExecEnv`. Tool code never imports `node:fs` or
-  `node:child_process`. Only `exec/local-exec-env.ts` and `session/jsonl-store.ts` may import them.
-- `agent/` depends on `ModelProvider` only, never on a concrete provider.
-
-**Package exports**
-
-| Subpath | Contents | Runtime deps |
-|---|---|---|
-| `@larp/core/contracts` | Types + `CONTRACT_VERSION` | none |
-| `@larp/core` | `Agent`, `ToolRegistry`, built-in tools, `LocalExecEnv`, sessions, `buildSystemPrompt`, `runTask`, `runRpcServer` | see `DECISIONS.md` |
-| `@larp/core/testing` | `MockProvider`, script helpers, fixture event streams | none extra |
+- `contract` imports only the standard library.
+- `tool/...` must not import `os`, `os/exec`, or `syscall`. Only `execenv` and `session` touch the OS.
+- `agent` depends on the `contract.Provider` interface, never on a concrete provider.
+- Only `teabridge`, `cmd/`, and `examples/` may import `charm.land/...` packages.
+- Exported APIs never use `any`/`interface{}` as a value type. Raw JSON is `json.RawMessage`, unions are sealed
+  interfaces, and `any` appears only as a generic constraint. An AST test enforces this.
 
 ---
 
-## 3. Contracts (`packages/core/src/contracts/`)
+## 3. Contracts (`core/contract`)
 
-These shapes are the frozen surface. TSDoc on every field is the source of truth; `docs/contracts.md` explains them
-for teammates. Code below is the intended shape for review, not final source.
+Go doc comments on every exported identifier are the source of truth. `docs/contracts.md` explains them for teammates.
+The code below shows the intended shapes for review. It is not final source.
 
-### 3.1 JSON and messages (lingua franca)
+### 3.1 JSON, unions, and messages
 
-Everything in a message, event, or session entry must be `JsonValue`. There are no `Date`, `Error`, `Buffer`,
-`undefined`-only fields, `Map`, or class instances. Images are base64 strings.
+Everything in a message, event, or session entry must survive `json.Marshal` → `json.Unmarshal` unchanged. A test
+enforces this on every fixture and every event the integration suite emits.
 
-```ts
-export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
-export type JsonObject = { [key: string]: JsonValue };
+**Unions are sealed interfaces.** Each concrete type implements an unexported marker method and marshals with a
+`"type"` discriminator. Decoding goes through `contract.UnmarshalMessage`, `UnmarshalBlock`, `UnmarshalEvent`, and so on.
+Slices of unions have named types (`Blocks`, `Messages`) with `UnmarshalJSON`, so structs containing them decode with
+plain `json.Unmarshal`.
 
-/** Opaque caching hint. Core passes it through and never reads it. Owned by the caching teammate. */
-export interface CacheHint {
-  breakpoint?: boolean;
-  ttl?: string;           // e.g. "5m" | "1h"; meaning is defined by the provider layer
-  meta?: JsonObject;      // free-form, for provider-specific needs
+```go
+// CacheHint is opaque to core: it is carried through untouched. Owned by the caching teammate.
+type CacheHint struct {
+    Breakpoint bool            `json:"breakpoint,omitempty"`
+    TTL        string          `json:"ttl,omitempty"`  // e.g. "5m", "1h"; meaning defined by the provider layer
+    Meta       json.RawMessage `json:"meta,omitempty"`
 }
 
-export interface TextBlock     { type: "text"; text: string; cacheHint?: CacheHint }
-export interface ImageBlock    { type: "image"; mimeType: string; data: string /* base64 */; cacheHint?: CacheHint }
-export interface ThinkingBlock { type: "thinking"; thinking: string; signature?: string; redacted?: boolean; cacheHint?: CacheHint }
-export interface ToolCallBlock {
-  type: "tool_call"; id: string; name: string;
-  args: JsonObject;       // parsed arguments ({} if parsing failed)
-  argsError?: string;     // set when the model's argument JSON was invalid; the call fails validation with this text
-  cacheHint?: CacheHint;
+// Block is a content block: *TextBlock, *ImageBlock, *ThinkingBlock, or *ToolCallBlock.
+type Block interface{ isBlock(); BlockType() BlockType }
+
+type TextBlock     struct { Text string `json:"text"`; Cache *CacheHint `json:"cacheHint,omitempty"` }
+type ImageBlock    struct { MimeType string `json:"mimeType"`; Data string `json:"data"` /* base64 */; Cache *CacheHint `json:"cacheHint,omitempty"` }
+type ThinkingBlock struct { Thinking, Signature string; Redacted bool; Cache *CacheHint }   // json tags elided
+type ToolCallBlock struct {
+    ID, Name  string
+    Args      json.RawMessage // a JSON object; "{}" if the model's JSON was invalid
+    ArgsError string          // set when the argument JSON was invalid; the call fails validation with this text
+    Cache     *CacheHint
 }
 
-export type StopReason = "end_turn" | "tool_use" | "max_tokens" | "aborted" | "error";
+type StopReason string // "end_turn" | "tool_use" | "max_tokens" | "aborted" | "error"
 
-export interface Cost  { input: number; output: number; cacheRead: number; cacheWrite: number; total: number } // USD
-export interface Usage {
-  inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number;
-  reasoningTokens?: number;     // subset of outputTokens, when reported
-  cost?: Cost;                  // computed by core from ModelInfo.pricing if the provider omits it
+type Cost  struct { Input, Output, CacheRead, CacheWrite, Total float64 }  // USD
+type Usage struct {
+    InputTokens, OutputTokens, CacheReadTokens, CacheWriteTokens int64
+    ReasoningTokens *int64 // subset of OutputTokens, when reported
+    Cost            *Cost  // computed by core from ModelInfo.Pricing if the provider omits it
 }
 
-export interface UserMessage {
-  role: "user"; id: string; timestamp: number;
-  content: (TextBlock | ImageBlock)[];
-  origin?: "prompt" | "steer" | "follow_up" | "compaction_summary" | "extension";
-  cacheHint?: CacheHint;
+// Message is *UserMessage, *AssistantMessage, or *ToolResultMessage.
+type Message interface{ isMessage(); Role() Role; MessageID() string }
+
+type UserMessage struct {
+    ID        string; Timestamp int64 // unix ms
+    Content   Blocks                  // TextBlock | ImageBlock
+    Origin    Origin                  // "prompt" | "steer" | "follow_up" | "compaction_summary" | "extension"
+    Cache     *CacheHint
 }
-export interface AssistantMessage {
-  role: "assistant"; id: string; timestamp: number;
-  content: (TextBlock | ThinkingBlock | ToolCallBlock)[];
-  provider: string; model: string;
-  stopReason: StopReason; errorMessage?: string; usage?: Usage;
-  cacheHint?: CacheHint;
+type AssistantMessage struct {
+    ID string; Timestamp int64
+    Content      Blocks // TextBlock | ThinkingBlock | ToolCallBlock
+    Provider, Model string
+    StopReason   StopReason
+    ErrorMessage string
+    Usage        *Usage
+    Cache        *CacheHint
 }
-export interface ToolResultMessage {
-  role: "tool_result"; id: string; timestamp: number;
-  toolCallId: string; toolName: string;
-  content: (TextBlock | ImageBlock)[];   // what the model sees
-  isError: boolean;
-  details?: JsonValue;                    // for UIs (diffs, exit codes); never sent to the model
-  cacheHint?: CacheHint;
-}
-export type Message = UserMessage | AssistantMessage | ToolResultMessage;
-```
-
-There is no `system` role in `Message`. The system prompt travels separately as `SystemPromptPart[]`, so the caching
-teammate can put hints on stable prefix parts. This differs from Pi, which carries the system prompt in transcript
-system messages (see `DECISIONS.md`).
-
-### 3.2 `ModelProvider` (model-selector teammate)
-
-```ts
-export interface ModelPricing { inputPerMTok: number; outputPerMTok: number; cacheReadPerMTok?: number; cacheWritePerMTok?: number }
-export interface ModelInfo {
-  id: string; provider: string; displayName?: string;
-  contextWindow: number; maxOutputTokens: number;
-  supportsImages: boolean; supportsThinking: boolean;
-  pricing?: ModelPricing;
-}
-export interface ToolSpec { name: string; description: string; inputSchema: JsonObject; cacheHint?: CacheHint }
-export interface SystemPromptPart { id: string; text: string; cacheHint?: CacheHint }  // id e.g. "base", "tools", "agents:/repo/AGENTS.md"
-export type ThinkingLevel = "off" | "low" | "medium" | "high";
-
-export interface ProviderRequest {
-  system: SystemPromptPart[];
-  messages: Message[];
-  tools: ToolSpec[];
-  maxOutputTokens?: number;
-  thinking?: ThinkingLevel;
-  metadata?: JsonObject;          // pass-through (session id, run id, …)
-}
-
-export interface ProviderError {
-  message: string;
-  code: "rate_limit" | "overloaded" | "auth" | "context_overflow" | "invalid_request" | "network" | "unknown";
-  retryable: boolean; status?: number;
-}
-
-/** `index` is the content-block index within the assistant message being built. */
-export type ProviderEvent =
-  | { type: "start"; model?: string }
-  | { type: "text_delta"; index: number; delta: string }
-  | { type: "thinking_delta"; index: number; delta: string }
-  | { type: "tool_call_start"; index: number; id: string; name: string }
-  | { type: "tool_call_args_delta"; index: number; delta: string }
-  | { type: "block_end"; index: number; signature?: string; redacted?: boolean }
-  | { type: "usage"; usage: Partial<Usage> }                   // may arrive more than once; last value wins per field
-  | { type: "retry"; attempt: number; delayMs: number; error: ProviderError }   // provider retries; core only reports
-  | { type: "done"; stopReason: "end_turn" | "tool_use" | "max_tokens" }
-  | { type: "error"; error: ProviderError };
-
-export interface ModelProvider {
-  readonly info: ModelInfo;
-  /**
-   * Stream one assistant response. Must not throw for request or model failures. End with exactly one
-   * `done` or `error` event. Should stop promptly when `signal` aborts. Core also stops reading on abort.
-   */
-  stream(request: ProviderRequest, signal: AbortSignal): AsyncIterable<ProviderEvent>;
+type ToolResultMessage struct {
+    ID string; Timestamp int64
+    ToolCallID, ToolName string
+    Content Blocks          // TextBlock | ImageBlock: what the model sees
+    IsError bool
+    Details json.RawMessage // for UIs (diffs, exit codes); never sent to the model
+    Cache   *CacheHint
 }
 ```
 
-Core builds the `AssistantMessage` from these events. Providers do not need to. Core is defensive: if a provider throws,
-ends without `done`/`error`, or sends malformed indices, core converts this into an `error` stop and an `error` event.
+There is no `system` role. The system prompt travels separately as `[]SystemPart`, so caching can put hints on stable
+prefix parts (D-005).
+
+### 3.2 `Provider` (model-selector teammate)
+
+```go
+type ModelPricing struct { InputPerMTok, OutputPerMTok, CacheReadPerMTok, CacheWritePerMTok float64 }
+type ModelInfo struct {
+    ID, Provider, DisplayName string
+    ContextWindow, MaxOutputTokens int
+    SupportsImages, SupportsThinking bool
+    Pricing *ModelPricing
+}
+type ToolSpec   struct { Name, Description string; InputSchema json.RawMessage; Cache *CacheHint }
+type SystemPart struct { ID, Text string; Cache *CacheHint } // ID e.g. "base", "tools", "agents:/repo/AGENTS.md"
+type ThinkingLevel string // "off" | "low" | "medium" | "high"
+
+type Request struct {
+    System          []SystemPart
+    Messages        Messages
+    Tools           []ToolSpec
+    MaxOutputTokens int
+    Thinking        ThinkingLevel
+    Metadata        json.RawMessage // pass-through (session id, run id, …)
+}
+
+type ProviderError struct {
+    Message   string
+    Code      ErrorCode // rate_limit | overloaded | auth | context_overflow | invalid_request | network | unknown
+    Retryable bool
+    Status    int
+}
+
+// ProviderEvent is one of: *StartEvent, *TextDeltaEvent, *ThinkingDeltaEvent, *ToolCallStartEvent,
+// *ToolCallArgsDeltaEvent, *BlockEndEvent, *UsageEvent, *RetryEvent, *DoneEvent, *ErrorEvent.
+// Index is the content-block index within the assistant message being built.
+type ProviderEvent interface{ isProviderEvent() }
+
+type Provider interface {
+    Info() ModelInfo
+    // Stream sends exactly one terminal *DoneEvent or *ErrorEvent and then closes the channel. It must not panic
+    // for request or model failures. When ctx is cancelled it must stop sending and close the channel promptly.
+    Stream(ctx context.Context, req *Request) <-chan ProviderEvent
+}
+```
+
+**Why a channel instead of `iter.Seq`?** The engine has to `select` on `ctx.Done()` while waiting for the next event,
+so that cancellation works even if a provider is stuck in a network read. With a channel it can stop reading at once.
+It then drains the channel in a background goroutine so the producer never blocks forever. Core builds the
+`AssistantMessage` itself (D-006). It is defensive: a closed channel without a terminal event, a panic in the producer
+goroutine (recovered by `larptest` wrappers in tests), or bad indices all become an `error` stop plus an `ErrorEvent`.
 
 ### 3.3 Event stream (TUI and web UI teammates)
 
-Every event has `{ type, seq, ts, runId }`: `seq` is a monotonic integer per `Agent`, `ts` is epoch ms, and `runId`
-identifies one `prompt()`/`continue()` call. Every event survives a `JSON.stringify`/`JSON.parse` round trip
-unchanged. A test enforces this on every event the integration suite emits.
+Every event embeds `EventMeta{Seq int64; TS int64; RunID string}`. `Seq` is monotonic per `Agent`, `TS` is unix ms,
+and `RunID` identifies one `Prompt`/`Continue` call. Events marshal as flat JSON objects with a `"type"` field.
 
-```ts
-type Base = { seq: number; ts: number; runId: string };
-export type AgentEvent = Base & (
-  | { type: "agent_start"; contractVersion: string; model: ModelInfo; sessionId?: string }
-  | { type: "turn_start"; turn: number }
-  | { type: "message_start"; message: Message }                    // user, assistant (empty content), tool_result
-  | { type: "text_delta"; messageId: string; index: number; delta: string }
-  | { type: "thinking_delta"; messageId: string; index: number; delta: string }
-  | { type: "tool_call_start"; messageId: string; index: number; toolCallId: string; toolName: string }
-  | { type: "tool_call_args_delta"; messageId: string; toolCallId: string; delta: string }
-  | { type: "tool_call_end"; messageId: string; toolCallId: string; args: JsonObject; argsError?: string }
-  | { type: "message_end"; message: Message }                      // final, complete message
-  | { type: "tool_execution_start"; toolCallId: string; toolName: string; args: JsonObject }
-  | { type: "tool_execution_update"; toolCallId: string; toolName: string; update: ToolUpdate }
-  | { type: "tool_execution_end"; toolCallId: string; toolName: string; result: ToolResultPayload; durationMs: number }
-  | { type: "usage"; turn: number; usage: Usage; cumulative: Usage }
-  | { type: "turn_end"; turn: number; message: AssistantMessage; toolResults: ToolResultMessage[] }
-  | { type: "provider_retry"; attempt: number; delayMs: number; error: ProviderError }
-  | { type: "queue_update"; steering: number; followUp: number }
-  | { type: "compaction_start"; reason: "threshold" | "overflow" | "manual"; tokensBefore: number }
-  | { type: "compaction_end"; tokensAfter: number; summaryMessageId: string; aborted?: boolean }
-  | { type: "error"; error: { message: string; source: "provider" | "tool" | "hook" | "engine" | "session"; code?: string; fatal: boolean } }
-  | { type: "agent_end"; reason: "completed" | "max_turns" | "aborted" | "error"; turns: number; usage: Usage; finalMessage?: AssistantMessage }
-);
+```go
+type Event interface{ isEvent(); Type() EventType; Meta() EventMeta }
+
+// One struct per event type (fields abbreviated):
+AgentStart{ContractVersion string; Model ModelInfo; SessionID string}
+TurnStart{Turn int}
+MessageStart{Message Message}                          // user, assistant (empty content), tool_result
+TextDelta{MessageID string; Index int; Delta string}
+ThinkingDelta{MessageID string; Index int; Delta string}
+ToolCallStart{MessageID string; Index int; ToolCallID, ToolName string}
+ToolCallArgsDelta{MessageID, ToolCallID, Delta string}
+ToolCallEnd{MessageID, ToolCallID string; Args json.RawMessage; ArgsError string}
+MessageEnd{Message Message}                            // final, complete message
+ToolExecutionStart{ToolCallID, ToolName string; Args json.RawMessage}
+ToolExecutionUpdate{ToolCallID, ToolName string; Update ToolUpdate}
+ToolExecutionEnd{ToolCallID, ToolName string; Result ToolResult; DurationMs int64}
+UsageReport{Turn int; Usage, Cumulative Usage}         // JSON type "usage"
+TurnEnd{Turn int; Message *AssistantMessage; ToolResults []*ToolResultMessage}
+ProviderRetry{Attempt int; DelayMs int64; Error ProviderError}
+QueueUpdate{Steering, FollowUp int}
+CompactionStart{Reason string; TokensBefore int}
+CompactionEnd{TokensAfter int; SummaryMessageID string; Aborted bool}
+ErrorEvent{Message string; Source ErrorSource; Code string; Fatal bool}   // JSON type "error"
+AgentEnd{Reason EndReason; Turns int; Usage Usage; FinalMessage *AssistantMessage}
 ```
 
 **Ordering guarantees** (documented in `docs/events.md` and tested):
@@ -266,413 +258,417 @@ export type AgentEvent = Base & (
 1. `agent_start` comes first and `agent_end` comes last in every run, including aborted and failed runs.
 2. Per turn: `turn_start` → assistant `message_start` → deltas → `message_end` → `usage` → tool events → tool-result
    `message_start`/`message_end` pairs (in original call order) → `turn_end`.
-3. With parallel tools, `tool_execution_start`/`update`/`end` interleave across calls, and `tool_execution_end` arrives
-   in completion order. Tool-result *messages* are always appended and emitted in the assistant's original call order.
-4. Every `tool_call_end` in a `message_end` with `stopReason: "tool_use"` has exactly one matching tool result before
-   `turn_end`. This holds even on abort, where the result is a synthetic `isError: true` "Aborted" result.
+3. With parallel tools, `tool_execution_*` events interleave and `tool_execution_end` arrives in completion order.
+   Tool-result *messages* are always appended and emitted in original call order.
+4. Every tool call in an appended assistant message has exactly one tool result before `turn_end`. This holds even on
+   cancellation, where the result is a synthetic `IsError` "Aborted" result.
 
-**Two consumption APIs** over the same `EventBus`:
+**Three consumption APIs over one `event.Bus`**:
 
-```ts
-const off = agent.subscribe((e) => render(e));            // sync callback; returns unsubscribe
-for await (const e of agent.events()) { … }               // all future events until agent.dispose()
-for await (const e of run.events) { … }                   // events of one run; ends after its agent_end
+```go
+unsub := agent.Subscribe(func(e contract.Event) { … })    // synchronous callback; returns unsubscribe
+
+for e := range agent.Events(ctx) { … }                     // Go 1.23 range-over-func iterator ("async iterator")
+for e := range run.Events() { … }                          // one run; ends after its agent_end
+
+ch := agent.Chan(ctx)                                      // <-chan contract.Event, for select loops and Bubble Tea
 ```
 
-Iterators have unbounded per-consumer buffers and never apply backpressure to the loop. A slow consumer costs memory,
-not latency. A listener that throws is isolated: core reports it once as an `error` event (`source: "engine"`) and keeps
-calling other listeners.
+Every iterator or channel consumer gets its own unbounded buffer, fed by a dedicated goroutine. A slow consumer costs
+memory, not loop latency. A callback that panics is recovered and reported once as a non-fatal `ErrorEvent`
+(`source: engine`). Other subscribers still receive the event.
+
+**Bubble Tea (`teabridge`)**:
+
+```go
+sub := teabridge.Subscribe(agent)              // starts a buffered subscription
+func (m model) Init() tea.Cmd { return sub.Next() }
+func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+    switch msg := msg.(type) {
+    case teabridge.EventMsg: /* msg.Event is a contract.Event */ return m, sub.Next()
+    case teabridge.ClosedMsg: …
+    }
+}
+```
+
+`Next()` returns a `tea.Cmd` that blocks on the subscription channel and returns one event as a `tea.Msg`. The model
+re-issues it, and `Update` never blocks. There is also an optional `Coalesce(16*time.Millisecond)` mode, which batches
+`TextDelta` events per frame for smooth Glamour re-rendering.
 
 ### 3.4 Tools
 
-```ts
-export type ToolUpdate =
-  | { kind: "output"; stream: "stdout" | "stderr"; chunk: string }
-  | { kind: "progress"; message: string }
-  | { kind: "details"; details: JsonValue };
-
-export interface ToolResult<D extends JsonValue = JsonValue> {
-  content: (TextBlock | ImageBlock)[]; details?: D; isError?: boolean;
-}
-export type ToolResultPayload = { content: (TextBlock | ImageBlock)[]; details?: JsonValue; isError: boolean };
-
-export interface ToolContext {
-  readonly cwd: string;
-  readonly env: ExecEnv;
-  readonly files: FileStateTracker;     // stale-write protection, shared per session
-  readonly signal: AbortSignal;
-  readonly toolCallId: string;
-  onUpdate(update: ToolUpdate): void;   // becomes tool_execution_update; ignored after the tool settles
+```go
+type ToolUpdate struct {                 // one of three kinds
+    Kind    UpdateKind      // "output" | "progress" | "details"
+    Stream  string          // "stdout" | "stderr" (Kind == output)
+    Chunk   string
+    Message string          // Kind == progress
+    Details json.RawMessage // Kind == details
 }
 
-/** How a call may overlap with others in the same batch. */
-export type ToolConcurrency =
-  | { mode: "shared" }                         // read-only; runs alongside anything except "exclusive"
-  | { mode: "keyed"; keys: string[] }          // e.g. resolved file paths; serialized per key
-  | { mode: "exclusive" };                     // runs alone (bash default)
+type ToolResult struct {
+    Content Blocks          // TextBlock | ImageBlock
+    Details json.RawMessage
+    IsError bool
+}
 
-export interface ToolDefinition<P extends JsonObject = JsonObject, D extends JsonValue = JsonValue> {
-  name: string;                 // /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/
-  label?: string;               // UI display name
-  description: string;          // written for the model
-  parameters: JsonObject;       // JSON Schema (draft 2020-12 subset); validated before execute
-  concurrency?: ToolConcurrency | ((params: P, ctx: ToolContext) => ToolConcurrency);   // default: exclusive
-  execute(params: P, ctx: ToolContext): Promise<ToolResult<D>>;   // may throw; core converts to isError
+type ToolContext struct {
+    CWD        string
+    Env        ExecEnv
+    Files      FileTracker     // stale-write protection, shared per session
+    ToolCallID string
+    Update     func(ToolUpdate) // becomes ToolExecutionUpdate; no-op after the tool returns
+}
+
+type ConcurrencyMode string // "shared" | "keyed" | "exclusive"
+type Concurrency struct { Mode ConcurrencyMode; Keys []string }
+
+type Tool interface {
+    Spec() ToolSpec                                       // name, description (for the model), JSON Schema
+    Concurrency(args json.RawMessage, tc *ToolContext) Concurrency
+    // Execute runs the tool. A returned error becomes an IsError result. ctx is cancelled on abort.
+    Execute(ctx context.Context, args json.RawMessage, tc *ToolContext) (ToolResult, error)
 }
 ```
 
-`ToolRegistry`: `add(tool)` throws on duplicate name, `replace(tool)` overrides (built-ins included), `remove(name)`,
-`get`, `list()`, `toSpecs()`. Built-ins register through the same API, so an extension can replace `bash` with a
-sandboxed version without special cases.
+`tool.Typed[P]` builds a `contract.Tool` from a parameter struct, a schema, and
+`func(ctx, P, *ToolContext) (ToolResult, error)`. Arguments are validated against the schema first, then decoded into
+`P` with `DisallowUnknownFields`.
+
+`tool.Registry`: `Add` (error on duplicate), `Replace` (overrides, built-ins included, keeps position), `Remove`,
+`Get`, `List`, `Specs` (stable order), `OnChange`.
 
 ### 3.5 `ExecEnv` (execution backend)
 
-```ts
-export interface FileStat { type: "file" | "dir" | "symlink" | "other"; size: number; mtimeMs: number; mode: number }
-export interface DirEntry { name: string; type: FileStat["type"] }
-export type ExecSpec = { shell: string } | { file: string; args: string[] };   // shell string, or argv without a shell
-export interface ExecOptions {
-  cwd?: string; env?: Record<string, string>; timeoutMs?: number; signal?: AbortSignal;
-  onStdout?(chunk: string): void; onStderr?(chunk: string): void;
-  stdin?: string;
-}
-export interface ExecResult { exitCode: number | null; signal: string | null; timedOut: boolean; aborted: boolean }
+```go
+type FileStat struct { Type FileType; Size int64; ModTime time.Time; Mode fs.FileMode }
+type DirEntry struct { Name string; Type FileType }
 
-export interface ExecEnv {
-  readonly cwd: string;
-  readonly platform: "posix" | "win32";
-  resolvePath(input: string): string;                   // ~ expansion, relative→absolute against cwd, normalize
-  readFile(path: string): Promise<Uint8Array>;
-  writeFile(path: string, data: Uint8Array, opts?: { atomic?: boolean; mkdirp?: boolean }): Promise<void>;
-  stat(path: string): Promise<FileStat | null>;         // null = does not exist
-  readdir(path: string): Promise<DirEntry[]>;
-  realpath(path: string): Promise<string>;
-  mkdir(path: string, opts?: { recursive?: boolean }): Promise<void>;
-  remove(path: string): Promise<void>;
-  exec(spec: ExecSpec, opts: ExecOptions): Promise<ExecResult>;    // kills the whole process tree on abort/timeout
-  which(binary: string): Promise<string | null>;
-  createTempFile(prefix: string, data: Uint8Array): Promise<string>;  // returns path
+type ExecSpec struct {           // exactly one of Shell or File
+    Shell string                 // run via the platform shell
+    File  string; Args []string  // argv, no shell (used by grep/find for rg)
+}
+type ExecOptions struct {
+    Dir string; Env []string; Timeout time.Duration; Stdin []byte
+    OnStdout, OnStderr func(chunk []byte)
+}
+type ExecResult struct { ExitCode int; Signal string; Killed, TimedOut, Aborted bool }
+
+type ExecEnv interface {
+    CWD() string
+    OS() string                                         // runtime.GOOS of the target environment
+    ResolvePath(p string) (string, error)                // ~ expansion, relative → CWD, Clean
+    ReadFile(ctx context.Context, path string) ([]byte, error)
+    WriteFile(ctx context.Context, path string, data []byte, opts WriteOptions) error   // Atomic, MkdirAll
+    Stat(ctx context.Context, path string) (*FileStat, error)       // (nil, nil) if it does not exist
+    ReadDir(ctx context.Context, path string) ([]DirEntry, error)
+    Realpath(ctx context.Context, path string) (string, error)
+    MkdirAll(ctx context.Context, path string) error
+    Remove(ctx context.Context, path string) error
+    Exec(ctx context.Context, spec ExecSpec, opts ExecOptions) (ExecResult, error)    // kills the whole tree on cancel/timeout
+    LookPath(name string) (string, error)
+    CreateTemp(ctx context.Context, pattern string, data []byte) (string, error)
 }
 ```
 
-`LocalExecEnv` is the only shipped implementation. Atomic write = write `.<name>.larp-<rand>.tmp` in the same
-directory, keep the original file mode, `fsync`, then `rename`. On Windows, `rename` over an open file can fail with
-`EPERM`/`EBUSY`, so it retries with bounded backoff.
+`execenv.Local` is the shipped implementation:
+
+- **Atomic write**: `os.CreateTemp` in the same directory, keep the file mode, `Sync`, `os.Rename`. On Windows, rename
+  over an open file can fail, so it retries with bounded backoff.
+- **Process trees** on Unix: `SysProcAttr{Setpgid: true}`. On cancel, `SIGTERM` goes to the group, then `SIGKILL`
+  after a 2 s grace period.
+- **Process trees** on Windows: the child is assigned to a **Job Object** with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`
+  (`golang.org/x/sys/windows`). Closing the job kills every descendant. This is more reliable than shelling out to
+  `taskkill` (D-016).
 
 ### 3.6 Extensions and hooks
 
-```ts
-export type BeforeToolCallDecision =
-  | void
-  | { action: "block"; reason: string }                // becomes an isError tool result with `reason`
-  | { action: "modify"; params: JsonObject };          // re-validated against the schema before execution
+Go has no safe dynamic code loading, so extensions are **compiled in**: they are Go values passed to `agent.New`.
+Out-of-process extensions can be added later over RPC (D-019).
 
-export interface ToolCallInfo { toolCallId: string; toolName: string; params: JsonObject; turn: number; runId: string }
-
-export interface ExtensionApi {
-  readonly tools: ToolRegistry;
-  readonly cwd: string;
-  readonly env: ExecEnv;
-  on(listener: (e: AgentEvent) => void): () => void;
-  beforeToolCall(hook: (call: ToolCallInfo, signal: AbortSignal) => Promise<BeforeToolCallDecision> | BeforeToolCallDecision): void;
-  afterToolCall(hook: (call: ToolCallInfo, result: ToolResultPayload, signal: AbortSignal) =>
-    Promise<Partial<ToolResultPayload> | void> | Partial<ToolResultPayload> | void): void;
-  transformContext(hook: (request: ProviderRequest, info: { turn: number; model: ModelInfo }, signal: AbortSignal) =>
-    Promise<ProviderRequest> | ProviderRequest): void;
-  systemPrompt(contributor: (ctx: PromptContext) => Promise<SystemPromptPart[]> | SystemPromptPart[]): void;
+```go
+type BeforeDecision struct {
+    Block      bool
+    Reason     string          // shown to the model when blocked
+    ModifyArgs json.RawMessage // non-nil: replaces args (re-validated)
 }
-export interface Extension { name: string; setup(api: ExtensionApi): void | Promise<void> }
+type ToolCallInfo struct { ToolCallID, ToolName string; Args json.RawMessage; Turn int; RunID string }
+
+type BeforeToolCallHook   func(ctx context.Context, call ToolCallInfo) (BeforeDecision, error)
+type AfterToolCallHook    func(ctx context.Context, call ToolCallInfo, res ToolResult) (*ResultOverride, error)
+type TransformContextHook func(ctx context.Context, req *Request, info TurnInfo) (*Request, error)
+type PromptContributor    func(ctx context.Context, pc PromptContext) ([]SystemPart, error)
+
+type ExtensionAPI interface {
+    Tools() ToolRegistry
+    CWD() string
+    Env() ExecEnv
+    OnEvent(func(Event)) (unsubscribe func())
+    BeforeToolCall(BeforeToolCallHook)
+    AfterToolCall(AfterToolCallHook)
+    TransformContext(TransformContextHook)
+    SystemPrompt(PromptContributor)
+}
+type Extension interface { Name() string; Setup(api ExtensionAPI) error }
 ```
 
-- Hooks run in registration order. `beforeToolCall` stops at the first `block`; `modify` results chain.
-  `afterToolCall` overrides merge shallowly, field by field. `transformContext` hooks chain, each getting the previous
-  output.
-- `transformContext` receives the **whole** `ProviderRequest` (system parts, messages, tools). Caching needs all three.
-  Core passes a `structuredClone`, so a hook can mutate freely. Core reads the hook's output once and does not keep it
-  in agent state: hints never leak into the session file unless the hook put them on messages core already holds.
-- A hook that throws fails safe. In `beforeToolCall`, the call is blocked with an `isError` result naming the hook. In
-  `afterToolCall`, the original result is kept. In `transformContext`, the untransformed request is used. Every case
-  emits an `error` event with `source: "hook"`.
-- `AgentOptions.transformContext` (a single function) exists from Sprint 1, so the caching teammate is not blocked on
-  the full extension system (Sprint 6).
+- **Order**: hooks run in registration order. `BeforeToolCall` stops at the first `Block`. `ModifyArgs` results
+  chain. `AfterToolCall` overrides merge field by field. `TransformContext` hooks chain.
+- **Isolation**: `TransformContext` receives a deep copy of the full `Request` (system parts, messages, tools), so
+  hints never leak into agent state or the session file.
+- **Fail-safe**: a hook that returns an error or panics fails safe. A failing `BeforeToolCall` blocks the call with an
+  `IsError` result. A failing `AfterToolCall` keeps the original result. A failing `TransformContext` sends the
+  untransformed request. Every case emits `ErrorEvent{Source: hook}`.
+- **Early access for caching**: `agent.Options.TransformContext` (a single function) exists from Sprint 1.
 
 ### 3.7 Sessions
 
-```ts
-export interface SessionHeader { type: "session"; version: 1; id: string; cwd: string; createdAt: number;
-  parentSessionId?: string; forkedFromEntryId?: string }
-interface EntryBase { id: string; parentId: string | null; timestamp: number }
-export type SessionEntry = EntryBase & (
-  | { type: "message"; message: Message }
-  | { type: "model_change"; provider: string; model: string }
-  | { type: "compaction"; summary: UserMessage; firstKeptEntryId: string; tokensBefore: number; tokensAfter: number; compactor: string }
-  | { type: "branch"; fromEntryId: string }                // marks a leaf move, so resume lands on the right branch
-  | { type: "metadata"; key: string; value: JsonValue }     // name, labels, tags
-  | { type: "custom"; namespace: string; data: JsonValue }  // extension data; ignored by core context building
-);
-
-export interface SessionSummary { id: string; path: string; cwd: string; createdAt: number; updatedAt: number;
-  name?: string; messageCount: number; firstUserText?: string; parentSessionId?: string }
-
-export interface Session {
-  readonly header: SessionHeader;
-  readonly leafId: string | null;
-  entries(): readonly SessionEntry[];
-  append(entry: DistributiveOmit<SessionEntry, "id" | "parentId" | "timestamp">): Promise<SessionEntry>;  // parentId = leaf
-  branchFrom(entryId: string): Promise<void>;          // move leaf within this file (tree branch)
-  pathTo(entryId?: string): SessionEntry[];            // root → entry (default: leaf)
-  buildContext(): { messages: Message[]; model?: { provider: string; model: string } };   // applies compaction
+```go
+type SessionHeader struct {
+    Type string // "session"
+    Version int // 1
+    ID, CWD string; CreatedAt int64
+    ParentSessionID, ForkedFromEntryID string
 }
-export interface SessionStore {
-  create(opts: { cwd: string; parentSessionId?: string; forkedFromEntryId?: string }): Promise<Session>;
-  open(id: string): Promise<Session>;
-  fork(sessionId: string, entryId: string): Promise<Session>;   // new file containing the path to entryId
-  list(filter?: { cwd?: string; limit?: number }): Promise<SessionSummary[]>;
+
+// SessionEntry is one of: *MessageEntry, *ModelChangeEntry, *CompactionEntry, *BranchEntry, *MetadataEntry,
+// *CustomEntry, or *UnknownEntry (preserved verbatim for forward compatibility).
+type SessionEntry interface{ isEntry(); Base() EntryBase }
+type EntryBase struct { ID string; ParentID *string; Timestamp int64 }
+
+type Session interface {
+    Header() SessionHeader
+    LeafID() string
+    Entries() []SessionEntry
+    Append(ctx context.Context, e SessionEntry) (SessionEntry, error) // assigns ID, ParentID = leaf, Timestamp
+    BranchFrom(ctx context.Context, entryID string) error             // move leaf within this file
+    PathTo(entryID string) ([]SessionEntry, error)                    // root → entry ("" = leaf)
+    BuildContext() (Messages, *ModelRef, error)                       // applies compaction
+}
+type SessionStore interface {
+    Create(ctx context.Context, opts CreateOptions) (Session, error)
+    Open(ctx context.Context, id string) (Session, error)
+    Fork(ctx context.Context, sessionID, entryID string) (Session, error)
+    List(ctx context.Context, filter ListFilter) ([]SessionSummary, error)
 }
 ```
 
-- File: `$LARP_HOME/sessions/<cwd-slug>/<iso-time>_<id>.jsonl` (default `LARP_HOME=~/.larp`). Line 1 is the header,
-  then one entry per line. Only appends. Each append is one `write` of one complete line.
-- A reader tolerates a torn last line (crash mid-write): it skips the line and reports it, never throws.
-- **Context projection**: walk root → leaf. If the path holds a `compaction` entry, the context is
-  `[summary, …messages from firstKeptEntryId onward]`. All entries stay on disk.
-- `InMemorySessionStore` implements the same interface for tests and for `runTask` when persistence is off.
+- **File**: `$LARP_HOME/sessions/<cwd-slug>/<rfc3339>_<id>.jsonl` (default `LARP_HOME=~/.larp`). Line 1 is the
+  header, then one entry per line. Each append is a single `Write` of one full line.
+- **Crash tolerance**: the reader skips a torn final line and returns it as a warning. It never fails.
+- **Projection**: walk root → leaf. A `compaction` entry on the path makes the context `[summary, kept…]`. All entries
+  stay on disk.
+- **In-memory**: `session.Memory` implements the same interface for tests and in-memory `RunTask`.
 
 ### 3.8 Compaction
 
-```ts
-export interface CompactionInput {
-  messages: Message[]; model: ModelInfo; provider: ModelProvider;
-  estimatedTokens: number; targetTokens: number; reason: "threshold" | "overflow" | "manual"; signal: AbortSignal;
+```go
+type CompactionInput struct {
+    Messages Messages; Model ModelInfo; Provider Provider
+    EstimatedTokens, TargetTokens int; Reason string // threshold | overflow | manual
 }
-export interface CompactionResult { summary: UserMessage; keepFromIndex: number; details?: JsonValue }
-export interface Compactor { readonly name: string; compact(input: CompactionInput): Promise<CompactionResult | null> }
+type CompactionResult struct { Summary *UserMessage; KeepFromIndex int; Details json.RawMessage }
+type Compactor interface {
+    Name() string
+    Compact(ctx context.Context, in CompactionInput) (*CompactionResult, error)   // nil result = skip
+}
 ```
 
-- **Trigger**: before each provider call, core estimates context tokens. It uses the last real `usage` plus a
-  chars/4 estimate for newer messages. If the estimate exceeds `contextWindow − reserve` (default
-  `reserve = max(maxOutputTokens, 16k)`), it compacts. A provider `error` with code `context_overflow` compacts and
-  retries once.
-- **Cut points** never split a tool call from its result. The kept tail always starts at a user message or at an
-  assistant message whose tool results are all kept.
-- **Defaults**: `DigestCompactor` (deterministic, no model call) builds a structured digest of the dropped turns: the
-  user requests, files read or changed, commands run with exit codes, and the last assistant text. It ships as the
-  must-have default. `SummaryCompactor` (should-have) asks the provider for a summary and falls back to the digest on
-  failure.
+- **Trigger**: before each provider call, core estimates the context: the last real `Usage` plus chars/4 for newer
+  messages, and 1600 tokens per image. It compacts when the estimate exceeds
+  `ContextWindow − max(MaxOutputTokens, 16k)`. A `context_overflow` provider error compacts and retries once.
+- **Cut points** never separate a tool call from its result.
+- **Defaults**: `compaction.Digest` is deterministic and must-have. `compaction.Summary` uses the LLM and falls back
+  to the digest (should-have).
 
 ### 3.9 System prompt assembly
 
-```ts
-export interface PromptContext { cwd: string; tools: ToolSpec[]; model: ModelInfo; env: ExecEnv; globalDir: string }
-export type SystemPromptBuilder = (ctx: PromptContext) => Promise<SystemPromptPart[]>;
-export function buildSystemPrompt(ctx: PromptContext, opts?: { base?: string; contributors?: SystemPromptBuilder[] }): Promise<SystemPromptPart[]>;
+```go
+type PromptContext struct { CWD string; Tools []ToolSpec; Model ModelInfo; Env ExecEnv; GlobalDir string }
+func prompt.Build(ctx context.Context, pc PromptContext, opts prompt.Options) ([]contract.SystemPart, error)
 ```
 
 The parts come in a stable order so prompt caching works:
 
-1. `base`: L.A.R.P.'s default instructions, or an override.
-2. `tools`: a short usage guide for each active tool. Full schemas go in `ProviderRequest.tools`.
-3. `agents:<path>` for each context file: global `$LARP_HOME/AGENTS.md` first, then `AGENTS.md` files from the repo
-   root down to `cwd`. The repo root is the nearest ancestor holding `.git`. Without a repo, only `cwd` is checked.
-4. `env`: cwd, platform, and date (date only, no time, so the prefix stays stable within a day).
-5. `ext:<name>`: extension contributions, in registration order.
+1. `base`
+2. `tools`: a usage guide per tool
+3. `agents:<path>`: global `$LARP_HOME/AGENTS.md`, then `AGENTS.md` files from the repo root (nearest `.git`) down to
+   CWD
+4. `env`: CWD, OS, and the date (no time)
+5. `ext:<name>` contributions
 
-The prompt is built once per run and rebuilt only when the tool set or context files change. A rebuild per turn would
-break caching.
+The prompt is rebuilt only when the tools or context files change. `Options.Base` replaces the base part.
+`Options.Builder` replaces the whole builder.
 
 ### 3.10 Headless API and RPC (benchmark and web UI teammates)
 
-```ts
-export interface RunTaskOptions {
-  prompt: string | (TextBlock | ImageBlock)[];
-  cwd: string; provider: ModelProvider;
-  tools?: ToolDefinition[] | "default" | "read-only";   // default: "default" (all 7 built-ins)
-  maxTurns?: number;                                    // default 50
-  timeoutMs?: number; signal?: AbortSignal;
-  extensions?: Extension[]; systemPrompt?: string;
-  env?: ExecEnv; session?: Session | "memory" | "persist";   // default "memory"
-  onEvent?: (e: AgentEvent) => void;
+```go
+type TaskOptions struct {
+    Prompt     string; Images []*ImageBlock
+    CWD        string
+    Provider   Provider
+    Tools      []Tool          // nil = all 7 built-ins; headless.ReadOnlyTools() for read/grep/find/ls
+    MaxTurns   int             // 0 = 50
+    Timeout    time.Duration
+    Extensions []Extension
+    SystemPrompt string
+    Env        ExecEnv         // nil = execenv.Local rooted at CWD
+    Persist    bool            // write a JSONL session
+    OnEvent    func(Event)
 }
-export interface TaskResult {
-  finalMessage: AssistantMessage | null;
-  events: AgentEvent[];
-  usage: Usage;
-  durationMs: number;
-  toolCallCount: number;
-  endReason: "completed" | "max_turns" | "aborted" | "error" | "timeout";
-  messages: Message[];
-  sessionId?: string;
+type TaskResult struct {
+    FinalMessage  *AssistantMessage
+    Events        []Event
+    Usage         Usage
+    Duration      time.Duration
+    ToolCallCount int
+    EndReason     EndReason // completed | max_turns | aborted | error | timeout
+    Messages      Messages
+    SessionID     string
 }
-export function runTask(opts: RunTaskOptions): Promise<TaskResult>;   // never rejects for agent failures
+func headless.RunTask(ctx context.Context, opts TaskOptions) TaskResult   // no error return: failures are in EndReason
 ```
 
-**JSON-lines RPC** (`larp-rpc` bin, or `runRpcServer({ input, output, providerFactory })` in-process): one JSON object
-per line in each direction. Full protocol in `docs/rpc.md`.
+**JSON-lines RPC** (`rpc.Serve(ctx, in io.Reader, out io.Writer, opts)`; binary `larp-rpc`): one JSON object per line
+in each direction. The web UI can use any language for its client. Full protocol in `docs/rpc.md`.
 
-```ts
-export type RpcCommand = { id: string } & (
-  | { type: "prompt"; content: string | (TextBlock | ImageBlock)[] }
-  | { type: "steer"; content: string } | { type: "follow_up"; content: string }
-  | { type: "abort" }
-  | { type: "get_state" } | { type: "get_messages" }
-  | { type: "new_session" } | { type: "resume_session"; sessionId: string }
-  | { type: "list_sessions"; limit?: number }
-  | { type: "branch"; entryId: string } | { type: "fork"; entryId: string }
-  | { type: "compact" }
-  | { type: "set_model"; model: string }        // delegated to the injected ModelResolver; error if none
-  | { type: "shutdown" }
-);
-export type RpcOutLine =
-  | { type: "ready"; contractVersion: string; capabilities: string[] }
-  | { type: "response"; id: string; ok: true; data?: JsonValue }
-  | { type: "response"; id: string; ok: false; error: { code: string; message: string } }
-  | { type: "event"; event: AgentEvent };
-
-/** Supplied by the model-selector teammate; optional. */
-export interface ModelResolver { resolve(model: string): Promise<ModelProvider> }
+```
+→ {"id":"1","type":"prompt","content":"fix the test"}
+← {"type":"ready","contractVersion":"0.1.0","capabilities":[…]}
+← {"type":"response","id":"1","ok":true,"data":{"runId":"r_…"}}
+← {"type":"event","event":{"type":"agent_start","seq":1,…}}
 ```
 
-`prompt` replies right away (`ok: true, data: { runId }`). Events then stream. Invalid JSON gets a `response` with
-`id: "unknown"` and `code: "parse_error"`, and the server keeps running. stdout carries protocol lines only; logs go to
-stderr.
+**Commands**: `prompt`, `steer`, `follow_up`, `abort`, `get_state`, `get_messages`, `new_session`, `resume_session`,
+`list_sessions`, `branch`, `fork`, `compact`, `set_model`, `shutdown`.
+
+**Providers for the binary**: Go has no dynamic imports. `contract.RegisterProvider(name, factory)` works like
+`database/sql` drivers. The model-selector teammate's package registers its providers in `init()`. `larp-rpc` ships
+with only `--mock script.json`. An integrator `main` (e.g. `cmd/larp` in the TUI module) blank-imports the provider
+package and calls `rpc.Serve`. `set_model` resolves through the registry.
 
 ---
 
 ## 4. Data flow
 
 ```
- user / TUI / web UI / runTask / RPC
-        │ prompt(text) · steer(text) · abort()
+ user / Bubble Tea TUI / web UI / RunTask / RPC
+        │ Prompt(ctx, text) · Steer(text) · cancel(ctx) / Abort()
         ▼
 ┌───────────────────────────────────────────────────────────────────────────────────┐
-│ Agent                                                                             │
-│  state: messages[], queues{steer,followUp}, AbortController, usage, FileStateTracker
+│ agent.Agent                                                                       │
+│  state: Messages, steer/followUp queues, run ctx+cancel, Usage, FileTracker       │
 │                                                                                   │
-│  ① append UserMessage ──────────────────────────────► Session.append(message)     │
-│  ② loop (turn = 1..maxTurns)                                                      │
-│     ├─ drain steering queue → append user msgs                                    │
-│     ├─ compaction check ── over budget? ─► Compactor ─► Session.append(compaction)│
-│     ├─ build ProviderRequest {system parts, context msgs, tool specs}             │
-│     ├─ transformContext hooks (caching) ─► request'                               │
-│     ├─ provider.stream(request', signal) ─────────────┐                           │
-│     │                                                 ▼                           │
-│     │   StreamAssembler: ProviderEvent → AssistantMessage + text/thinking/        │
-│     │                    tool_call_* deltas, usage → cost via ModelInfo.pricing   │
-│     ├─ append AssistantMessage ──────────────────────► Session.append(message)    │
+│  ① append UserMessage ──────────────────────────────► Session.Append              │
+│  ② for turn := 1..MaxTurns                                                        │
+│     ├─ drain steering queue → append user messages                                │
+│     ├─ over budget? ─► Compactor ─► Session.Append(CompactionEntry)               │
+│     ├─ build Request{System, Messages, Tools}                                     │
+│     ├─ TransformContext hooks (caching) ─► req'                                   │
+│     ├─ provider.Stream(ctx, req') ── <-chan ProviderEvent ──┐                     │
+│     │                                                       ▼                     │
+│     │   assembler: select{event, ctx.Done} → AssistantMessage + delta events,     │
+│     │              usage → cost via ModelInfo.Pricing                             │
+│     ├─ append AssistantMessage ─────────────────────► Session.Append              │
 │     ├─ no tool calls? → follow-up queue? → else END                               │
-│     ├─ ToolScheduler                                                              │
-│     │    for each call (source order): validate args (ajv) → beforeToolCall       │
-│     │    schedule by concurrency (shared / keyed / exclusive)                     │
-│     │    execute(params, ctx{env, files, signal, onUpdate})                        │
-│     │        │   ▲ ExecEnv (LocalExecEnv → fs / child_process, tree kill)         │
-│     │    afterToolCall → ToolResultMessage (source order) ─► Session.append       │
-│     └─ turn_end, usage                                                            │
-│  ③ agent_end{reason, usage, finalMessage}                                         │
+│     ├─ scheduler: validate (jsonschema) → BeforeToolCall → shared/keyed/exclusive │
+│     │     goroutines: tool.Execute(ctx, args, tc{Env, Files, Update})             │
+│     │                   └─► ExecEnv (execenv.Local → os, os/exec, pgid/job object)│
+│     │     AfterToolCall → ToolResultMessages in source order ─► Session.Append     │
+│     └─ TurnEnd, UsageReport                                                       │
+│  ③ AgentEnd{Reason, Usage, FinalMessage}                                          │
 └──────────────┬────────────────────────────────────────────────────────────────────┘
-               │ every step emits AgentEvent{seq, ts, runId}
+               │ every step emits contract.Event{Seq, TS, RunID}
                ▼
-           EventBus ──► subscribe() callbacks (TUI, extensions' on())
-                    ──► events() / run.events async iterators (web UI bridge, runTask collector)
-                    ──► RPC server → stdout JSON lines → web UI process
-```
-
-Session file for a two-turn run (abbreviated):
-
-```jsonl
-{"type":"session","version":1,"id":"s_01J…","cwd":"/repo","createdAt":1792000000000}
-{"type":"message","id":"e1","parentId":null,"timestamp":…,"message":{"role":"user","content":[{"type":"text","text":"fix the test"}],…}}
-{"type":"message","id":"e2","parentId":"e1",…,"message":{"role":"assistant","content":[{"type":"tool_call","id":"tc1","name":"read","args":{"path":"a.ts"}}],"stopReason":"tool_use",…}}
-{"type":"message","id":"e3","parentId":"e2",…,"message":{"role":"tool_result","toolCallId":"tc1","isError":false,…}}
-{"type":"message","id":"e4","parentId":"e3",…,"message":{"role":"assistant","content":[{"type":"text","text":"Done."}],"stopReason":"end_turn",…}}
+           event.Bus ──► Subscribe callbacks (extensions' OnEvent)
+                     ──► Events(ctx) iter.Seq / run.Events() (RunTask collector)
+                     ──► Chan(ctx) ──► teabridge ──► Bubble Tea Update (TUI)
+                     ──► rpc.Serve ──► stdout JSON lines ──► web UI process
 ```
 
 ---
 
 ## 5. Agent loop semantics
 
-### 5.1 Turn and termination
+### 5.1 Turns and termination
 
-- A **turn** is one provider call plus the tool calls it requested.
-- A run ends when one of these happens:
-  - The assistant stops without tool calls and the follow-up queue is empty (`completed`).
-  - `maxTurns` is reached (`max_turns`). Pending tool calls of the last turn still execute, so no tool call is left
-    without a result.
-  - An abort (`aborted`).
-  - A non-retryable provider error, or the provider's retries are exhausted (`error`).
-- `stopReason: "max_tokens"` with a truncated tool call: complete calls run. An incomplete call gets an `isError`
-  result telling the model its output was cut off.
+A **turn** is one provider call plus the tool calls it requested. A run ends in one of these ways:
+
+- **`completed`**: the model stopped calling tools and the follow-up queue is empty.
+- **`max_turns`**: the turn limit was reached. Tool calls from the last turn still get results.
+- **`aborted`**: the run's context was cancelled.
+- **`error`**: a non-retryable provider error, or the provider gave up retrying.
+
+On `max_tokens`, an incomplete tool call gets an `IsError` result explaining that the output was truncated.
 
 ### 5.2 Parallel tool calls
 
-1. In source order: parse args, validate, run `beforeToolCall`, resolve concurrency.
-2. Schedule: `shared` calls run together. `keyed` calls are serialized per key and run in parallel across different
-   keys. An `exclusive` call waits for all earlier calls and blocks all later ones, which keeps a sequential barrier
-   around bash.
-3. Results are collected by index. Tool-result messages are appended and persisted in source order once the batch
-   settles.
-4. Defaults: `read`/`grep`/`find`/`ls` = shared. `write`/`edit` = keyed on the resolved real path. `bash` = exclusive.
-   Unknown/extension tools default to exclusive, the safe choice.
+1. **Prepare** each call in source order: parse args, validate, run `BeforeToolCall`, resolve concurrency.
+2. **Schedule**:
+   - `shared` calls run concurrently with each other.
+   - `keyed` calls are serialized per key and run in parallel across different keys.
+   - An `exclusive` call is a barrier. It waits for all earlier calls and blocks all later ones.
+3. **Collect** results into a slice indexed by call position. Tool-result messages are appended in source order.
+4. **Defaults**:
+   - `read`, `grep`, `find`, `ls`: shared.
+   - `write`, `edit`: keyed on the real path.
+   - `bash`: exclusive.
+   - Any tool that doesn't declare a mode: exclusive.
 
-### 5.3 Abort
+All concurrency tests run under `go test -race`.
 
-One `AbortController` per run. `agent.abort()` or an external `signal` triggers it.
+### 5.3 Abort (context cancellation)
 
-| Stage at abort | Behaviour |
+Each run gets a `context.WithCancelCause` derived from the caller's ctx. `Agent.Abort()` calls cancel with
+`ErrAborted`. Cancelling the caller's ctx works the same way.
+
+| Stage | Behaviour |
 |---|---|
-| Before provider call / during `transformContext` | No assistant message is appended. `agent_end{aborted}` follows. |
-| During streaming | Core stops reading the stream (`iterator.return()`). The partial `AssistantMessage` keeps its streamed text, gets `stopReason: "aborted"`, and is appended. Tool-call blocks that never got `block_end` are dropped from the message. Completed ones get synthetic "Aborted by user" error results. |
-| During tool execution | The signal reaches every running tool. `bash` kills its process tree. Unstarted calls get "Aborted before execution" error results. Running calls finish with what they have plus an abort note. |
-| During compaction | Compaction is abandoned and nothing is appended. `compaction_end{aborted:true}` is emitted. |
-| Between turns / during hooks | Hooks receive the signal. Core checks `signal.aborted` after every await. |
+| Before provider call / `TransformContext` | No assistant message is appended. `AgentEnd{aborted}`. |
+| Streaming | The assembler stops selecting. The channel is drained in the background. Partial text is kept and the message gets `StopReason: aborted`. Incomplete tool-call blocks are dropped. Complete ones get synthetic "Aborted by user" results. |
+| Tool execution | Running tools see `ctx.Done()`, and `bash` kills its process tree. Unstarted calls get "Aborted before execution". |
+| Compaction | Nothing is appended. `CompactionEnd{Aborted: true}`. |
 
-**Invariant, checked by `assertConsistent(messages)` in every abort test**: every `tool_call` in an appended assistant
-message has exactly one `tool_result` after it and before the next assistant message. The agent stays usable: the next
-`prompt()` works.
+**Invariant**: `larptest.AssertConsistent(messages)` holds after every abort. The agent stays reusable afterwards.
+`goleak` verifies that no goroutines leak.
 
 ### 5.4 Steering and follow-up
 
-- `agent.steer(content)`: queued while running and injected at the next turn boundary, after the current tool batch
-  and before the next provider call. Tool calls already requested are never skipped. A steer call while idle starts a
-  normal run.
-- `agent.followUp(content)` (should-have): processed only when the agent would otherwise stop.
-- Both emit `queue_update`. Injected messages appear as normal `message_start`/`message_end` with `origin`.
-- `prompt()` while a run is active throws `AgentBusyError`. Callers use `steer`/`followUp` instead.
+- **`Steer(content)`** queues a message that is injected at the next turn boundary: after the current tool batch and
+  before the next provider call.
+- **`FollowUp(content)`** (should-have) queues a message that runs only when the agent would otherwise stop.
+- Both emit `QueueUpdate`.
+- Calling `Prompt` while a run is active returns `ErrBusy`.
 
 ### 5.5 Errors
 
 | Failure | Becomes |
 |---|---|
-| Unknown tool / invalid args / args JSON parse error | `isError` tool result with a model-readable message (schema path + expected vs got) |
-| Tool throws | `isError` tool result: `Error: <message>`. The stack goes to `details`, not to the model. |
-| `beforeToolCall` blocks | `isError` tool result with the hook's `reason` |
-| Provider `retry` event | `provider_retry` event. The loop keeps waiting on the same stream. |
-| Provider `error` | `AssistantMessage{stopReason:"error"}` appended, `error` event (`fatal: true`), `agent_end{error}` |
-| Event listener throws | `error` event (`source: "engine"`, not fatal). Other listeners still run. |
-| Session write fails | `error` event (`source: "session"`, fatal). The run aborts, so memory never runs ahead of disk without notice. |
+| Unknown tool, invalid args, or bad args JSON | An `IsError` result with model-readable validation errors |
+| Tool returns an error or panics | An `IsError` result. A panic is recovered, and its stack goes in `Details`, never to the model. |
+| `BeforeToolCall` blocks | An `IsError` result with the hook's reason |
+| Provider `RetryEvent` | A `ProviderRetry` event |
+| Provider `ErrorEvent` | The assistant message is appended with `StopReason: error`, then a fatal `ErrorEvent` and `AgentEnd{error}` |
+| Subscriber panics | A non-fatal `ErrorEvent{Source: engine}` |
+| Session write fails | A fatal `ErrorEvent{Source: session}`, and the run is cancelled |
 
 ---
 
-## 6. Built-in tools (summary; details in tickets)
-
-All file tools resolve paths through `env.resolvePath` and use `ToolContext.files` (FileStateTracker).
+## 6. Built-in tools (summary)
 
 | Tool | Params | Key behaviour |
 |---|---|---|
-| `read` | `path, offset?, limit?` (1-based lines) | `cat -n`-style numbered lines. Limits: 2000 lines / 50 KB per call, lines over 2000 chars are cut. The truncation note gives the exact next `offset`. NUL-byte sniff refuses binary files. png/jpg/gif/webp are returned as `ImageBlock` (≤ 5 MB). Records mtime + size + sha256 in the tracker. |
-| `write` | `path, content` | Creates parent dirs. Atomic. Refuses if the file changed since it was last read. Overwriting an existing file that was never read is refused (configurable). Returns bytes and lines. `details` has a diff if the file existed. |
-| `edit` | `path, edits: [{oldText, newText, replaceAll?}]` | Every edit is matched against the **original** content. Overlapping edits are rejected. All edits apply or none do. Preserves BOM, CRLF/LF (and mixed-file majority), and trailing newline. A miss gives a hint: whitespace/indent-insensitive match location or nearest fuzzy window with line numbers. Multiple matches report the count and line numbers. Unified diff in `details`. |
-| `bash` | `command, timeoutSec?` | Default timeout 120 s, max 600 s. Streams `output` updates (throttled to ≤ 20/s per call). Kills the whole tree on abort or timeout. Head 200 + tail 1800 lines / 50 KB kept, full output written to a temp file whose path is reported. Returns the exit code. |
-| `grep` | `pattern, path?, glob?, ignoreCase?, literal?, context?, limit?` | Uses `rg --json` when `env.which("rg")` finds it. Otherwise a JS walker with `.gitignore` support and JS `RegExp`. The default cap of 100 matches is reported when hit. Matching lines over 500 chars are cut. |
-| `find` | `pattern (glob), path?, limit?` | `rg --files --glob` or a JS walker + `picomatch`. Respects `.gitignore`. Default cap 1000. |
-| `ls` | `path?, all?` | Entries with type (`file`/`dir`/`symlink`) and size. Directories first, then alphabetical. Cap 500 entries. |
+| `read` | `path, offset?, limit?` | Numbered lines. Limits: 2000 lines or 50 KB, and lines over 2000 chars are cut. The truncation note gives the next `offset`. A NUL-byte sniff refuses binary files. png/jpeg/gif/webp (detected by magic bytes) come back as `ImageBlock` (max 5 MB). The read is recorded in `FileTracker`. |
+| `write` | `path, content` | Creates parent directories and writes atomically. Refused if the file is stale, or if it exists but was never read (configurable). Returns bytes and lines written. `Details` holds a diff when a file is overwritten. |
+| `edit` | `path, edits[{oldText,newText,replaceAll?}]` | Every edit matches against the original file. Overlapping edits are rejected. All edits apply or none do. BOM, CRLF/LF and the trailing newline are preserved. A miss returns a hint (whitespace, unicode or nearest-window) and is never applied. Multiple matches report the count and line numbers. `Details` holds a unified diff (`go-udiff`). |
+| `bash` | `command, timeoutSec?` | Timeout defaults to 120 s, max 600 s. Output streams as `output` updates (at most 20 per second). Abort or timeout kills the whole process tree. Large output keeps the first 200 and last 1800 lines (50 KB), and the full output goes to a temp file. The exit code is returned. |
+| `grep` | `pattern, path?, glob?, ignoreCase?, literal?, context?, limit?` | Uses `rg --json` when installed, otherwise a Go walker with `.gitignore` support and RE2. Capped at 100 matches by default. |
+| `find` | `pattern, path?, limit?` | Uses `rg --files --glob` when installed, otherwise the Go walker with `doublestar`. Respects `.gitignore`. Capped at 1000 by default. |
+| `ls` | `path?, all?` | Lists type and size. Directories first. Capped at 500 entries. |
 
-**Stale-write protection** (`FileStateTracker`, keyed by real path): `read` records `{mtimeMs, size, hash}`. `write`/
-`edit` re-`stat` the file. If `mtimeMs` or `size` changed, they re-hash to rule out a touch-only false positive, and
-fail with *"`a.ts` changed on disk since you last read it. Read it again before editing."* if the content differs.
-Successful writes update the record, so the agent's own consecutive edits never trip it.
-
-**Paths outside `cwd`**: reads are allowed. Writes and edits outside `cwd` are refused unless
-`AgentOptions.allowWritesOutsideCwd` is set. Symlinks are resolved first, so a link cannot escape.
+**Stale writes**: `FileTracker` records mtime, size and SHA-256 of each file read. If mtime or size changes, the file is
+re-hashed. When the content differs, the write fails with *"x changed on disk since you last read it; read it
+again"*. **Writes outside CWD** are refused by default (D-012). Reads are allowed.
 
 ---
 
@@ -680,39 +676,48 @@ Successful writes update the record, so the agent's own consecutive edits never 
 
 | Layer | How |
 |---|---|
-| Contracts | Type tests (`expectTypeOf`). A JSON round-trip test on fixture events/messages. A test that `contracts/` imports nothing else. |
-| Tools | Unit tests against `LocalExecEnv` in a fresh temp dir per test. Cases: CRLF, BOM, empty file, no trailing newline, unicode/emoji/combining marks, mid-session external change, outside-cwd path, symlink escape, binary, 10 MB file, 1 M-line output, timeout, abort with grandchild processes. |
-| Agent loop | `MockProvider` scripts. Assertions on exact event-type sequences (golden files in `test/fixtures/sequences/`). |
-| Abort | A matrix test: abort at each of N labelled points (`MockProvider` exposes hooks like `pauseAt("tool_call_args_delta", 2)`), then `assertConsistent`, then `prompt()` again succeeds. |
-| Integration | Multi-turn read → edit → bash in a temp repo. Final file contents and full event sequence asserted. |
-| RPC | Spawn `larp-rpc --mock script.json` as a child process and drive it over stdio. |
-| CI | ubuntu, macos, windows × Node 22. Coverage thresholds: 90% lines/branches on `src/tools/` and `src/agent/`, 80% elsewhere. |
+| Contracts | JSON round-trip on golden fixtures (`testdata/`), sealed-union exhaustiveness checks, the no-`any` AST test, and the import-graph test |
+| Tools | A table-driven test per tool in a `t.TempDir()`. Cases: CRLF, BOM, empty file, no trailing newline, unicode, external change, path outside CWD, symlink escape, binary, 10 MB file, 1M-line output, timeout, cancel with grandchild processes. |
+| Edit engine | Table tests plus **Go native fuzzing** (`FuzzApplyEdits`). An edit followed by its inverse must restore the original bytes. |
+| Agent loop | `MockProvider` scripts. Golden event-type sequences in `testdata/sequences/*.golden`, updated with `-update`. |
+| Abort | A matrix that cancels at each labelled point (`MockProvider.PauseAt`), checks `AssertConsistent`, checks for goroutine leaks with `goleak`, and confirms the next `Prompt` succeeds. |
+| Integration | Multi-turn read → edit → bash in a temp repo. Checks the final bytes and the full event sequence. |
+| RPC | Builds `larp-rpc` and drives it over stdio with `os/exec`. |
+| TUI bridge | `teabridge` tested with `teatest` (x/exp/teatest) or a minimal model |
+| CI | ubuntu, macOS and Windows on Go 1.26 and stable. Every test runs with `-race`. Coverage must be at least 90% for `tool/...`, `internal/textedit`, `agent` and `event`, and 80% overall (`covercheck`). |
 
 ---
 
 ## 8. Dependencies (proposed; justified in `DECISIONS.md`)
 
-| Dependency | Why | Alternative rejected |
+| Module | Used by | Why |
 |---|---|---|
-| `ajv` | Standard JSON Schema validation with good error paths. Tool schemas stay plain JSON (they cross process boundaries and come from extensions). | TypeBox ties schema authoring to one library. A hand-written validator is a source of bugs. |
-| `diff` (jsdiff) | Unified diffs for `edit`/`write` details. Zero deps. | Writing Myers diff ourselves. |
-| `ignore` | `.gitignore` semantics for the JS grep/find fallback. Zero deps. | Re-implementing gitignore precedence rules. |
-| `picomatch` | Glob matching for the `find` fallback and `grep --glob`. Zero deps. | `node:path.matchesGlob` is still experimental in Node 22. |
-| dev: `typescript`, `vitest`, `@vitest/coverage-v8`, `@biomejs/biome`, `@types/node` | Stack requirements | — |
-
-No dependency for process-tree killing (own code: POSIX process groups, `taskkill /T /F` on Windows), IDs
-(`crypto.randomUUID`), or token estimation.
+| `github.com/santhosh-tekuri/jsonschema/v6` | `tool` | Full JSON Schema validation with clear error paths |
+| `github.com/aymanbagabas/go-udiff` | `tool/builtin` | Unified diffs. No dependencies. Maintained by a Charm developer. |
+| `github.com/bmatcuk/doublestar/v4` | `tool/builtin` | `**` globs for `find` and `grep --glob` |
+| gitignore matcher (chosen in CORE-032 spike) | `tool/builtin` | `.gitignore` semantics for the Go fallback walker |
+| `golang.org/x/sys` | `execenv` | Windows Job Objects |
+| `golang.org/x/text` | `internal/textedit` | NFKC normalization for edit hints |
+| `charm.land/bubbletea/v2` | `teabridge` only | The TUI integration point |
+| `charm.land/lipgloss/v2`, `charm.land/log/v2` | `examples`, `cmd` | Styled output and logging (`log` is a `slog.Handler`; engine packages take `*slog.Logger`) |
+| `charm.land/fang/v2` (+ `spf13/cobra`) | `cmd/larp-rpc` | The CLI |
+| test: `github.com/google/go-cmp`, `go.uber.org/goleak` | tests | Readable diffs, goroutine leak checks |
 
 ---
 
-## 9. Deviations from Pi (summary; details in `DECISIONS.md`)
+## 9. Deviations from Pi
 
-| Topic | Pi | L.A.R.P. | Why |
+| Topic | Pi (TypeScript) | L.A.R.P. (Go) | Why |
 |---|---|---|---|
-| Event shape | Nested `message_update` that wraps the provider event plus the full partial message | Flat `text_delta`, `tool_call_args_delta`, … with ids | Smaller payloads over the socket. Simpler web UI. Matches the spec's event list. |
-| System prompt | System messages inside the transcript | `SystemPromptPart[]` beside the messages | Stable, cacheable prefix parts with `cacheHint`. Simpler provider adapters. |
-| Execution backend | Per-tool `*Operations` interfaces | One `ExecEnv` for all tools | One seam for Docker/VM backends. |
-| Edit misses | Falls back to fuzzy matching and **applies** the fuzzy match | Fails with a hint and never applies a fuzzy match | Predictable edits. The model re-issues with exact text. |
-| Stale writes | Not enforced | Enforced via `FileStateTracker` | Spec requirement |
-| Concurrency | Per-tool `parallel`/`sequential` | `shared` / `keyed` / `exclusive` | Lets parallel edits to *different* files run together. |
-| Assistant message assembly | Provider builds the partial message | Core builds it from deltas | Thinner provider contract for the teammate |
+| Language/UI | TS + own TUI framework | Go + Charm | Project direction |
+| Abort | `AbortSignal` | `context.Context` with cause | Idiomatic Go |
+| Provider stream | async iterable; provider builds partial message | `<-chan ProviderEvent`; core assembles | Cancel via `select`; thinner provider contract |
+| Event shape | `message_update` wraps full partial message | Flat deltas with ids | Smaller socket payloads |
+| System prompt | System messages in the transcript | `[]SystemPart` beside messages | Cacheable prefix parts |
+| Execution backend | Per-tool `*Operations` | One `ExecEnv` | Single seam for Docker/VM |
+| Edit misses | Applies fuzzy match | Fails with a hint | No silent corruption |
+| Stale writes | Not enforced | `FileTracker` | Spec requirement |
+| Concurrency | parallel/sequential | shared/keyed/exclusive | Parallel edits to different files |
+| Extensions | TS modules loaded at runtime | Compiled-in Go values | Go has no safe dynamic loading |
+| Schemas | TypeBox | Plain JSON Schema (`json.RawMessage`) | Cross-language (RPC) and no authoring lock-in |
+| Windows tree kill | `taskkill /T /F` | Job Objects | Kernel-enforced, no race |

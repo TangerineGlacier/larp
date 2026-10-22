@@ -1,18 +1,19 @@
-# CORE-012: Tool argument validation (ajv) with model-readable errors
+# CORE-012: Argument validation (jsonschema/v6) + tool.Typed[P] helper
 
 Labels: `core`, `area:tools`, `sprint-1`, `must-have`, `points:3`
 
 ## Description
 
-Validate tool-call args against each tool's JSON Schema before `beforeToolCall` and execution. Errors must tell the model exactly what to fix.
+Validate tool args against each schema before hooks and execution, with errors written for the model. Provide `tool.Typed[P]` so tools are written against a params struct.
 
 ## Acceptance criteria
 
-- [ ] Validators compiled once per schema and cached (WeakMap keyed by schema object)
-- [ ] Error text lists each problem as `params.<path>: expected <type>, got <value-preview>`; unknown properties named; missing required named
-- [ ] `argsError` from a malformed JSON stream short-circuits with `Invalid JSON in tool arguments: <detail>`
-- [ ] No type coercion; defaults from schema are NOT applied silently (documented in DECISIONS)
-- [ ] Tests: missing required, wrong type, extra property, nested array item error, enum mismatch, huge value preview truncated at 200 chars
+- [ ] Schemas compiled once and cached per tool
+- [ ] Errors list each problem as `<json-pointer>: <reason>` (missing required, wrong type, unknown property, enum)
+- [ ] `ArgsError` short-circuits: `invalid JSON in tool arguments: <detail>`
+- [ ] No coercion and no silent defaults (DECISIONS D-022)
+- [ ] `tool.Typed[P]` decodes validated args into `P` with `DisallowUnknownFields`
+- [ ] Long values in messages previewed at ≤ 200 chars
 
 ## Details
 
@@ -26,7 +27,7 @@ Validate tool-call args against each tool's JSON Schema before `beforeToolCall` 
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-012:`

@@ -1,15 +1,15 @@
-# CORE-047: Coverage push: ≥90% on tools/ and agent/
+# CORE-047: Coverage push: ≥ 90% on tool/..., internal/textedit, agent, event
 
 Labels: `core`, `area:testing`, `sprint-7`, `must-have`, `points:3`
 
 ## Description
 
-Close coverage gaps found by the report; add tests for uncovered branches rather than excluding them.
+Close the gaps; add tests rather than exclusions.
 
 ## Acceptance criteria
 
-- [ ] Coverage thresholds enforced in CI: 90% lines and branches for `src/tools/**`, `src/agent/**`; 80% global
-- [ ] Any `/* v8 ignore */` has a comment justifying it; fewer than 10 in total
+- [ ] `covercheck` thresholds enforced in CI: 90% for the listed packages, 80% overall
+- [ ] Every exclusion justified in a comment
 
 ## Details
 
@@ -23,7 +23,7 @@ Close coverage gaps found by the report; add tests for uncovered branches rather
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-047:`

@@ -6,187 +6,193 @@ Companion docs: [`ARCHITECTURE.md`](ARCHITECTURE.md) · tickets in [`tickets/`](
 
 ## 1. Overview
 
-8 sprints (0–7), 55 tickets, **185 points** in total (171 must-have). Planned velocity: **23 points/sprint** (see §7).
+8 sprints (0–7), 56 tickets, **191 points** in total (175 must-have). Planned velocity: **24 points/sprint** (see §7).
 
 | Sprint | Name | Goal (short) | Points | Must / Should / Nice |
 |---|---|---|---|---|
-| 0 | Setup and contracts | Contracts frozen at 0.1.0; CI green on 3 OSes | 27 | 27 / 0 / 0 |
-| 1 | Agent loop | Multi-turn loop + event stream on MockProvider | 22 | 22 / 0 / 0 |
+| 0 | Setup and contracts | Contracts frozen at core/v0.1.0; CI green on 3 OSes | 30 | 30 / 0 / 0 |
+| 1 | Agent loop | Multi-turn loop + event stream on MockProvider; Bubble Tea bridge | 25 | 23 / 2 / 0 |
 | 2 | Execution environment, file tools, and parallel execution | Real file I/O, stale-write safety, parallel tools | 24 | 24 / 0 / 0 |
-| 3 | Bash, abort, and steering | Shell commands, abort anywhere, steering | 21 | 21 / 0 / 0 |
-| 4 | Edit, search, and the headless API | Agent fixes a bug end to end; `runTask` ships | 25 | 25 / 0 / 0 |
+| 3 | Bash, abort, and steering | Shell commands, cancel anywhere, steering | 21 | 21 / 0 / 0 |
+| 4 | Edit, search, and the headless API | Agent fixes a bug end to end; RunTask ships | 25 | 25 / 0 / 0 |
 | 5 | Sessions and RPC | Resume/branch/fork; engine drivable over RPC | 21 | 21 / 0 / 0 |
 | 6 | Context: compaction, system prompt, extensions | Auto-compaction, AGENTS.md prompt, extension hooks | 20 | 15 / 5 / 0 |
-| 7 | Hardening and release candidate | `1.0.0-rc.1` tagged; coverage and docs complete | 25 | 16 / 3 / 6 |
+| 7 | Hardening and release candidate | core/v1.0.0-rc.1 tagged; coverage and docs complete | 25 | 16 / 3 / 6 |
 
 ## 2. Sprints
 
 ### Sprint 0: Setup and contracts
 
-**Sprint goal:** The monorepo builds and passes CI on three OSes, and every teammate-facing contract is frozen at `@larp/core@0.1.0`, with a working `MockProvider` and recorded event fixtures.
+**Sprint goal:** The Go workspace builds, lints and tests on three OSes, and every teammate-facing contract is frozen and tagged `core/v0.1.0`, with a working `MockProvider` and recorded event fixtures.
 
-**Committed points:** 27 (+0 nice-to-have stretch)
+**Committed points:** 30 (+0 nice-to-have stretch)
 
 | ID | Title | Pts | Priority | Depends on |
 |---|---|---|---|---|
-| [CORE-001](tickets/CORE-001.md) | Monorepo scaffold: npm workspaces, packages/core, strict TS, ESM build | 2 | Must-have | none |
-| [CORE-002](tickets/CORE-002.md) | Tooling: Biome, Vitest, coverage thresholds, `npm run check` | 2 | Must-have | CORE-001 |
+| [CORE-001](tickets/CORE-001.md) | Go workspace scaffold: go.work, core module, package skeleton | 2 | Must-have | none |
+| [CORE-002](tickets/CORE-002.md) | Tooling: golangci-lint v2, gofumpt, layering + no-`any` checks, coverage gate, `make check` | 3 | Must-have | CORE-001 |
 | [CORE-003](tickets/CORE-003.md) | CI: GitHub Actions on Linux, macOS, Windows | 2 | Must-have | CORE-002 |
-| [CORE-004](tickets/CORE-004.md) | Contracts: JSON types, messages, content blocks, Usage, CacheHint | 3 | Must-have | CORE-001 |
-| [CORE-005](tickets/CORE-005.md) | Contracts: ModelProvider, ModelInfo, ProviderRequest, ProviderEvent | 3 | Must-have | CORE-004 |
-| [CORE-006](tickets/CORE-006.md) | Contracts: AgentEvent union + docs/events.md | 3 | Must-have | CORE-004 |
+| [CORE-004](tickets/CORE-004.md) | Contracts: messages, sealed content blocks, Usage, CacheHint, JSON codecs | 5 | Must-have | CORE-001 |
+| [CORE-005](tickets/CORE-005.md) | Contracts: Provider, ModelInfo, Request, ProviderEvent, provider registry | 3 | Must-have | CORE-004 |
+| [CORE-006](tickets/CORE-006.md) | Contracts: Event union + docs/events.md + fixture streams | 3 | Must-have | CORE-004 |
 | [CORE-007](tickets/CORE-007.md) | Contracts: tools, ExecEnv, extensions, sessions, compaction, headless, RPC | 5 | Must-have | CORE-004, CORE-005 |
-| [CORE-008](tickets/CORE-008.md) | MockProvider: scripted responses, tool calls, errors, delays, abort | 5 | Must-have | CORE-005 |
-| [CORE-009](tickets/CORE-009.md) | Contract freeze: contracts.md, CONTRACTS_CHANGELOG.md, DECISIONS.md, v0.1.0 | 2 | Must-have | CORE-004, CORE-005, CORE-006, CORE-007, CORE-008 |
+| [CORE-008](tickets/CORE-008.md) | MockProvider: scripted responses, tool calls, errors, delays, pause points | 5 | Must-have | CORE-005 |
+| [CORE-009](tickets/CORE-009.md) | Contract freeze: contracts.md, CONTRACTS_CHANGELOG.md, DECISIONS.md, tag core/v0.1.0 | 2 | Must-have | CORE-004, CORE-005, CORE-006, CORE-007, CORE-008 |
 
 #### Tickets
 
-##### CORE-001: Monorepo scaffold: npm workspaces, packages/core, strict TS, ESM build
+##### CORE-001: Go workspace scaffold: go.work, core module, package skeleton
 
 **Sprint:** 0 · **Points:** 2 · **Priority:** Must-have · **Area:** `infra` · **Depends on:** none
 
-Create the npm-workspaces root and the `@larp/core` package. TypeScript in strict mode, ESM, `NodeNext` module resolution, `erasableSyntaxOnly` (so examples run under Node's built-in type stripping), build to `dist/` with declarations. Set up the `exports` map for `.`, `./contracts` and `./testing`.
+Create the Go workspace and the `core` module with every package from ARCHITECTURE §2 as a compiling skeleton (a `doc.go` with a package doc comment). Wire `examples/minimal` and `cmd/larp-rpc` as buildable `main` packages that use Charm (Lip Gloss, Fang) from day one.
 
 **Acceptance criteria**
 
-- [ ] Root `package.json` has `"workspaces": ["packages/*"]`, `"type": "module"`, `engines.node >= 22.18`
-- [ ] `tsconfig.base.json` has `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `verbatimModuleSyntax`, `erasableSyntaxOnly`
-- [ ] `npm run build` emits `packages/core/dist/**/*.js` and `.d.ts`
-- [ ] `exports` resolves `@larp/core`, `@larp/core/contracts`, `@larp/core/testing` from a scratch consumer package
-- [ ] `.gitignore`, `.nvmrc` (22), `.editorconfig` committed
+- [ ] `go.work` at the repo root with `use ./core`; `core/go.mod` module `github.com/sreevatsansridhar/larp/core`, `go 1.26.0`
+- [ ] Every package in ARCHITECTURE §2 exists with a `doc.go` package comment; `go build ./...` and `go vet ./...` pass
+- [ ] `contract.ContractVersion` constant exists (`0.0.0` until CORE-009)
+- [ ] `go run ./examples/minimal` prints a Lip Gloss-styled banner with the contract version; `go run ./cmd/larp-rpc --help` renders via Fang
+- [ ] Engine packages import no `charm.land/...` module (checked with `go list -deps`)
+- [ ] `.gitignore`, `.gitattributes` (LF; byte-exact `testdata/`), `.editorconfig`, `Makefile` with `build`/`run-example` targets committed
 
-##### CORE-002: Tooling: Biome, Vitest, coverage thresholds, `npm run check`
+##### CORE-002: Tooling: golangci-lint v2, gofumpt, layering + no-`any` checks, coverage gate, `make check`
 
-**Sprint:** 0 · **Points:** 2 · **Priority:** Must-have · **Area:** `infra` · **Depends on:** CORE-001
+**Sprint:** 0 · **Points:** 3 · **Priority:** Must-have · **Area:** `infra` · **Depends on:** CORE-001
 
-Add Biome for lint + format, Vitest with v8 coverage, and the scripts every later ticket relies on. Add a Biome rule set that bans `any` and enforces the layering rule (no `node:fs`/`node:child_process` under `src/tools/`, nothing imported into `src/contracts/`).
+Lint/format config and the scripts every later ticket relies on. Enforce the layering rule with `depguard`, doc comments with `revive`, and add two Go tests that guard architecture: an import-graph test and an AST test that rejects `any`/`interface{}` as a value type in exported APIs.
 
 **Acceptance criteria**
 
-- [ ] `npm run check` runs `biome check` + `tsc --noEmit` across the workspace and fails on any error
-- [ ] `npm test` runs Vitest; `npm run test:coverage` enforces thresholds (90% lines/branches for `src/tools/**` and `src/agent/**`, 80% global); thresholds start disabled per-dir until code exists, tracked in config comments
-- [ ] `noExplicitAny` is an error; a test file with `any` fails `npm run check`
-- [ ] Restricted-import rule: importing `node:fs` from `src/tools/x.ts` fails lint (verified by a fixture)
-- [ ] README section "Developing" lists the scripts
+- [ ] `.golangci.yml` (v2): gofumpt + goimports formatters; linters incl. govet, staticcheck, errcheck, revive (`exported`), depguard, gocritic, errorlint, bodyclose
+- [ ] depguard: `tool/...` cannot import `os`, `os/exec`, `syscall`; `contract` may import only stdlib; only `teabridge`, `cmd/...`, `examples/...` may import `charm.land/...` (each rule proven by a deliberately failing fixture run in the test)
+- [ ] `internal/archtest`: import-graph test and no-`any` AST test, both in `go test ./...`
+- [ ] `make check` = gofumpt check + golangci-lint + `go vet` + `go build ./...`; `make test` = `go test -race ./...`; `make cover` runs `internal/cmd/covercheck` with per-package thresholds (gates enabled per package as code lands)
+- [ ] `larptest.VerifyNoLeaks(m)` helper wraps goleak for `TestMain`
+- [ ] README "Developing" section lists the commands and the Go version
 
 ##### CORE-003: CI: GitHub Actions on Linux, macOS, Windows
 
 **Sprint:** 0 · **Points:** 2 · **Priority:** Must-have · **Area:** `infra` · **Depends on:** CORE-002
 
-One workflow running install, `npm run check`, `npm test` and coverage on ubuntu-latest, macos-latest and windows-latest with Node 22. Install ripgrep on one leg only, so both the `rg` and JS-fallback paths are exercised in CI.
+One workflow: lint once (Linux), then build + `go test -race` + coverage on ubuntu, macOS and Windows, for the minimum Go (1.26) and `stable`. ripgrep is installed on one leg only so both grep/find backends are exercised.
 
 **Acceptance criteria**
 
-- [ ] `.github/workflows/ci.yml` runs on push and pull_request
-- [ ] Matrix: {ubuntu, macos, windows} × Node 22; all green on an empty test suite plus one smoke test
-- [ ] ripgrep present on ubuntu, absent on macos leg (documented in workflow comments); Windows leg uses default runner image
-- [ ] Coverage report uploaded as an artifact from the ubuntu leg
-- [ ] `git config core.autocrlf false` on Windows so CRLF fixtures are byte-exact
+- [ ] `.github/workflows/ci.yml` on push and pull_request; `actions/setup-go` with `go-version-file: core/go.mod` plus a `stable` leg
+- [ ] golangci-lint-action job on ubuntu; build/test matrix {ubuntu, macos, windows}
+- [ ] ripgrep installed on ubuntu, absent on macOS (comment explains why)
+- [ ] `git config --global core.autocrlf false` before checkout on Windows
+- [ ] Coverage profile uploaded as an artifact; `covercheck` gate runs on ubuntu
+- [ ] Weekly scheduled job runs flaky-prone suites with `-count=20`
 
-##### CORE-004: Contracts: JSON types, messages, content blocks, Usage, CacheHint
+##### CORE-004: Contracts: messages, sealed content blocks, Usage, CacheHint, JSON codecs
 
-**Sprint:** 0 · **Points:** 3 · **Priority:** Must-have · **Area:** `contracts` · **Depends on:** CORE-001
+**Sprint:** 0 · **Points:** 5 · **Priority:** Must-have · **Area:** `contracts` · **Depends on:** CORE-001
 
-Define the provider-neutral message format in `src/contracts/json.ts` and `messages.ts` exactly as in ARCHITECTURE §3.1, with TSDoc on every field. This is the lingua franca for all six workstreams.
+The provider-neutral message format (ARCHITECTURE §3.1) as sealed interfaces with `"type"`-discriminated JSON, plus `Blocks`/`Messages` slice types that decode themselves. This is the lingua franca for all six workstreams.
 
 **Acceptance criteria**
 
-- [ ] `JsonValue`, `JsonObject`, `CacheHint`, `TextBlock`, `ImageBlock`, `ThinkingBlock`, `ToolCallBlock`, `UserMessage`, `AssistantMessage`, `ToolResultMessage`, `Message`, `StopReason`, `Usage`, `Cost` exported
-- [ ] Every block and message accepts optional `cacheHint`; TSDoc states core never interprets it
-- [ ] Type test: each message type is assignable to `JsonValue` (compile-time JSON-safety check)
-- [ ] Fixture `test/fixtures/messages/*.json` covers every block type and round-trips through `JSON.parse(JSON.stringify())` unchanged
-- [ ] `src/contracts/**` imports nothing outside `src/contracts/` (enforced by CORE-002 rule)
+- [ ] Types: `CacheHint`, `Block` (+ `TextBlock`, `ImageBlock`, `ThinkingBlock`, `ToolCallBlock`), `Blocks`, `Message` (+ `UserMessage`, `AssistantMessage`, `ToolResultMessage`), `Messages`, `Role`, `Origin`, `StopReason`, `Usage`, `Cost`
+- [ ] Marker methods are unexported so no outside package can add variants
+- [ ] `MarshalJSON`/`UnmarshalJSON` round-trip every variant; unknown `type` → descriptive error
+- [ ] Golden fixtures `contract/testdata/messages/*.json` cover every block type and round-trip byte-for-byte (after canonical formatting)
+- [ ] Every block and message has an optional `Cache *CacheHint`; doc comment states core never interprets it
+- [ ] Go fuzz test `FuzzMessageRoundTrip` never panics
 
-##### CORE-005: Contracts: ModelProvider, ModelInfo, ProviderRequest, ProviderEvent
+##### CORE-005: Contracts: Provider, ModelInfo, Request, ProviderEvent, provider registry
 
 **Sprint:** 0 · **Points:** 3 · **Priority:** Must-have · **Area:** `contracts` · **Depends on:** CORE-004
 
-Define the provider interface the model-selector teammate implements (ARCHITECTURE §3.2), including the stream event protocol, error codes, retry events and model metadata (context window, max output, image/thinking support, pricing).
+The provider interface the model-selector teammate implements (ARCHITECTURE §3.2): channel-based stream, event protocol, error codes, retry events, model metadata (context window, max output, image/thinking support, pricing), and a `database/sql`-style registry.
 
 **Acceptance criteria**
 
-- [ ] `ModelProvider`, `ModelInfo`, `ModelPricing`, `ToolSpec`, `SystemPromptPart`, `ThinkingLevel`, `ProviderRequest`, `ProviderEvent`, `ProviderError`, `ModelResolver` exported with TSDoc
-- [ ] TSDoc on `stream()` states the contract: never throw, exactly one terminal `done`|`error`, honour `signal`, `index` semantics
-- [ ] `docs/contracts.md` has a "Writing a provider" section with an annotated event sequence for text + 2 tool calls
-- [ ] Model-selector teammate has reviewed and approved the shape (link to review comment in PR)
+- [ ] `Provider`, `ModelInfo`, `ModelPricing`, `ToolSpec`, `SystemPart`, `ThinkingLevel`, `Request`, `ProviderEvent` (+ 10 variants), `ProviderError`, `ErrorCode` exported with doc comments
+- [ ] `Stream` doc comment states the contract: exactly one terminal event, then close; honour ctx; never panic for request/model failures; `Index` semantics
+- [ ] `RegisterProvider(name, Factory)` / `OpenProvider(name, model)` / `Providers()`; duplicate registration panics (like `sql.Register`)
+- [ ] `docs/contracts.md` "Writing a provider" section with an annotated event sequence for text + 2 tool calls
+- [ ] Model-selector teammate approved (link to PR review)
 
-##### CORE-006: Contracts: AgentEvent union + docs/events.md
+##### CORE-006: Contracts: Event union + docs/events.md + fixture streams
 
 **Sprint:** 0 · **Points:** 3 · **Priority:** Must-have · **Area:** `contracts` · **Depends on:** CORE-004
 
-Define every engine event (ARCHITECTURE §3.3) with the shared `{seq, ts, runId}` base, ordering guarantees, and ship recorded fixture streams so UI teammates can build before the loop exists.
+Define every engine event (ARCHITECTURE §3.3) with `EventMeta{Seq, TS, RunID}`, the ordering guarantees, and recorded fixture streams so the TUI and web UI can build before the loop exists.
 
 **Acceptance criteria**
 
-- [ ] `AgentEvent` discriminated union with all event types from ARCHITECTURE §3.3; `AgentEventType` and `EventOf<T>` helper types exported
-- [ ] `docs/events.md` documents every event: when it fires, fields, an example JSON payload, and the ordering guarantees (§3.3 list)
-- [ ] `test/fixtures/events/` contains hand-written JSONL streams: simple text reply, parallel tools, bash streaming, abort mid-tool, provider error; exported via `@larp/core/testing` as `fixtureStreams`
-- [ ] Type test: `AgentEvent` assignable to `JsonValue`
-- [ ] TUI and web-UI teammates have reviewed `events.md` (blocking for freeze)
+- [ ] `Event` sealed interface + one struct per event type; `EventType` constants; `UnmarshalEvent`
+- [ ] `docs/events.md`: every event with when it fires, fields, example JSON, and the §3.3 ordering rules
+- [ ] `larptest/testdata/streams/*.jsonl` (embedded with `go:embed`): text reply, parallel tools, bash streaming, abort mid-tool, provider error; `larptest.FixtureStream(name) []contract.Event`
+- [ ] Round-trip test over all fixture events
+- [ ] TUI and web-UI teammates reviewed `events.md` (blocking for freeze)
 
 ##### CORE-007: Contracts: tools, ExecEnv, extensions, sessions, compaction, headless, RPC
 
 **Sprint:** 0 · **Points:** 5 · **Priority:** Must-have · **Area:** `contracts` · **Depends on:** CORE-004, CORE-005
 
-Define the remaining interfaces (ARCHITECTURE §3.4–3.10) as types only: `ToolDefinition`, `ToolResult`, `ToolContext`, `ToolUpdate`, `ToolConcurrency`, `ExecEnv`, `Extension`/`ExtensionApi` and hook signatures, `Session`/`SessionStore`/`SessionEntry`, `Compactor`, `RunTaskOptions`/`TaskResult`, and the RPC line protocol.
+Remaining interfaces (ARCHITECTURE §3.4–3.10), types only: `Tool`, `ToolSpec`, `ToolResult`, `ToolContext`, `ToolUpdate`, `Concurrency`, `FileTracker`, `ExecEnv`, `Extension`/`ExtensionAPI` and hook func types, `Session`/`SessionStore`/`SessionEntry` variants, `Compactor`, `TaskOptions`/`TaskResult`, RPC line types.
 
 **Acceptance criteria**
 
-- [ ] All listed types exported from `@larp/core/contracts` with TSDoc on every member
-- [ ] `CONTRACT_VERSION = "0.1.0"` exported
-- [ ] `docs/rpc.md` drafted with every command/response and an example session transcript
-- [ ] Benchmark teammate approved `RunTaskOptions`/`TaskResult`; web-UI teammate approved RPC; caching teammate approved `transformContext` signature + `CacheHint`
-- [ ] No runtime code in `src/contracts/` except `CONTRACT_VERSION`
+- [ ] All types exported from `contract` with doc comments
+- [ ] `SessionEntry` sealed union incl. `UnknownEntry` that preserves raw JSON
+- [ ] `docs/rpc.md` drafted with every command/response and an example transcript
+- [ ] Benchmark teammate approved `TaskOptions`/`TaskResult`; web-UI teammate approved RPC; caching teammate approved `TransformContextHook` + `CacheHint`
+- [ ] `contract` still imports only the standard library (archtest)
 
-##### CORE-008: MockProvider: scripted responses, tool calls, errors, delays, abort
+##### CORE-008: MockProvider: scripted responses, tool calls, errors, delays, pause points
 
 **Sprint:** 0 · **Points:** 5 · **Priority:** Must-have · **Area:** `testing` · **Depends on:** CORE-005
 
-A `ModelProvider` that replays scripted turns. Used by every engine test and by teammates building UIs without API keys. Builders keep scripts short: `mock.turn().text("hi").toolCall("read", {path})`.
+A `contract.Provider` in `larptest` that replays scripted turns. Used by every engine test and by teammates building UIs without API keys. Fluent builders: `larptest.Turn().Text("hi").ToolCall("read", `{"path":"a"}`)`.
 
 **Acceptance criteria**
 
-- [ ] `new MockProvider({ info?, script })` where script is an array of turns or a function `(request, callIndex) => turn`
-- [ ] Text is chunked into configurable delta sizes; tool-call args streamed as JSON fragments; thinking blocks with signature supported
-- [ ] Can emit `usage`, `retry`, `error` (any code), `max_tokens` stop, malformed args JSON, and a provider that throws (to test core's defensiveness)
-- [ ] `delayMs` per event and `pauseAt(eventType, n)` returning a promise resolved when reached (for abort tests)
-- [ ] Honours `signal`: stops emitting promptly and ends without `done`
-- [ ] `mock.requests` records every `ProviderRequest` received (deep-cloned) so tests can assert on cache hints and context
-- [ ] Scripts load from JSON (`MockProvider.fromFile`) for the `larp-rpc --mock` mode
-- [ ] 100% line coverage on MockProvider itself
+- [ ] `larptest.NewMockProvider(script ...TurnScript)` or `WithScriptFunc(func(req *contract.Request, call int) TurnScript)`
+- [ ] Text chunked into configurable delta sizes; tool args streamed as JSON fragments; thinking with signature
+- [ ] Can emit usage, retry, error (any code), max_tokens, malformed args JSON, close-without-terminal, and an out-of-range index
+- [ ] Per-event delay and `PauseAt(kind, n) <-chan struct{}` + `Resume()` for deterministic abort tests (no sleeps)
+- [ ] Honours ctx: stops and closes the channel promptly; goleak-clean
+- [ ] `Requests()` returns deep copies of every `Request` received (to assert cache hints and context)
+- [ ] `LoadScript(path)` reads JSON scripts for `larp-rpc --mock`
+- [ ] ≥ 95% coverage on the mock itself
 
-##### CORE-009: Contract freeze: contracts.md, CONTRACTS_CHANGELOG.md, DECISIONS.md, v0.1.0
+##### CORE-009: Contract freeze: contracts.md, CONTRACTS_CHANGELOG.md, DECISIONS.md, tag core/v0.1.0
 
 **Sprint:** 0 · **Points:** 2 · **Priority:** Must-have · **Area:** `docs` · **Depends on:** CORE-004, CORE-005, CORE-006, CORE-007, CORE-008
 
-Publish the frozen contracts. Write `docs/contracts.md` (one section per interface, with who owns which side), start `CONTRACTS_CHANGELOG.md`, record Sprint 0 decisions, tag `core-v0.1.0`.
+Publish the frozen contracts so teammates can depend on a tagged module version.
 
 **Acceptance criteria**
 
-- [ ] `docs/contracts.md` covers every export of `@larp/core/contracts` and links to events.md and rpc.md
-- [ ] `CONTRACTS_CHANGELOG.md` has the 0.1.0 entry and the change policy (SPRINT_PLAN §4)
-- [ ] `DECISIONS.md` lists every dependency with justification and every Pi deviation
-- [ ] Git tag `core-v0.1.0`; announcement posted to the team channel with links
+- [ ] `docs/contracts.md` covers every exported identifier in `contract` and says which side each teammate implements
+- [ ] `CONTRACTS_CHANGELOG.md` 0.1.0 entry + the change policy (SPRINT_PLAN §4)
+- [ ] `ContractVersion = "0.1.0"`
+- [ ] Git tag `core/v0.1.0` (Go submodule tag format) and `go get github.com/sreevatsansridhar/larp/core@v0.1.0` works from a scratch module
+- [ ] Announcement posted with links
 
 #### Teammate touchpoints
 
 | Teammate | This sprint |
 |---|---|
-| Model selector | **Needs from me:** a draft `ModelProvider`/`ProviderEvent` by day 2. **I need:** a review of `provider.ts` by day 4. **Blocking for freeze.** |
-| TUI | **Needs from me:** `events.md` + fixture event streams. **I need:** a review of `events.md` by day 4. **Blocking for freeze.** |
-| Web UI | **Needs from me:** `events.md`, `rpc.md` draft. **I need:** a review of the RPC command list by day 4. **Blocking for freeze.** |
-| Caching | **Needs from me:** the `CacheHint` shape and `transformContext` signature. **I need:** confirmation that the hint fields are enough by day 4. **Blocking for freeze.** |
-| Benchmarking | **Needs from me:** `RunTaskOptions`/`TaskResult`. **I need:** the list of metrics they want (to avoid a post-freeze change). Not blocking. |
+| Model selector | **Needs from me:** a draft `contract.Provider` + `ProviderEvent` by day 2. **I need:** their review by day 4, including whether the channel-based stream works for them. **Blocking for freeze.** |
+| TUI (Bubble Tea) | **Needs from me:** `events.md` + fixture streams (`larptest.FixtureStream`), so they can build views against canned events. **I need:** a review of `events.md` by day 4. **Blocking for freeze.** |
+| Web UI | **Needs from me:** `events.md` and a draft `rpc.md`. **I need:** a review of the RPC commands by day 4. **Blocking for freeze.** |
+| Caching | **Needs from me:** `CacheHint` + `TransformContextHook`. **I need:** confirmation that the hint fields are enough by day 4. **Blocking for freeze.** |
+| Benchmarking | **Needs from me:** `TaskOptions`/`TaskResult`. **I need:** their metric wishlist. Not blocking. |
 
 #### Definition of done
 
 - [ ] All committed tickets meet their acceptance criteria
-- [ ] `npm run check` and `npm test` green on Linux, macOS, Windows
-- [ ] CI green on ubuntu, macOS, Windows
-- [ ] Contract type tests and JSON round-trip fixture tests pass; MockProvider at 100% line coverage
+- [ ] `make check` and `make test` (`-race`) green on Linux, macOS, Windows
+- [ ] CI green on ubuntu, macOS, Windows (Go 1.26 + stable), `-race` on
+- [ ] Contract JSON round-trip and fuzz tests pass; MockProvider ≥ 95% coverage
 - [ ] `docs/contracts.md`, `docs/events.md`, `docs/rpc.md` (draft), `CONTRACTS_CHANGELOG.md`, `DECISIONS.md` committed
-- [ ] All five teammates have signed off on their contract (PR approvals)
-- [ ] Tag `core-v0.1.0`
+- [ ] All five teammates signed off on their contract
+- [ ] Tag `core/v0.1.0`; `go get …/core@v0.1.0` works from a scratch module
 - [ ] Demo below runs from a clean checkout
 - [ ] `SPRINT_PLAN.md` §8 updated (done / slipped / re-estimates)
 
@@ -194,157 +200,173 @@ Publish the frozen contracts. Write `docs/contracts.md` (one section per interfa
 
 | Risk | Mitigation |
 |---|---|
-| Reviews arrive late and the freeze slips, which blocks five people | Send drafts on day 2. Hold a 30-min contract review meeting on day 3. Anything still unresolved by day 5 ships as written and goes through the change policy. |
-| The contract is over-designed for needs nobody has yet | Only the spec's requirements plus fields a teammate asked for. Everything else waits until someone needs it (additive minor bump). |
-| Windows CI quirks (CRLF checkout, path length) eat time | Set `autocrlf false` on day 1. Keep the Windows leg green from the first commit. |
+| Late reviews slip the freeze and block five people | Drafts out on day 2. 30-min review meeting on day 3. Anything still open on day 5 ships as written and goes through the change policy. |
+| Sealed-union JSON codecs in Go take longer than planned (CORE-004 is 5 points) | Write one hand-rolled pattern and copy it to the others. Fuzz tests catch mistakes. If it slips, CORE-008 spills into Sprint 1 days 1–2, and teammates are not blocked because they use fixture streams. |
+| Sprint planned at 30 points, above velocity | On purpose: contracts unblock everyone. Spill order: CORE-003 CI hardening, then CORE-008. CORE-004–007 never slip. |
 
 #### Demo
 
 ```bash
-npm ci && npm run check && npm test
-node -e "import('@larp/core/testing').then(m => console.log(Object.keys(m.fixtureStreams)))"
-git tag --list 'core-v*'
+make check && make test
+go run ./core/examples/minimal
+go run ./core/cmd/larp-rpc --help
+git tag --list 'core/v*'
 ```
 
 ---
 
 ### Sprint 1: Agent loop
 
-**Sprint goal:** An `Agent` driven by `MockProvider` completes a multi-turn conversation with tool calls, emits the full typed event stream through both `subscribe` and `events()`, and is shown by `examples/minimal.ts`.
+**Sprint goal:** An `agent.Agent` driven by `MockProvider` completes a multi-turn conversation with tool calls, emits the full event stream through `Subscribe`, `Events` (iter.Seq) and `Chan`, and a Bubble Tea program renders it live through `teabridge`.
 
-**Committed points:** 22 (+0 nice-to-have stretch)
+**Committed points:** 25 (+0 nice-to-have stretch)
 
 | ID | Title | Pts | Priority | Depends on |
 |---|---|---|---|---|
-| [CORE-010](tickets/CORE-010.md) | EventBus: subscribe/unsubscribe + async iterators, seq/ts stamping | 3 | Must-have | CORE-006 |
-| [CORE-011](tickets/CORE-011.md) | ToolRegistry: add, replace, remove, list, toSpecs | 2 | Must-have | CORE-007 |
-| [CORE-012](tickets/CORE-012.md) | Tool argument validation (ajv) with model-readable errors | 3 | Must-have | CORE-011 |
+| [CORE-010](tickets/CORE-010.md) | event.Bus: Subscribe, Events (iter.Seq), Chan; seq/ts stamping | 3 | Must-have | CORE-006 |
+| [CORE-011](tickets/CORE-011.md) | tool.Registry: Add, Replace, Remove, List, Specs | 2 | Must-have | CORE-007 |
+| [CORE-012](tickets/CORE-012.md) | Argument validation (jsonschema/v6) + tool.Typed[P] helper | 3 | Must-have | CORE-011 |
 | [CORE-013](tickets/CORE-013.md) | Stream assembler: ProviderEvents → AssistantMessage + delta events + usage/cost | 5 | Must-have | CORE-008, CORE-010 |
 | [CORE-014](tickets/CORE-014.md) | Agent loop: multi-turn tool execution, error→tool result, max turns | 5 | Must-have | CORE-012, CORE-013 |
-| [CORE-015](tickets/CORE-015.md) | Agent public API: prompt/continue, state snapshot, transformContext option | 3 | Must-have | CORE-014 |
-| [CORE-016](tickets/CORE-016.md) | examples/minimal.ts: engine + MockProvider printing events | 1 | Must-have | CORE-015 |
+| [CORE-015](tickets/CORE-015.md) | Agent public API: New, Prompt/Continue, State, TransformContext option, logging | 3 | Must-have | CORE-014 |
+| [CORE-016](tickets/CORE-016.md) | examples/minimal: engine + MockProvider with Lip Gloss output | 2 | Must-have | CORE-015 |
+| [CORE-056](tickets/CORE-056.md) | teabridge: Bubble Tea adapter for the event stream | 2 | Should-have | CORE-010 |
 
 #### Tickets
 
-##### CORE-010: EventBus: subscribe/unsubscribe + async iterators, seq/ts stamping
+##### CORE-010: event.Bus: Subscribe, Events (iter.Seq), Chan; seq/ts stamping
 
 **Sprint:** 1 · **Points:** 3 · **Priority:** Must-have · **Area:** `events` · **Depends on:** CORE-006
 
-The single emitter behind all event consumption. Stamps `seq`, `ts`, `runId`. Provides callback subscription and async iterators (global and per-run) with unbounded per-consumer buffers.
+The single emitter behind all event consumption: synchronous callbacks, range-over-func iterators and channels, each consumer with its own unbounded buffer.
 
 **Acceptance criteria**
 
-- [ ] `subscribe(fn)` returns an idempotent unsubscribe; listeners are called synchronously in subscription order
-- [ ] A throwing listener does not stop delivery to others; it is reported once per listener as an `error` event (`source: engine`, non-fatal) without recursion
-- [ ] `events()` iterator yields all events emitted after creation; `return()` detaches it; ends on `dispose()`
-- [ ] `runEvents(runId)` iterator ends after that run's `agent_end`
-- [ ] `seq` strictly increasing across runs; `ts` from an injectable clock (for deterministic golden tests)
-- [ ] Dev-mode assertion (`LARP_DEV=1`): every emitted event JSON round-trips unchanged
+- [ ] `Subscribe(fn) (unsubscribe func())`; unsubscribe idempotent; callbacks in subscription order
+- [ ] A panicking callback is recovered, reported once as a non-fatal `ErrorEvent{Source: engine}`, and does not affect others
+- [ ] `Events(ctx) iter.Seq[contract.Event]` and `Chan(ctx) <-chan contract.Event` deliver every event after creation; stop on ctx cancel or `Close()`; breaking out of a range loop detaches
+- [ ] `RunEvents(runID)` ends after that run's `AgentEnd`
+- [ ] `Seq` strictly increasing; clock injectable for golden tests
+- [ ] `go test -race` clean; goleak clean after `Close()`
+- [ ] `LARP_DEV=1` asserts every event JSON round-trips
 
-##### CORE-011: ToolRegistry: add, replace, remove, list, toSpecs
+##### CORE-011: tool.Registry: Add, Replace, Remove, List, Specs
 
 **Sprint:** 1 · **Points:** 2 · **Priority:** Must-have · **Area:** `tools` · **Depends on:** CORE-007
 
-The pluggable tool registry described in ARCHITECTURE §3.4. Built-ins register through the same public API.
+The pluggable registry from ARCHITECTURE §3.4. Built-ins register through the same API.
 
 **Acceptance criteria**
 
-- [ ] `add` throws `DuplicateToolError` on name clash; `replace` overrides (including built-ins); `remove` returns boolean
-- [ ] Tool name validated against `/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/`; schema must be an object schema
-- [ ] `toSpecs()` returns `ToolSpec[]` in registration order (stable for caching); replacing keeps the original position
-- [ ] `onChange` callback lets the agent know to rebuild the system prompt
+- [ ] `Add` returns `ErrDuplicateTool`; `Replace` overrides (incl. built-ins) and keeps position; `Remove` reports whether it existed
+- [ ] Name validated against `^[a-zA-Z][a-zA-Z0-9_-]{0,63}$`; schema must be a JSON object schema
+- [ ] `Specs()` stable registration order (caching-friendly)
+- [ ] `OnChange` callback; safe for concurrent use (`-race` test)
 
-##### CORE-012: Tool argument validation (ajv) with model-readable errors
+##### CORE-012: Argument validation (jsonschema/v6) + tool.Typed[P] helper
 
 **Sprint:** 1 · **Points:** 3 · **Priority:** Must-have · **Area:** `tools` · **Depends on:** CORE-011
 
-Validate tool-call args against each tool's JSON Schema before `beforeToolCall` and execution. Errors must tell the model exactly what to fix.
+Validate tool args against each schema before hooks and execution, with errors written for the model. Provide `tool.Typed[P]` so tools are written against a params struct.
 
 **Acceptance criteria**
 
-- [ ] Validators compiled once per schema and cached (WeakMap keyed by schema object)
-- [ ] Error text lists each problem as `params.<path>: expected <type>, got <value-preview>`; unknown properties named; missing required named
-- [ ] `argsError` from a malformed JSON stream short-circuits with `Invalid JSON in tool arguments: <detail>`
-- [ ] No type coercion; defaults from schema are NOT applied silently (documented in DECISIONS)
-- [ ] Tests: missing required, wrong type, extra property, nested array item error, enum mismatch, huge value preview truncated at 200 chars
+- [ ] Schemas compiled once and cached per tool
+- [ ] Errors list each problem as `<json-pointer>: <reason>` (missing required, wrong type, unknown property, enum)
+- [ ] `ArgsError` short-circuits: `invalid JSON in tool arguments: <detail>`
+- [ ] No coercion and no silent defaults (DECISIONS D-022)
+- [ ] `tool.Typed[P]` decodes validated args into `P` with `DisallowUnknownFields`
+- [ ] Long values in messages previewed at ≤ 200 chars
 
 ##### CORE-013: Stream assembler: ProviderEvents → AssistantMessage + delta events + usage/cost
 
 **Sprint:** 1 · **Points:** 5 · **Priority:** Must-have · **Area:** `agent` · **Depends on:** CORE-008, CORE-010
 
-Consume a provider stream and build the assistant message incrementally, emitting `message_start`, `text_delta`, `thinking_delta`, `tool_call_start`, `tool_call_args_delta`, `tool_call_end`, `message_end`, `provider_retry` and `usage`. Compute cost from `ModelInfo.pricing` when the provider omits it.
+Consume the provider channel with `select` on ctx, build the assistant message, and emit `MessageStart`, `TextDelta`, `ThinkingDelta`, `ToolCallStart`, `ToolCallArgsDelta`, `ToolCallEnd`, `MessageEnd`, `ProviderRetry`, `UsageReport`. Compute cost from pricing when the provider omits it.
 
 **Acceptance criteria**
 
-- [ ] Interleaved block indices handled; blocks ordered by index in the final message
-- [ ] Tool-call args parsed at `block_end`; invalid JSON → `args: {}` + `argsError`
-- [ ] Defensive: provider throws, ends without terminal event, sends unknown index, or sends deltas after `done` → message ends with `stopReason: error` and an `error` event; never an unhandled rejection
-- [ ] `usage` events merge (last value per field wins); cost computed per field from pricing per million tokens
-- [ ] Abort mid-stream: iterator `return()` called, partial text kept, incomplete tool calls dropped, `stopReason: aborted`
-- [ ] Golden test of the exact event sequence for: text only, thinking + text, text + 2 tool calls, retry then success
+- [ ] Interleaved indices handled; blocks ordered by index
+- [ ] Tool args parsed at `BlockEnd`; invalid JSON → `Args: {}` + `ArgsError`
+- [ ] Defensive: channel closed without a terminal event, events after terminal, unknown index → `StopReason: error` + `ErrorEvent`, never a panic
+- [ ] Usage events merge (last value per field wins); cost per field = tokens × price / 1e6
+- [ ] Cancel mid-stream: stop selecting, drain the channel in a goroutine, keep partial text, drop incomplete tool calls, `StopReason: aborted`; goleak clean
+- [ ] Golden sequences: text only, thinking + text, text + 2 tool calls, retry then success
 
 ##### CORE-014: Agent loop: multi-turn tool execution, error→tool result, max turns
 
 **Sprint:** 1 · **Points:** 5 · **Priority:** Must-have · **Area:** `agent` · **Depends on:** CORE-012, CORE-013
 
-The core loop (ARCHITECTURE §5.1, §5.5) with sequential tool execution: send context, stream, run tool calls, append results, repeat until no tool calls or `maxTurns`.
+The loop (ARCHITECTURE §5.1, §5.5) with sequential tool execution.
 
 **Acceptance criteria**
 
-- [ ] Event order per turn matches ARCHITECTURE §3.3 rule 2 (golden test)
-- [ ] Unknown tool, invalid args, tool throws, tool returns `isError` → model sees an `isError` tool result; run continues
-- [ ] Thrown tool errors: message to model, stack in `details.stack`
-- [ ] `maxTurns` reached → pending tool calls of last turn still get results, then `agent_end{reason:max_turns}`
-- [ ] Provider `error` → assistant message with `stopReason: error` appended, `error` event (fatal), `agent_end{reason:error}`
-- [ ] `max_tokens` with an incomplete tool call → error result explaining truncation
-- [ ] `agent_end.finalMessage` is the last assistant message; `usage` is cumulative
+- [ ] Per-turn event order matches ARCHITECTURE §3.3 rule 2 (golden test)
+- [ ] Unknown tool, invalid args, tool returns error, tool panics, `IsError` result → model sees an `IsError` tool result; run continues
+- [ ] Panics recovered; stack in `Details`, not in model content
+- [ ] `MaxTurns` reached → last turn's tool calls still get results → `AgentEnd{max_turns}`
+- [ ] Provider error → assistant message `StopReason: error`, fatal `ErrorEvent`, `AgentEnd{error}`
+- [ ] `max_tokens` with an incomplete tool call → explanatory error result
+- [ ] `AgentEnd.FinalMessage` = last assistant message; `Usage` cumulative
 
-##### CORE-015: Agent public API: prompt/continue, state snapshot, transformContext option
+##### CORE-015: Agent public API: New, Prompt/Continue, State, TransformContext option, logging
 
 **Sprint:** 1 · **Points:** 3 · **Priority:** Must-have · **Area:** `agent` · **Depends on:** CORE-014
 
-The `Agent` class surface used by every consumer: `prompt()`, `continue()`, `abort()` (basic), `subscribe()`, `events()`, `state`, `setProvider()`, `dispose()`, and the single-function `transformContext` option so caching can start early.
+The `agent.Agent` surface used by every consumer, plus the single-function `TransformContext` option so caching can start early. Engine logging goes through `*slog.Logger` (Charm's `log` plugs in as the handler).
 
 **Acceptance criteria**
 
-- [ ] `prompt(content)` returns `AgentRun { runId, events, done: Promise<RunResult> }`; `done` never rejects for agent-level failures
-- [ ] `prompt()` while running throws `AgentBusyError`
-- [ ] `state` returns a deep-frozen snapshot: messages, isRunning, pendingToolCallIds, cumulative usage, model info
-- [ ] `transformContext(request, info, signal)` called before each provider call; receives a clone; output sent to provider; agent state unchanged (verified via `mock.requests`)
-- [ ] `cacheHint` on messages/blocks/system parts/tool specs reaches the provider untouched (test)
-- [ ] `setProvider()` between runs changes the model; emits nothing until the next run's `agent_start`
-- [ ] Every public member has TSDoc
+- [ ] `agent.New(opts Options) (*Agent, error)`; `Prompt(ctx, content) (*Run, error)` where `Run` has `ID`, `Events()`, `Wait() RunResult`
+- [ ] `Prompt` while running → `ErrBusy`
+- [ ] `State()` returns a deep copy: messages, running flag, pending tool call IDs, usage, model info
+- [ ] `Options.TransformContext` called before each provider call with a deep copy; output sent; agent state unchanged (via `MockProvider.Requests()`)
+- [ ] `CacheHint` on messages, blocks, system parts and tool specs reaches the provider untouched
+- [ ] `SetProvider` between runs; `Options.Logger *slog.Logger` (default discard)
+- [ ] Doc comment on every exported identifier
 
-##### CORE-016: examples/minimal.ts: engine + MockProvider printing events
+##### CORE-016: examples/minimal: engine + MockProvider with Lip Gloss output
 
-**Sprint:** 1 · **Points:** 1 · **Priority:** Must-have · **Area:** `examples` · **Depends on:** CORE-015
+**Sprint:** 1 · **Points:** 2 · **Priority:** Must-have · **Area:** `examples` · **Depends on:** CORE-015
 
-A tiny runnable example proving the engine works end to end. Not the TUI. Grows each sprint as tools land.
+A runnable example proving the engine works end to end. It is not the TUI: it prints each event as a styled line with Lip Gloss and logs with `charm.land/log`. Grows each sprint (`-scenario` flag).
 
 **Acceptance criteria**
 
-- [ ] `node examples/minimal.ts` (Node type stripping, no tsx) prints one line per event: `seq type summary`
-- [ ] `--json` flag prints raw JSON lines instead
-- [ ] Uses a scripted MockProvider and an `echo` demo tool in Sprint 1
-- [ ] Smoke-tested in CI (exit code 0, output contains `agent_end`)
+- [ ] `go run ./examples/minimal` prints one styled line per event: seq, type, short summary
+- [ ] `-json` prints raw JSON lines (pipeable to `jq`)
+- [ ] Sprint 1 scenario: scripted MockProvider + an `echo` demo tool
+- [ ] Smoke test runs it via `go run` and checks for `agent_end` (CI)
+
+##### CORE-056: teabridge: Bubble Tea adapter for the event stream
+
+**Sprint:** 1 · **Points:** 2 · **Priority:** Should-have · **Area:** `tui-bridge` · **Depends on:** CORE-010
+
+The integration point for the TUI teammate: turn the agent's event stream into Bubble Tea messages without ever blocking `Update`. The only core package that imports `charm.land/bubbletea/v2`.
+
+**Acceptance criteria**
+
+- [ ] `teabridge.Subscribe(src) *Sub`; `Sub.Next() tea.Cmd` yields `EventMsg{Event}` or `ClosedMsg`
+- [ ] Optional `Coalesce(d)` batches consecutive `TextDelta`/`ThinkingDelta` per message into one `EventMsg` per frame
+- [ ] `examples/tea` is a ~100-line Bubble Tea program rendering a scripted run (viewport + spinner)
+- [ ] Tested with a minimal model driving `Next()`; goleak clean when the program quits
 
 #### Teammate touchpoints
 
 | Teammate | This sprint |
 |---|---|
-| TUI | **Can start rendering live events** from `Agent` + `MockProvider` (echo tool) at sprint end. |
-| Caching | **Can start:** `AgentOptions.transformContext` and `cacheHint` pass-through are live. `MockProvider.requests` lets them assert what the provider got. |
-| Model selector | **Can plug in** a real provider behind `ModelProvider` and run it through `Agent`. **I need:** any contract issues they hit, reported this sprint. |
-| Web UI | Can bridge `agent.events()` over a WebSocket in-process. RPC comes in Sprint 5. |
+| TUI (Bubble Tea) | **Can render live events** through `teabridge` from sprint end. `examples/tea` is their starting point. |
+| Caching | **Can start:** `Options.TransformContext` and `CacheHint` pass-through are live, and `MockProvider.Requests()` shows what the provider received. |
+| Model selector | **Can plug in** a real provider and run it through `Agent`. **I need:** any contract friction reported this sprint. |
+| Web UI | Can bridge `agent.Chan()` over a WebSocket in-process if they want. RPC arrives in Sprint 5. |
 
 #### Definition of done
 
 - [ ] All committed tickets meet their acceptance criteria
-- [ ] `npm run check` and `npm test` green on Linux, macOS, Windows
-- [ ] Golden event-sequence tests for text-only, thinking, multi-tool, retry, provider error, and max turns
-- [ ] ≥ 90% coverage on `src/agent/` and `src/events/`
-- [ ] TSDoc on all `Agent` members
-- [ ] `examples/minimal.ts` runs in CI
+- [ ] `make check` and `make test` (`-race`) green on Linux, macOS, Windows
+- [ ] Golden event sequences for text-only, thinking, multi-tool, retry, provider error, max turns
+- [ ] ≥ 90% coverage on `agent` and `event`; goleak clean
+- [ ] `examples/minimal` and `examples/tea` run in CI (tea in non-interactive mode)
 - [ ] Demo below runs from a clean checkout
 - [ ] `SPRINT_PLAN.md` §8 updated (done / slipped / re-estimates)
 
@@ -352,79 +374,80 @@ A tiny runnable example proving the engine works end to end. Not the TUI. Grows 
 
 | Risk | Mitigation |
 |---|---|
-| Event ordering rules turn out ambiguous once implemented | Golden-file tests. Ambiguities are resolved in `events.md` (doc clarification, not a contract change) and announced. |
-| Provider edge cases (deltas after `done`, a provider that throws) cause unhandled rejections | MockProvider can produce each misbehaviour. Vitest fails on unhandled rejections. |
+| Ordering rules ambiguous once implemented | Golden files. Clarify in `events.md` (a doc change, not a contract change). |
+| Goroutine leaks in the bus or assembler | goleak in every package's `TestMain`. Every goroutine is owned by a ctx. |
+| Bubble Tea v2 API churn | Pin the exact version. The bridge is small and isolated in one package. |
 
 #### Demo
 
 ```bash
-node examples/minimal.ts
-node examples/minimal.ts --json | head -20
-npx vitest run packages/core/test/agent
+go run ./core/examples/minimal
+go run ./core/examples/minimal -json | jq -c '{seq,type}' | head
+go run ./core/examples/tea
+go test -race ./core/agent/... ./core/event/...
 ```
 
 ---
 
 ### Sprint 2: Execution environment, file tools, and parallel execution
 
-**Sprint goal:** The agent reads, writes, and lists real files in a temp directory through `LocalExecEnv`, with atomic writes and stale-write protection, and runs independent tool calls in parallel with results in source order.
+**Sprint goal:** The agent reads, writes and lists real files in a temp directory through `execenv.Local`, with atomic writes and stale-write protection, and runs independent tool calls concurrently with results in source order.
 
 **Committed points:** 24 (+0 nice-to-have stretch)
 
 | ID | Title | Pts | Priority | Depends on |
 |---|---|---|---|---|
-| [CORE-017](tickets/CORE-017.md) | LocalExecEnv: fs primitives, atomic writes, path resolution | 5 | Must-have | CORE-007 |
-| [CORE-018](tickets/CORE-018.md) | FileStateTracker: stale-write protection | 3 | Must-have | CORE-017 |
-| [CORE-019](tickets/CORE-019.md) | Truncation utilities: head, tail, head+tail, line cap | 2 | Must-have | CORE-001 |
+| [CORE-017](tickets/CORE-017.md) | execenv.Local: fs primitives, atomic writes, path resolution | 5 | Must-have | CORE-007 |
+| [CORE-018](tickets/CORE-018.md) | FileTracker: stale-write protection | 3 | Must-have | CORE-017 |
+| [CORE-019](tickets/CORE-019.md) | Truncation helpers: head, tail, head+tail, line cap | 2 | Must-have | CORE-001 |
 | [CORE-020](tickets/CORE-020.md) | read tool: line numbers, offset/limit, truncation note, binary refusal, images | 5 | Must-have | CORE-017, CORE-018, CORE-019, CORE-011 |
 | [CORE-021](tickets/CORE-021.md) | write tool: atomic create/overwrite with parent dirs | 2 | Must-have | CORE-017, CORE-018, CORE-011 |
 | [CORE-022](tickets/CORE-022.md) | ls tool: directory listing with type and size | 2 | Must-have | CORE-017, CORE-011 |
-| [CORE-023](tickets/CORE-023.md) | Parallel tool execution with shared/keyed/exclusive scheduling | 5 | Must-have | CORE-014 |
+| [CORE-023](tickets/CORE-023.md) | Parallel tool scheduler: shared / keyed / exclusive | 5 | Must-have | CORE-014 |
 
 #### Tickets
 
-##### CORE-017: LocalExecEnv: fs primitives, atomic writes, path resolution
+##### CORE-017: execenv.Local: fs primitives, atomic writes, path resolution
 
 **Sprint:** 2 · **Points:** 5 · **Priority:** Must-have · **Area:** `exec` · **Depends on:** CORE-007
 
-The only module allowed to touch `node:fs` (besides the session store). Implements `ExecEnv` except `exec`, which lands in CORE-024/025. Path resolution handles `~`, relative paths, normalization, and Windows drive letters / separators.
+The only package (besides `session`) allowed to touch `os`. Implements `ExecEnv` except `Exec` (CORE-024).
 
 **Acceptance criteria**
 
-- [ ] `resolvePath`: `~` and `~/x` → home; relative → against cwd; `..` normalized; on Windows accepts `/` and `\`
-- [ ] `writeFile({atomic:true})`: temp file in the same dir → fsync → rename; keeps existing file mode; temp removed on failure; Windows EPERM/EBUSY rename retried (5× bounded backoff)
-- [ ] `writeFile({mkdirp:true})` creates parents
-- [ ] `stat` returns `null` for ENOENT and throws typed errors for others
-- [ ] `which()` searches PATH (and PATHEXT on Windows)
-- [ ] Tests run on all three OSes; a crash-simulation test shows the original file is intact if the write is interrupted before rename
+- [ ] `ResolvePath`: `~`, `~/x`, relative → CWD, `filepath.Clean`; Windows accepts `/` and `\` and drive letters
+- [ ] `WriteFile{Atomic}`: `os.CreateTemp` in the same dir → write → `Sync` → `Rename`; keeps mode; temp removed on failure; Windows rename retried (5× bounded backoff)
+- [ ] `WriteFile{MkdirAll}` creates parents
+- [ ] `Stat` returns `(nil, nil)` on not-exist, wrapped errors otherwise (`errors.Is(err, fs.ErrPermission)` works)
+- [ ] `LookPath` uses `exec.LookPath` semantics (PATHEXT on Windows)
+- [ ] Interrupted-write test: original intact if the process dies before rename (simulated via fault-injection hook)
 
-##### CORE-018: FileStateTracker: stale-write protection
+##### CORE-018: FileTracker: stale-write protection
 
 **Sprint:** 2 · **Points:** 3 · **Priority:** Must-have · **Area:** `exec` · **Depends on:** CORE-017
 
-Track `{mtimeMs, size, sha256}` per real path when the agent reads or writes a file; refuse writes/edits to files that changed on disk since.
+Track `{ModTime, Size, SHA-256}` per real path on read and write; refuse writes/edits to files that changed on disk since.
 
 **Acceptance criteria**
 
-- [ ] `recordRead(path, bytes, stat)`, `recordWrite(path, bytes, stat)`, `check(path) → ok | {stale, reason} | {neverRead}`
-- [ ] mtime/size change with identical content (e.g. `touch`) is NOT stale (hash compared)
-- [ ] Keyed by realpath: access via symlink and via target share one record
-- [ ] Error message to model names the file and says to re-read it
-- [ ] One tracker per Agent/session; `runTask` gets a fresh one
+- [ ] `RecordRead`, `RecordWrite`, `Check(path) → OK | Stale(reason) | NeverRead`
+- [ ] Touch-only changes (same content) are not stale
+- [ ] Keyed by realpath; symlink and target share a record; case-insensitive on Windows/macOS where the FS is
+- [ ] Model-facing message names the file and says to re-read it
+- [ ] Safe for concurrent use (`-race`)
 
-##### CORE-019: Truncation utilities: head, tail, head+tail, line cap
+##### CORE-019: Truncation helpers: head, tail, head+tail, line cap
 
 **Sprint:** 2 · **Points:** 2 · **Priority:** Must-have · **Area:** `tools` · **Depends on:** CORE-001
 
-Shared output-limiting helpers used by read, bash and grep. Byte limits are UTF-8 aware and never split a code point.
+Shared output limiting for read, bash, grep. Byte limits never split a UTF-8 sequence.
 
 **Acceptance criteria**
 
-- [ ] `truncateHead`, `truncateTail`, `truncateHeadTail(headLines, tailLines, maxBytes)`, `truncateLine(maxChars)`
-- [ ] Result reports `truncated`, kept/total lines and bytes, and the first omitted line number
-- [ ] Never splits a UTF-16 surrogate pair or a UTF-8 multi-byte sequence (emoji, CJK tests)
-- [ ] Handles CRLF input without counting `\r` as content
-- [ ] Property test: output bytes ≤ limit for random inputs
+- [ ] `TruncateHead`, `TruncateTail`, `TruncateHeadTail(head, tail, maxBytes)`, `TruncateLine(maxRunes)`
+- [ ] Result reports kept/total lines and bytes, and the first omitted line
+- [ ] Never splits a rune (emoji, CJK, combining marks tests); `\r\n` handled
+- [ ] Fuzz test: output ≤ limit and valid UTF-8 for any valid input
 
 ##### CORE-020: read tool: line numbers, offset/limit, truncation note, binary refusal, images
 
@@ -434,16 +457,15 @@ Implements `read` per ARCHITECTURE §6.
 
 **Acceptance criteria**
 
-- [ ] Output `     1\t<line>` numbering (right-aligned 6 cols); `offset` 1-based; `limit` default 2000
-- [ ] Over 2000 lines or 50 KB → truncated with note: `[Showing lines X–Y of Z. Use offset=Y+1 to read more.]`
-- [ ] Lines > 2000 chars cut with `… [line truncated]`
-- [ ] Binary (NUL byte in first 8 KB, not an image) → isError `"x" is a binary file (N bytes); cannot display`
-- [ ] png/jpeg/gif/webp (by magic bytes, not extension) → `ImageBlock` + text block with dimensions/size; > 5 MB refused; refused if model `supportsImages` is false
-- [ ] Empty file → `(empty file)` note; BOM stripped from display; CRLF shown without `\r`
-- [ ] Offset beyond EOF → isError stating file length
-- [ ] Directory path → isError suggesting `ls`
-- [ ] Records the read in FileStateTracker (full-file hash even for partial reads)
-- [ ] `details`: `{path, totalLines, startLine, endLine, truncated}`
+- [ ] `%6d\t<line>` numbering; `offset` 1-based; `limit` default 2000
+- [ ] > 2000 lines or 50 KB → note `[Showing lines X–Y of Z. Use offset=Y+1 to read more.]`
+- [ ] Lines > 2000 runes cut with `… [line truncated]`
+- [ ] Binary (NUL in first 8 KB, not an image) → `IsError`
+- [ ] png/jpeg/gif/webp by magic bytes (`http.DetectContentType` + checks) → `ImageBlock` + size text; > 5 MB refused; refused if model lacks image support
+- [ ] Empty file note; BOM stripped from display; CRLF shown without `\r`
+- [ ] Offset beyond EOF, directory path → helpful `IsError`
+- [ ] Records the read in FileTracker (full-file hash even for partial reads); large files streamed with `bufio.Scanner` (custom buffer) rather than loaded whole when offset is large
+- [ ] `Details`: `{path,totalLines,startLine,endLine,truncated}`; concurrency `shared`
 
 ##### CORE-021: write tool: atomic create/overwrite with parent dirs
 
@@ -453,13 +475,11 @@ Implements `write` per ARCHITECTURE §6.
 
 **Acceptance criteria**
 
-- [ ] Creates parent directories; atomic write via ExecEnv
+- [ ] Creates parents; atomic via ExecEnv
 - [ ] Returns `Wrote N bytes (L lines) to path`
-- [ ] Existing file changed since last read → isError (stale)
-- [ ] Existing file never read → isError asking to read first (option `requireReadBeforeOverwrite`, default true)
-- [ ] Path outside cwd refused unless `allowWritesOutsideCwd`; symlink escape refused
-- [ ] `details`: `{path, bytes, lines, created: boolean, diff?}` (diff when overwriting, via CORE-031 helper once available; until then omitted)
-- [ ] Concurrency: `keyed` on realpath
+- [ ] Stale → `IsError`; existing-but-never-read → `IsError` (option `RequireReadBeforeOverwrite`, default true)
+- [ ] Outside CWD refused unless `AllowWritesOutsideCWD`; symlink escape refused
+- [ ] `Details`: `{path,bytes,lines,created,diff?}` (diff back-filled in CORE-031); concurrency `keyed` on realpath
 
 ##### CORE-022: ls tool: directory listing with type and size
 
@@ -469,45 +489,45 @@ Implements `ls` per ARCHITECTURE §6.
 
 **Acceptance criteria**
 
-- [ ] Lists entries with type marker (`/` for dirs, `@` for symlinks) and human size for files
-- [ ] Dirs first, then case-insensitive alphabetical; dotfiles hidden unless `all: true`
-- [ ] Cap 500 entries with a `[N more entries]` note
-- [ ] Missing path / file path → helpful isError
-- [ ] `details.entries: {name, type, size}[]`; concurrency `shared`
+- [ ] Type marker (`/` dir, `@` symlink) and human size
+- [ ] Dirs first, then case-insensitive alphabetical; dotfiles hidden unless `all`
+- [ ] Cap 500 with `[N more entries]`
+- [ ] Missing path / file path → helpful `IsError`
+- [ ] `Details.entries`; concurrency `shared`
 
-##### CORE-023: Parallel tool execution with shared/keyed/exclusive scheduling
+##### CORE-023: Parallel tool scheduler: shared / keyed / exclusive
 
 **Sprint:** 2 · **Points:** 5 · **Priority:** Must-have · **Area:** `agent` · **Depends on:** CORE-014
 
-Replace sequential execution with the scheduler in ARCHITECTURE §5.2: prepare in source order, run concurrently where safe, emit results in source order.
+Replace sequential execution with the scheduler in ARCHITECTURE §5.2: prepare in source order, run goroutines where safe, emit results in source order.
 
 **Acceptance criteria**
 
-- [ ] Prepare phase (validate + `beforeToolCall` + resolve concurrency) runs sequentially in source order
-- [ ] shared∥shared run concurrently (test with timing-independent latches, not sleeps)
-- [ ] keyed calls with the same key serialize; different keys run concurrently
-- [ ] exclusive waits for all earlier calls and blocks later ones
-- [ ] Tool-result messages appended and emitted in source order regardless of completion order
-- [ ] `tool_execution_end` emitted in completion order (documented)
-- [ ] One tool throwing does not affect siblings
-- [ ] Tool default when `concurrency` omitted: exclusive
+- [ ] Prepare phase (validate + BeforeToolCall + Concurrency) sequential in source order
+- [ ] shared∥shared concurrent (latch-based test, no sleeps)
+- [ ] keyed: same key serialized, different keys concurrent
+- [ ] exclusive is a barrier
+- [ ] Tool-result messages in source order; `ToolExecutionEnd` in completion order (documented)
+- [ ] One tool panicking does not affect siblings
+- [ ] Default for tools without a declared mode: exclusive
+- [ ] `go test -race -count=50` clean on the scheduler package
 
 #### Teammate touchpoints
 
 | Teammate | This sprint |
 |---|---|
-| TUI | Can render `read`/`write`/`ls` results and `details`, and parallel tool events. |
-| Benchmarking | **Heads-up:** `runTask` lands in Sprint 4. They can prototype against `Agent` directly now. |
-| Model selector | **I need:** confirmation that their provider handles images in tool results (from `read`). Not blocking. MockProvider covers tests. |
+| TUI / Web UI | Can render `read`/`write`/`ls` results and parallel tool events |
+| Benchmarking | Heads-up: `RunTask` arrives in Sprint 4. They can prototype against `agent.Agent` now. |
+| Model selector | **I need:** confirmation that images in tool results (from `read`) map correctly in their adapters. Not blocking. |
 
 #### Definition of done
 
 - [ ] All committed tickets meet their acceptance criteria
-- [ ] `npm run check` and `npm test` green on Linux, macOS, Windows
-- [ ] All `read`/`write`/`ls` edge cases from the spec covered: CRLF, BOM, empty file, no trailing newline, unicode, binary, images, outside-cwd path, changed on disk
-- [ ] Parallel scheduling tests use latches, not sleeps
-- [ ] ≥ 90% coverage on `src/tools/` and `src/agent/`
-- [ ] `examples/minimal.ts` reads and writes in a temp dir
+- [ ] `make check` and `make test` (`-race`) green on Linux, macOS, Windows
+- [ ] Spec edge cases for read/write/ls covered: CRLF, BOM, empty file, no trailing newline, unicode, binary, images, outside CWD, changed on disk
+- [ ] Scheduler tests latch-based; `-race -count=50` clean
+- [ ] ≥ 90% coverage on `tool/...` and `agent`
+- [ ] `examples/minimal -scenario files`
 - [ ] Demo below runs from a clean checkout
 - [ ] `SPRINT_PLAN.md` §8 updated (done / slipped / re-estimates)
 
@@ -515,125 +535,126 @@ Replace sequential execution with the scheduler in ARCHITECTURE §5.2: prepare i
 
 | Risk | Mitigation |
 |---|---|
-| Atomic rename fails on Windows when the target is open (antivirus, editors) | Bounded retry on EPERM/EBUSY. Fall back to a direct write with a warning in `details`. Windows CI covers it. |
-| Concurrency bugs in the scheduler are flaky and hard to reproduce | Deterministic latch-based tests. Run the scheduler tests 50× in CI on PRs that touch the scheduler. |
+| Windows rename-over-open-file fails | Bounded retry. A warning goes in `Details`. Windows CI covers it. |
+| Scheduler concurrency bugs | The race detector, latches, and a high `-count` in CI |
 
 #### Demo
 
 ```bash
-node examples/minimal.ts --scenario files
-npx vitest run packages/core/test/tools packages/core/test/agent/parallel
+go run ./core/examples/minimal -scenario files
+go test -race ./core/tool/... ./core/execenv/... ./core/agent/...
 ```
 
 ---
 
 ### Sprint 3: Bash, abort, and steering
 
-**Sprint goal:** The agent runs shell commands with live output, and can be aborted at any stage (including mid-command with grandchild processes, on all three OSes) or steered mid-run, with consistent state afterwards.
+**Sprint goal:** The agent runs shell commands with live output, can be cancelled at any stage (including mid-command with grandchild processes, on all three OSes) and steered mid-run, with consistent state afterwards.
 
 **Committed points:** 21 (+0 nice-to-have stretch)
 
 | ID | Title | Pts | Priority | Depends on |
 |---|---|---|---|---|
-| [CORE-024](tickets/CORE-024.md) | ExecEnv.exec + process-tree kill on POSIX and Windows | 5 | Must-have | CORE-017 |
+| [CORE-024](tickets/CORE-024.md) | ExecEnv.Exec + process-tree kill (Unix process groups, Windows Job Objects) | 5 | Must-have | CORE-017 |
 | [CORE-025](tickets/CORE-025.md) | bash tool: streaming updates, timeout, head+tail truncation, temp file, exit code | 5 | Must-have | CORE-024, CORE-019, CORE-011 |
-| [CORE-026](tickets/CORE-026.md) | Abort semantics across the whole loop | 5 | Must-have | CORE-023, CORE-025 |
+| [CORE-026](tickets/CORE-026.md) | Cancellation semantics across the whole loop | 5 | Must-have | CORE-023, CORE-025 |
 | [CORE-027](tickets/CORE-027.md) | Abort test matrix at every loop stage | 3 | Must-have | CORE-026 |
 | [CORE-028](tickets/CORE-028.md) | Steering queue (and follow-up queue) | 3 | Must-have | CORE-026 |
 
 #### Tickets
 
-##### CORE-024: ExecEnv.exec + process-tree kill on POSIX and Windows
+##### CORE-024: ExecEnv.Exec + process-tree kill (Unix process groups, Windows Job Objects)
 
 **Sprint:** 3 · **Points:** 5 · **Priority:** Must-have · **Area:** `exec` · **Depends on:** CORE-017
 
-Implement `LocalExecEnv.exec` (shell string or argv) with streaming stdout/stderr, timeout and abort that kill the whole process tree. POSIX: spawn detached in a new process group, `SIGTERM` the group, `SIGKILL` after 2 s grace. Windows: `taskkill /PID <pid> /T /F`.
+Implement `Local.Exec` (shell string or argv) with streaming output, timeout and cancellation that kill the whole tree. Unix: `Setpgid`, `SIGTERM` to the group, `SIGKILL` after 2 s. Windows: assign the child to a Job Object with `KILL_ON_JOB_CLOSE` and close it to kill.
 
 **Acceptance criteria**
 
-- [ ] Shell on POSIX: `$SHELL` if bash/zsh/sh, else `/bin/sh`; on Windows: Git Bash if found, else `cmd.exe /d /s /c` (decision recorded)
-- [ ] Test spawns a shell that spawns a grandchild `sleep`; after abort, neither PID is alive (checked via `process.kill(pid, 0)` / `tasklist`) on all 3 OSes
-- [ ] Timeout sets `timedOut: true`, abort sets `aborted: true`; exit code `null` + signal name when killed
-- [ ] Output decoded as UTF-8 with a streaming decoder (no split multi-byte chars across chunks)
-- [ ] stdin closed immediately unless `stdin` given (prevents hangs on interactive commands)
-- [ ] No zombie / handle leak: test runs 200 spawns and checks open handles
-- [ ] Promise settles even if a detached grandchild keeps stdout open (close on parent exit + drain timeout)
+- [ ] Build-tagged `proc_unix.go` / `proc_windows.go`
+- [ ] Shell: Unix `$SHELL` if bash/zsh/sh else `/bin/sh -c`; Windows: Git Bash if found else `cmd.exe /d /s /c` (DECISIONS D-016)
+- [ ] Grandchild test: shell spawns a background `sleep`; after cancel neither PID is alive, on all 3 OSes
+- [ ] `TimedOut`/`Aborted`/`Killed` set correctly; exit code and signal reported
+- [ ] Output chunks are split only on rune boundaries before reaching `OnStdout`
+- [ ] Stdin is empty unless given (no hangs on interactive commands)
+- [ ] `Exec` returns even if a detached grandchild holds the pipes open (`cmd.WaitDelay`)
+- [ ] 200 sequential spawns leak no goroutines or handles (goleak)
 
 ##### CORE-025: bash tool: streaming updates, timeout, head+tail truncation, temp file, exit code
 
 **Sprint:** 3 · **Points:** 5 · **Priority:** Must-have · **Area:** `tools` · **Depends on:** CORE-024, CORE-019, CORE-011
 
-Implements `bash` per ARCHITECTURE §6 on top of `ExecEnv.exec`.
+Implements `bash` per ARCHITECTURE §6 on top of `ExecEnv.Exec`.
 
 **Acceptance criteria**
 
-- [ ] Streams `tool_execution_update{kind:output}`, coalesced to ≤ 20 updates/s per call
-- [ ] `timeoutSec` default 120, max 600; invalid → validation error
-- [ ] Output > 2000 lines or 50 KB → keep first 200 + last 1800 lines (byte-capped), note with omitted count and temp-file path containing full output
-- [ ] Result text ends with `[exit code: N]`; non-zero exit → `isError: true` (decision: model sees failures as errors) with output
-- [ ] Timeout → isError `Command timed out after Ns` + partial output; abort → `Command aborted` + partial output
-- [ ] 1 M-line output test completes < 5 s and memory stays bounded (spills to temp file while streaming)
-- [ ] `details`: `{exitCode, timedOut, aborted, truncated, fullOutputPath?, durationMs}`; concurrency `exclusive`
+- [ ] Streams `ToolUpdate{Kind: output}` coalesced to ≤ 20/s per call
+- [ ] `timeoutSec` default 120, max 600
+- [ ] > 2000 lines or 50 KB → first 200 + last 1800 lines (byte-capped) + note with omitted count and temp-file path holding full output
+- [ ] Result ends with `[exit code: N]`; non-zero → `IsError` (D-015)
+- [ ] Timeout / abort → `IsError` with partial output
+- [ ] 1M-line output test: < 5 s, bounded memory (spills to temp file while streaming)
+- [ ] `Details`: `{exitCode,timedOut,aborted,truncated,fullOutputPath,durationMs}`; concurrency `exclusive`
 
-##### CORE-026: Abort semantics across the whole loop
+##### CORE-026: Cancellation semantics across the whole loop
 
 **Sprint:** 3 · **Points:** 5 · **Priority:** Must-have · **Area:** `agent` · **Depends on:** CORE-023, CORE-025
 
-Implement the abort table in ARCHITECTURE §5.3: one AbortController per run, external `signal` support, synthetic results for orphaned tool calls, agent reusable afterwards.
+Implement ARCHITECTURE §5.3: one `context.WithCancelCause` per run, `Agent.Abort()`, synthetic results for orphaned calls, agent reusable afterwards.
 
 **Acceptance criteria**
 
-- [ ] `agent.abort()` and `prompt(content, {signal})` both abort
-- [ ] Abort while streaming keeps partial text, drops incomplete tool calls, synthesizes `Aborted by user` results for complete ones
-- [ ] Abort during tools: running tools get the signal; unstarted ones get `Aborted before execution`; results in source order
-- [ ] `assertConsistent(messages)` helper (exported from `./testing`) passes after every abort
-- [ ] `agent_end{reason:aborted}` always emitted exactly once; `done` resolves (not rejects)
-- [ ] After abort, `prompt()` works and the provider receives a valid context
+- [ ] `Agent.Abort()` and cancelling the caller's ctx both abort; `context.Cause` is `ErrAborted` or the caller's cause
+- [ ] Mid-stream: partial text kept, incomplete calls dropped, complete calls get `Aborted by user` results
+- [ ] Mid-tools: running tools see ctx.Done; unstarted get `Aborted before execution`; source order kept
+- [ ] `larptest.AssertConsistent(t, messages)` passes after every abort
+- [ ] Exactly one `AgentEnd{aborted}`; `Run.Wait()` returns normally
+- [ ] `Prompt` works after an abort; provider receives a valid context
 - [ ] Abort while idle is a no-op
 
 ##### CORE-027: Abort test matrix at every loop stage
 
 **Sprint:** 3 · **Points:** 3 · **Priority:** Must-have · **Area:** `testing` · **Depends on:** CORE-026
 
-Data-driven test that aborts at each labelled point using `MockProvider.pauseAt` and tool latches.
+Table-driven test cancelling at each labelled point via `MockProvider.PauseAt` and tool latches.
 
 **Acceptance criteria**
 
-- [ ] Stages covered: before first provider call, during transformContext, after `start`, mid text, mid thinking, mid tool-call args, after `done` before tools, during prepare/beforeToolCall, during shared tools, during bash (with grandchild), during afterToolCall, between turns, during steering injection
-- [ ] Each case asserts: consistency invariant, single `agent_end{aborted}`, no unhandled rejections, no live child processes, agent reusable
-- [ ] Runs on all 3 OSes in CI with no flakes over 20 repeated runs (`--repeat` job weekly)
+- [ ] Stages: before first provider call, during TransformContext, after Start, mid text, mid thinking, mid tool-call args, after Done before tools, during BeforeToolCall, during shared tools, during bash with grandchild, during AfterToolCall, between turns, during steering injection
+- [ ] Each case: consistency invariant, single `AgentEnd{aborted}`, goleak clean, no live child processes, agent reusable
+- [ ] Green on all 3 OSes; weekly `-count=20` job with zero flakes
 
 ##### CORE-028: Steering queue (and follow-up queue)
 
 **Sprint:** 3 · **Points:** 3 · **Priority:** Must-have · **Area:** `agent` · **Depends on:** CORE-026
 
-`agent.steer()` injects a user message at the next turn boundary; `agent.followUp()` runs after the agent would stop. Follow-up is should-have and can be cut.
+`Agent.Steer` injects a user message at the next turn boundary; `Agent.FollowUp` runs after the agent would stop. Follow-up is should-have.
 
 **Acceptance criteria**
 
-- [ ] Steer during streaming → injected after current tool batch, before next provider call; current tool calls not skipped
-- [ ] Multiple steers injected in order in one boundary (mode `all`); `queue_update` emitted on enqueue and drain
+- [ ] Steer during streaming → injected after the current tool batch, before the next provider call; current calls not skipped
+- [ ] Multiple steers injected in order; `QueueUpdate` on enqueue and drain
 - [ ] Steer while idle starts a run
-- [ ] Injected messages have `origin: steer` and normal message events; persisted like other messages
-- [ ] Abort clears neither queue; `clearQueues()` exists (documented)
-- [ ] (Should) `followUp()` processed only when no tool calls and no steering remain
+- [ ] Injected messages have `Origin: steer`, normal message events, and are persisted
+- [ ] `ClearQueues()`; abort keeps queues
+- [ ] (Should) `FollowUp` processed only when no tool calls and no steering remain
 
 #### Teammate touchpoints
 
 | Teammate | This sprint |
 |---|---|
-| TUI | **Can render** live bash output (`tool_execution_update`), and **can wire** the Esc → `abort()` and type-while-running → `steer()` keybindings. |
-| Web UI | Same as TUI, in-process. They should also review abort/steer semantics before the RPC lands. |
-| Benchmarking | Abort/timeout semantics are final, so they can design per-task timeouts. |
+| TUI (Bubble Tea) | **Can render** live bash output, and **can wire** `esc` → `Abort()` and typing while running → `Steer()` |
+| Web UI | Same semantics in-process. They should review abort/steer before RPC lands. |
+| Benchmarking | Timeout and cancel semantics are final |
 
 #### Definition of done
 
 - [ ] All committed tickets meet their acceptance criteria
-- [ ] `npm run check` and `npm test` green on Linux, macOS, Windows
-- [ ] Abort matrix (CORE-027) green on all three OSes, with 20 repeated runs and no flakes
-- [ ] No orphaned child processes after any test (global teardown asserts it)
-- [ ] ≥ 90% coverage on `src/tools/bash*` and `src/agent/`
-- [ ] `docs/events.md` updated with abort and steering sequences
+- [ ] `make check` and `make test` (`-race`) green on Linux, macOS, Windows
+- [ ] Abort matrix green on all 3 OSes; weekly `-count=20` with zero flakes
+- [ ] No live child processes or leaked goroutines after any test
+- [ ] ≥ 90% coverage on `tool/builtin` (bash) and `agent`
+- [ ] `events.md` updated with abort and steering sequences
 - [ ] Demo below runs from a clean checkout
 - [ ] `SPRINT_PLAN.md` §8 updated (done / slipped / re-estimates)
 
@@ -641,57 +662,56 @@ Data-driven test that aborts at each labelled point using `MockProvider.pauseAt`
 
 | Risk | Mitigation |
 |---|---|
-| Process-tree killing on Windows is unreliable (`taskkill` races, Git Bash vs cmd) | Spike on day 1. Grandchild-liveness tests on Windows CI. If Git Bash detection is flaky, use `cmd.exe` and document it. |
-| A detached grandchild holds stdout open, so the `exec` promise never settles | Settle on parent exit plus a drain timeout. Dedicated test. |
-| Abort races (abort lands between two awaits) leave inconsistent state | Check `signal.aborted` after every await in the loop. `assertConsistent` in every abort test. The matrix covers each stage. |
+| Process-tree kill on Windows | Job Objects via `x/sys/windows` (kernel-enforced). Grandchild-liveness tests on Windows CI. Spike on day 1. |
+| Pipes held open by detached grandchildren hang `Wait` | `cmd.WaitDelay`, plus a dedicated test |
+| Cancellation races | One cancel-cause ctx per run. Check `ctx.Err()` after every blocking step. `AssertConsistent` and goleak everywhere. |
 
 #### Demo
 
 ```bash
-node examples/minimal.ts --scenario bash
-node examples/minimal.ts --scenario abort   # aborts mid `sleep` with a grandchild, then prints no live PIDs
-node examples/minimal.ts --scenario steer
+go run ./core/examples/minimal -scenario bash
+go run ./core/examples/minimal -scenario abort   # cancels mid `sleep` with a grandchild; prints no live PIDs
+go run ./core/examples/minimal -scenario steer
 ```
 
 ---
 
 ### Sprint 4: Edit, search, and the headless API
 
-**Sprint goal:** The agent fixes a bug in a temp repo end to end (read → edit → bash) with an exact golden event sequence, and the benchmark teammate can drive it through `runTask`.
+**Sprint goal:** The agent fixes a failing Go test in a temp module end to end (read → edit → bash), with an exact golden event sequence, and the benchmark teammate can drive it through `headless.RunTask`.
 
 **Committed points:** 25 (+0 nice-to-have stretch)
 
 | ID | Title | Pts | Priority | Depends on |
 |---|---|---|---|---|
-| [CORE-029](tickets/CORE-029.md) | Edit engine: exact multi-edit, replaceAll, atomic, BOM/EOL/trailing-newline preservation | 5 | Must-have | CORE-019 |
-| [CORE-030](tickets/CORE-030.md) | Edit not-found hints: whitespace/indent mismatch and nearest fuzzy match | 3 | Must-have | CORE-029 |
+| [CORE-029](tickets/CORE-029.md) | Edit engine (internal/textedit): multi-edit, replaceAll, all-or-nothing, BOM/EOL/trailing newline | 5 | Must-have | CORE-019 |
+| [CORE-030](tickets/CORE-030.md) | Edit not-found hints: whitespace/indent, unicode, nearest window | 3 | Must-have | CORE-029 |
 | [CORE-031](tickets/CORE-031.md) | edit tool: schema, stale check, atomic write, unified diff details | 3 | Must-have | CORE-029, CORE-018, CORE-021 |
-| [CORE-032](tickets/CORE-032.md) | grep tool: ripgrep backend + JS fallback, .gitignore, result cap | 5 | Must-have | CORE-024, CORE-019, CORE-011 |
+| [CORE-032](tickets/CORE-032.md) | grep tool: ripgrep backend + Go fallback, .gitignore, result cap | 5 | Must-have | CORE-024, CORE-019, CORE-011 |
 | [CORE-033](tickets/CORE-033.md) | find tool: glob search respecting .gitignore | 3 | Must-have | CORE-032 |
-| [CORE-034](tickets/CORE-034.md) | runTask headless API | 3 | Must-have | CORE-026, CORE-031 |
+| [CORE-034](tickets/CORE-034.md) | headless.RunTask | 3 | Must-have | CORE-026, CORE-031 |
 | [CORE-035](tickets/CORE-035.md) | Integration test: read → edit → bash in a temp repo with golden event sequence | 3 | Must-have | CORE-034 |
 
 #### Tickets
 
-##### CORE-029: Edit engine: exact multi-edit, replaceAll, atomic, BOM/EOL/trailing-newline preservation
+##### CORE-029: Edit engine (internal/textedit): multi-edit, replaceAll, all-or-nothing, BOM/EOL/trailing newline
 
 **Sprint:** 4 · **Points:** 5 · **Priority:** Must-have · **Area:** `tools` · **Depends on:** CORE-019
 
-Pure function `applyEdits(original: string, edits) → {ok, content, changes} | {ok:false, error}` with no I/O. All matching is against the original content.
+Pure function `Apply(original []byte, edits []Edit) (Result, error)` with no I/O. All matching is against the original content.
 
 **Acceptance criteria**
 
-- [ ] BOM detected, stripped for matching, restored on output
-- [ ] EOL detected (LF / CRLF / majority for mixed); `oldText`/`newText` normalized to LF for matching; output re-encoded with the file's EOL; mixed files: unchanged lines keep their original ending
-- [ ] Trailing newline presence preserved exactly (both directions)
-- [ ] 0 matches → not-found error (hint via CORE-030); >1 match without `replaceAll` → error with count and line numbers
-- [ ] Overlapping edits rejected with both edits' indices; empty `oldText` rejected
-- [ ] `replaceAll: true` replaces every occurrence and reports the count
-- [ ] All-or-nothing: any failing edit → no content change
-- [ ] `oldText === newText` → error `no change`
-- [ ] Property tests: for random files and edits, round-trip edit→inverse edit restores original bytes (CRLF, BOM, unicode)
+- [ ] BOM detected, stripped for matching, restored
+- [ ] EOL detected (LF / CRLF / majority for mixed); matching in LF space; output re-encoded; unchanged lines keep their original endings in mixed files
+- [ ] Trailing-newline presence preserved exactly
+- [ ] 0 matches → not-found error (hint via CORE-030); > 1 without `replaceAll` → error with count and line numbers
+- [ ] Overlapping edits rejected naming both indices; empty `oldText` rejected; `oldText == newText` rejected
+- [ ] `replaceAll` replaces every occurrence and reports the count
+- [ ] All-or-nothing
+- [ ] `FuzzApplyInverse`: edit then inverse edit restores original bytes (CRLF, BOM, unicode corpora seeded)
 
-##### CORE-030: Edit not-found hints: whitespace/indent mismatch and nearest fuzzy match
+##### CORE-030: Edit not-found hints: whitespace/indent, unicode, nearest window
 
 **Sprint:** 4 · **Points:** 3 · **Priority:** Must-have · **Area:** `tools` · **Depends on:** CORE-029
 
@@ -699,72 +719,71 @@ When `oldText` is not found, explain why so the model can fix it in one retry. N
 
 **Acceptance criteria**
 
-- [ ] Whitespace-insensitive match (trailing spaces, tabs vs spaces, indentation level) → hint naming the mismatch and the line range
-- [ ] Unicode-normalized match (NFKC, smart quotes, dashes, NBSP) → hint naming the differing characters
-- [ ] Otherwise nearest window by line-level similarity (≥ 0.6) → hint with line range and a ±3-line excerpt of the actual text
-- [ ] Hint search capped (files > 1 MB: whitespace hint only) so it runs < 50 ms on a 10k-line file
-- [ ] No candidate → `oldText not found in path; re-read the file`
+- [ ] Whitespace-insensitive match (trailing spaces, tabs vs spaces, indent) → hint naming the mismatch and line range
+- [ ] NFKC/smart quotes/dashes/NBSP match (`golang.org/x/text/unicode/norm`) → hint naming the differing characters
+- [ ] Otherwise nearest window by line similarity ≥ 0.6 → line range + ±3-line excerpt
+- [ ] Bounded cost: < 50 ms on a 10k-line file (benchmark); > 1 MB files get the whitespace hint only
+- [ ] No candidate → `oldText not found in <path>; re-read the file`
 
 ##### CORE-031: edit tool: schema, stale check, atomic write, unified diff details
 
 **Sprint:** 4 · **Points:** 3 · **Priority:** Must-have · **Area:** `tools` · **Depends on:** CORE-029, CORE-018, CORE-021
 
-Wire the edit engine into the `edit` tool with file I/O, stale-write protection and UI details. Also back-fill the overwrite diff in `write`.
+Wire the edit engine into the `edit` tool with I/O, stale-write protection and UI details (`go-udiff`). Back-fill the overwrite diff in `write`.
 
 **Acceptance criteria**
 
-- [ ] Schema: `{path, edits: [{oldText, newText, replaceAll?}] (minItems 1)}`
-- [ ] Missing file → isError suggesting `write`; stale file → isError asking to re-read
-- [ ] Writes atomically; updates FileStateTracker
-- [ ] `details`: `{path, diff (unified, 3 lines context), firstChangedLine, replacements}`; model content is a short summary, not the diff
+- [ ] Schema `{path, edits:[{oldText,newText,replaceAll?}] (minItems 1)}`
+- [ ] Missing file → `IsError` suggesting `write`; stale → `IsError` asking to re-read
+- [ ] Atomic write; FileTracker updated
+- [ ] `Details`: `{path,diff,firstChangedLine,replacements}`; model content is a short summary
 - [ ] Concurrency `keyed` on realpath
-- [ ] Edge tests: CRLF file, BOM file, empty file, no trailing newline, emoji/combining marks, file changed on disk mid-session, path outside cwd
+- [ ] Edge tests: CRLF, BOM, empty file, no trailing newline, emoji/combining marks, changed on disk mid-session, outside CWD
 
-##### CORE-032: grep tool: ripgrep backend + JS fallback, .gitignore, result cap
+##### CORE-032: grep tool: ripgrep backend + Go fallback, .gitignore, result cap
 
 **Sprint:** 4 · **Points:** 5 · **Priority:** Must-have · **Area:** `tools` · **Depends on:** CORE-024, CORE-019, CORE-011
 
-Regex search across files. Uses `rg --json` via `ExecEnv.exec` (argv form) when available; otherwise a JS walker using `ignore` and JS `RegExp`.
+Regex search across files. `rg --json` via `ExecEnv.Exec` (argv) when available; otherwise a Go walker with a gitignore matcher (spike: pick the library; record in DECISIONS) and RE2.
 
 **Acceptance criteria**
 
-- [ ] Params: `pattern, path?, glob?, ignoreCase?, literal?, context? (0–5), limit? (default 100, max 1000)`
-- [ ] Output grouped by file: `path:line: text`; long lines cut at 500 chars
-- [ ] Cap reached → note `[limit reached; narrow the pattern or path]`
-- [ ] Both backends pass the same shared test suite (run twice, backend forced via option)
-- [ ] `.gitignore` (nested, negations), `.ignore`, and hidden-dir exclusion (`.git`) respected by both backends
-- [ ] Invalid regex → isError with the engine's message
-- [ ] Binary files skipped by both
+- [ ] Params `pattern, path?, glob?, ignoreCase?, literal?, context? (0–5), limit? (100, max 1000)`
+- [ ] Output grouped by file, `path:line: text`; long lines cut at 500 runes
+- [ ] Cap → `[limit reached; narrow the pattern or path]`
+- [ ] One shared test suite run against both backends
+- [ ] Nested `.gitignore` + negation, `.ignore`, `.git` excluded — both backends
+- [ ] Invalid regex → `IsError`; binary files skipped
 - [ ] Concurrency `shared`
 
 ##### CORE-033: find tool: glob search respecting .gitignore
 
 **Sprint:** 4 · **Points:** 3 · **Priority:** Must-have · **Area:** `tools` · **Depends on:** CORE-032
 
-Glob file search via `rg --files --glob` or the JS walker + `picomatch`.
+Glob file search via `rg --files --glob` or the Go walker + `doublestar`.
 
 **Acceptance criteria**
 
-- [ ] Params: `pattern, path?, limit? (default 1000)`; results relative to search root, sorted
-- [ ] `**/*.ts`, `src/**`, brace and negation globs behave identically on both backends (shared suite)
-- [ ] Respects `.gitignore`; does not descend into `.git` or `node_modules` when ignored
-- [ ] Windows: results use `/` separators for model consistency (decision recorded)
+- [ ] Params `pattern, path?, limit? (1000)`; results relative and sorted
+- [ ] `**/*.go`, `src/**`, braces behave identically on both backends (shared suite)
+- [ ] Respects `.gitignore`
+- [ ] Results use `/` separators on all OSes (D-027)
 - [ ] Concurrency `shared`
 
-##### CORE-034: runTask headless API
+##### CORE-034: headless.RunTask
 
 **Sprint:** 4 · **Points:** 3 · **Priority:** Must-have · **Area:** `headless` · **Depends on:** CORE-026, CORE-031
 
-Implements `runTask` (ARCHITECTURE §3.10) for the benchmark teammate: no UI, collects events, returns metrics.
+The benchmark API (ARCHITECTURE §3.10): no UI, collects events, returns metrics.
 
 **Acceptance criteria**
 
-- [ ] Returns `{finalMessage, events, usage, durationMs, toolCallCount, endReason, messages}`; never rejects for agent failures
-- [ ] `tools`: `"default"`, `"read-only"` (read/grep/find/ls), or explicit list
-- [ ] `timeoutMs` → abort + `endReason: timeout`
-- [ ] `onEvent` called live in addition to collection
-- [ ] Two concurrent `runTask` calls in different temp dirs do not interfere (separate trackers, envs)
-- [ ] Example in `docs/contracts.md` and a test using MockProvider
+- [ ] Returns `TaskResult{FinalMessage, Events, Usage, Duration, ToolCallCount, EndReason, Messages}`; no error return
+- [ ] `Tools: nil` = all built-ins; `headless.ReadOnlyTools()`
+- [ ] `Timeout` → cancel + `EndReason: timeout`
+- [ ] `OnEvent` live callback
+- [ ] Two concurrent `RunTask` calls in different temp dirs do not interfere (`-race`)
+- [ ] Example in `docs/contracts.md` + `ExampleRunTask` test
 
 ##### CORE-035: Integration test: read → edit → bash in a temp repo with golden event sequence
 
@@ -774,28 +793,28 @@ The flagship end-to-end test from the spec.
 
 **Acceptance criteria**
 
-- [ ] Temp dir with `src/math.js` (bug) and a `test.js`; MockProvider script: read file, parallel read of test, edit fix, run `node test.js`, final text
-- [ ] Asserts final file bytes exactly
-- [ ] Asserts the full event-type sequence against `test/fixtures/sequences/read-edit-bash.txt` (seq/ts normalized)
-- [ ] Asserts every event JSON round-trips
+- [ ] Temp Go module with a failing test; MockProvider script: read, parallel read of test file, edit fix, `go test ./...`, final text
+- [ ] Final file bytes asserted exactly
+- [ ] Full event-type sequence vs `testdata/sequences/read-edit-bash.golden` (seq/ts normalized; `-update` flag)
+- [ ] Every event JSON round-trips
 - [ ] Runs on all 3 OSes
 
 #### Teammate touchpoints
 
 | Teammate | This sprint |
 |---|---|
-| Benchmarking | **Can call `runTask` for real** from sprint end. **I need:** their first task suite run against `MockProvider` to validate the result shape. |
-| TUI | Can render edit diffs from `details.diff`. |
-| Web UI | Can render diffs and grep/find results. |
+| Benchmarking | **Can call `RunTask` for real** from sprint end. **I need:** their first suite run on `MockProvider` to validate `TaskResult`. |
+| TUI | Can render edit diffs (`Details.diff`), e.g. with Lip Gloss styling |
+| Web UI | Can render diffs and grep/find results |
 
 #### Definition of done
 
 - [ ] All committed tickets meet their acceptance criteria
-- [ ] `npm run check` and `npm test` green on Linux, macOS, Windows
-- [ ] Edit property tests (round trip with CRLF/BOM/unicode) pass
-- [ ] grep/find shared suites pass on both backends; CI covers `rg`-present and `rg`-absent legs
-- [ ] Integration test CORE-035 green on all three OSes
-- [ ] ≥ 90% coverage on `src/tools/`
+- [ ] `make check` and `make test` (`-race`) green on Linux, macOS, Windows
+- [ ] Edit fuzz test runs ≥ 5 min in CI nightly without failures
+- [ ] grep/find shared suites pass on both backends; CI has rg-present and rg-absent legs
+- [ ] Integration test CORE-035 green on all 3 OSes
+- [ ] ≥ 90% coverage on `tool/...` and `internal/textedit`
 - [ ] Demo below runs from a clean checkout
 - [ ] `SPRINT_PLAN.md` §8 updated (done / slipped / re-estimates)
 
@@ -803,23 +822,23 @@ The flagship end-to-end test from the spec.
 
 | Risk | Mitigation |
 |---|---|
-| Edit correctness: EOL/BOM/trailing-newline bugs silently corrupt files | Pure edit engine with property-based round-trip tests. Byte-exact fixture comparisons. All-or-nothing apply. |
-| `rg` and the JS fallback disagree on `.gitignore` edge cases | One shared test suite forced through both backends. Differences are documented or fixed, never ignored. |
-| 8-point risk: edit tool scope | Already split into three tickets (029/030/031). If hints slip, ship a simpler 'not found' error and move CORE-030 to Sprint 5. |
+| Edit correctness (EOL/BOM/trailing newline) corrupts files | Pure engine, native fuzzing with inverse edits, byte-exact fixtures, all-or-nothing |
+| rg vs Go fallback differ (RE2 vs Rust regex, gitignore edge cases) | One shared suite through both backends. Differences are documented or fixed. |
+| Edit scope | Already split 029/030/031. If hints slip, ship a plain not-found error and move CORE-030 to Sprint 5. |
 
 #### Demo
 
 ```bash
-node examples/minimal.ts --scenario fix-bug
-node -e "import('@larp/core').then(async ({runTask}) => { /* see docs/contracts.md */ })"
-npx vitest run packages/core/test/integration
+go run ./core/examples/minimal -scenario fix-bug
+go test -run ExampleRunTask ./core/headless
+go test -race ./core/... -run Integration
 ```
 
 ---
 
 ### Sprint 5: Sessions and RPC
 
-**Sprint goal:** Sessions persist as append-only JSONL with resume, branch, fork, and list, and an external process can drive the full engine over the JSON-lines RPC.
+**Sprint goal:** Sessions persist as append-only JSONL with resume, branch, fork and list, and an external process can drive the full engine over JSON-lines RPC through `larp-rpc`.
 
 **Committed points:** 21 (+0 nice-to-have stretch)
 
@@ -827,8 +846,8 @@ npx vitest run packages/core/test/integration
 |---|---|---|---|---|
 | [CORE-036](tickets/CORE-036.md) | JSONL session store: header, entries, append-only writer, crash-tolerant reader | 5 | Must-have | CORE-007, CORE-017 |
 | [CORE-037](tickets/CORE-037.md) | Session tree: resume, branch, fork, list | 5 | Must-have | CORE-036 |
-| [CORE-038](tickets/CORE-038.md) | Agent ↔ session wiring: persist as you go, resume from a session | 3 | Must-have | CORE-037, CORE-026 |
-| [CORE-039](tickets/CORE-039.md) | JSON-lines RPC server and larp-rpc bin | 5 | Must-have | CORE-038, CORE-028 |
+| [CORE-038](tickets/CORE-038.md) | Agent ↔ session wiring: persist as you go, resume | 3 | Must-have | CORE-037, CORE-026 |
+| [CORE-039](tickets/CORE-039.md) | JSON-lines RPC server + larp-rpc binary (Fang) | 5 | Must-have | CORE-038, CORE-028 |
 | [CORE-040](tickets/CORE-040.md) | RPC conformance tests over a real process boundary | 3 | Must-have | CORE-039 |
 
 #### Tickets
@@ -837,88 +856,88 @@ npx vitest run packages/core/test/integration
 
 **Sprint:** 5 · **Points:** 5 · **Priority:** Must-have · **Area:** `session` · **Depends on:** CORE-007, CORE-017
 
-Implement `JsonlSessionStore` and `InMemorySessionStore` per ARCHITECTURE §3.7.
+`session.JSONL` and `session.Memory` per ARCHITECTURE §3.7.
 
 **Acceptance criteria**
 
-- [ ] File layout `$LARP_HOME/sessions/<cwd-slug>/<iso>_<id>.jsonl`; `LARP_HOME` default `~/.larp`
-- [ ] Each append is a single write of one full line; writes serialized per session
-- [ ] Reader skips a torn final line and reports it via a returned warning, never throws
-- [ ] Unknown entry types preserved on read (forward compatibility) and ignored in context building
-- [ ] `InMemorySessionStore` passes the same contract test suite
-- [ ] Benchmarks: appending 10k entries < 1 s; opening a 50 MB session < 2 s
+- [ ] Layout `$LARP_HOME/sessions/<cwd-slug>/<rfc3339>_<id>.jsonl`; `LARP_HOME` default `~/.larp`
+- [ ] One `Write` per entry line; appends serialized per session (mutex)
+- [ ] Torn final line skipped and returned as a warning
+- [ ] Unknown entry types preserved as `UnknownEntry` and ignored in context building
+- [ ] `session.Memory` passes the same contract suite
+- [ ] Benchmarks: 10k appends < 1 s; open 50 MB session < 2 s
 
 ##### CORE-037: Session tree: resume, branch, fork, list
 
 **Sprint:** 5 · **Points:** 5 · **Priority:** Must-have · **Area:** `session` · **Depends on:** CORE-036
 
-Tree operations over `id`/`parentId`: rebuild context along the leaf path, move the leaf to branch, copy a path into a new file to fork, list sessions with summaries.
+Tree operations over ID/ParentID.
 
 **Acceptance criteria**
 
-- [ ] `pathTo(entryId)` returns root→entry; `buildContext()` applies the latest compaction on the path
-- [ ] `branchFrom(entryId)` appends a `branch` entry; subsequent appends have `parentId` = branch point; reopening the file lands on the new leaf
-- [ ] `fork(sessionId, entryId)` creates a new file with header `parentSessionId`, `forkedFromEntryId`, containing the path entries (ids preserved)
-- [ ] Branching from a tool-call assistant message whose results are not on the path is rejected (would orphan calls) with a clear error; branching from the matching tool result is allowed
-- [ ] `list({cwd, limit})` sorted by `updatedAt` desc, includes `firstUserText` and `name` metadata; reads only the head/tail of each file
+- [ ] `PathTo`; `BuildContext` applies the latest compaction on the path
+- [ ] `BranchFrom` appends a `BranchEntry`; later appends parent to the branch point; reopen lands on the new leaf
+- [ ] `Fork` creates a new file with `ParentSessionID`, `ForkedFromEntryID`, path entries (IDs preserved)
+- [ ] Branching from an assistant message whose tool results are not on the path is rejected
+- [ ] `List` sorted by `UpdatedAt` desc with `FirstUserText` and name; reads only head/tail of each file
 
-##### CORE-038: Agent ↔ session wiring: persist as you go, resume from a session
+##### CORE-038: Agent ↔ session wiring: persist as you go, resume
 
 **Sprint:** 5 · **Points:** 3 · **Priority:** Must-have · **Area:** `agent` · **Depends on:** CORE-037, CORE-026
 
-The Agent appends every message, model change and compaction to its `Session` as it happens, and can be constructed from an existing session.
+Persist every message, model change and compaction as it happens; construct an Agent from a session.
 
 **Acceptance criteria**
 
-- [ ] Each `message_end` is persisted before the next event is emitted (persist-then-emit for messages)
-- [ ] Aborted runs persist consistent state (synthetic results included)
-- [ ] `Agent.fromSession(session, opts)` restores messages and the last model (via `ModelResolver` if supplied)
-- [ ] Session write failure → fatal `error` event and run aborted
-- [ ] `agent_start.sessionId` populated
+- [ ] `MessageEnd` persisted before it is emitted
+- [ ] Aborted runs persist consistent state
+- [ ] `agent.FromSession(ctx, s, opts)` restores messages and model (via the provider registry when available)
+- [ ] Write failure → fatal `ErrorEvent{session}` + run cancelled
+- [ ] `AgentStart.SessionID` set
 
-##### CORE-039: JSON-lines RPC server and larp-rpc bin
+##### CORE-039: JSON-lines RPC server + larp-rpc binary (Fang)
 
 **Sprint:** 5 · **Points:** 5 · **Priority:** Must-have · **Area:** `headless` · **Depends on:** CORE-038, CORE-028
 
-Implement `runRpcServer({input, output, providerFactory, modelResolver?})` and the `larp-rpc` bin per ARCHITECTURE §3.10 and `docs/rpc.md`.
+`rpc.Serve(ctx, in, out, opts)` and `cmd/larp-rpc` per ARCHITECTURE §3.10 and `docs/rpc.md`.
 
 **Acceptance criteria**
 
-- [ ] Emits `ready` line on start with `contractVersion` and capabilities
-- [ ] All commands in `RpcCommand` implemented; each gets exactly one `response` with matching `id`
-- [ ] `prompt` responds immediately with `{runId}`; events streamed as `{type:"event"}` lines
-- [ ] Malformed JSON / unknown command → error response, server stays up
-- [ ] stdout carries protocol lines only; all logs to stderr
-- [ ] `larp-rpc --mock <script.json> --cwd <dir>` works for UI development; `--provider-module <path>` loads a teammate provider exporting `createProvider()`
-- [ ] Clean shutdown on `shutdown` command, stdin EOF, or SIGTERM (aborts active run first)
+- [ ] `ready` line with `contractVersion` and capabilities
+- [ ] Every command implemented; exactly one `response` per `id`
+- [ ] `prompt` responds immediately with `runId`; events streamed as `event` lines
+- [ ] Malformed JSON / unknown command → error response; server stays up
+- [ ] stdout carries protocol only; logs (charm log) to stderr
+- [ ] `larp-rpc --mock script.json --cwd dir`; Fang-rendered help and errors; `set_model` via provider registry
+- [ ] Clean shutdown on `shutdown`, stdin EOF, SIGTERM/Ctrl-C (aborts active run)
 
 ##### CORE-040: RPC conformance tests over a real process boundary
 
 **Sprint:** 5 · **Points:** 3 · **Priority:** Must-have · **Area:** `testing` · **Depends on:** CORE-039
 
-Spawn `larp-rpc --mock` as a child process and drive it over stdio. Exported as a reusable conformance suite for the web-UI teammate's client.
+Build `larp-rpc` in the test and drive it via `os/exec`. Publish the transcripts in `rpc/testdata/` as a language-neutral conformance suite for the web-UI client.
 
 **Acceptance criteria**
 
-- [ ] Covers prompt, steer mid-run, abort mid-bash, get_state, list/resume/fork/branch sessions, compact, set_model without resolver (error), shutdown
-- [ ] Works on all 3 OSes (Windows line endings in pipes handled)
-- [ ] Large event volume test: 10k text deltas arrive in order with no loss
+- [ ] Covers prompt, steer mid-run, abort mid-bash, get_state, list/resume/fork/branch, compact, set_model unknown, shutdown
+- [ ] All 3 OSes (CRLF tolerated on input)
+- [ ] 10k text deltas arrive in order with no loss
 
 #### Teammate touchpoints
 
 | Teammate | This sprint |
 |---|---|
-| Web UI | **Can drive the engine over RPC** from sprint end (`larp-rpc --mock`). The conformance suite is exported for their client. |
-| TUI | **Can build** the session picker, resume, and fork/branch UI. |
-| Model selector | **I need:** a `ModelResolver` implementation for `set_model` and for resume-with-model. Not blocking: RPC returns a clear error without one. |
+| Web UI | **Can drive the engine over RPC** from sprint end (`larp-rpc --mock`). Conformance transcripts are published for their client. |
+| TUI | **Can build** the session picker (Bubbles `list`), resume, and branch/fork |
+| Model selector | **I need:** their providers registered via `contract.RegisterProvider`, for `set_model` and resume. Not blocking. |
 
 #### Definition of done
 
 - [ ] All committed tickets meet their acceptance criteria
-- [ ] `npm run check` and `npm test` green on Linux, macOS, Windows
-- [ ] Session contract suite passes for the JSONL and in-memory stores
-- [ ] RPC conformance suite green on all three OSes
-- [ ] `docs/rpc.md` final. `docs/contracts.md` session section updated.
+- [ ] `make check` and `make test` (`-race`) green on Linux, macOS, Windows
+- [ ] Session contract suite passes for JSONL and Memory stores
+- [ ] RPC conformance green on all 3 OSes
+- [ ] `docs/rpc.md` final; session section of `contracts.md` updated
 - [ ] Demo below runs from a clean checkout
 - [ ] `SPRINT_PLAN.md` §8 updated (done / slipped / re-estimates)
 
@@ -926,33 +945,33 @@ Spawn `larp-rpc --mock` as a child process and drive it over stdio. Exported as 
 
 | Risk | Mitigation |
 |---|---|
-| Session format churn after teammates persist data | `version: 1` header, unknown entries preserved, readers tolerant. Format changes go through the contract-change policy. |
-| Branching creates orphaned tool calls | Branch points are validated (CORE-037). `assertConsistent` runs on every built context in tests. |
-| Pipe buffering / CRLF on Windows breaks the line protocol | Explicit `\n` framing, a line splitter that strips `\r`, Windows conformance leg. |
+| Session format churn after data exists | `version: 1`, `UnknownEntry` preserved, tolerant reader, change policy |
+| Branching orphans tool calls | Branch points validated. `AssertConsistent` on every built context in tests. |
+| Windows pipe/CRLF issues | `\n` framing, a `\r`-tolerant scanner, a Windows conformance leg |
 
 #### Demo
 
 ```bash
-node packages/core/dist/bin/larp-rpc.js --mock examples/scripts/fix-bug.json --cwd /tmp/larp-demo < examples/rpc/session.jsonl
-node examples/minimal.ts --scenario resume
+go run ./core/cmd/larp-rpc --mock core/examples/scripts/fix-bug.json --cwd "$(mktemp -d)" < core/rpc/testdata/session.jsonl
+go run ./core/examples/minimal -scenario resume
 ```
 
 ---
 
 ### Sprint 6: Context: compaction, system prompt, extensions
 
-**Sprint goal:** A long session auto-compacts while keeping full history on disk, the system prompt is assembled from AGENTS.md files, and extensions can add, replace, intercept, and transform.
+**Sprint goal:** A long session auto-compacts while keeping full history on disk, the system prompt is assembled from AGENTS.md files, and compiled-in extensions can add, replace, intercept and transform.
 
 **Committed points:** 20 (+0 nice-to-have stretch)
 
 | ID | Title | Pts | Priority | Depends on |
 |---|---|---|---|---|
 | [CORE-041](tickets/CORE-041.md) | Token estimation and context budget | 2 | Must-have | CORE-014 |
-| [CORE-042](tickets/CORE-042.md) | Compaction hook + DigestCompactor default; full history kept on disk | 5 | Must-have | CORE-041, CORE-038 |
-| [CORE-043](tickets/CORE-043.md) | SummaryCompactor: LLM-written summary with digest fallback | 3 | Should-have | CORE-042 |
+| [CORE-042](tickets/CORE-042.md) | Compaction hook + Digest compactor; full history kept on disk | 5 | Must-have | CORE-041, CORE-038 |
+| [CORE-043](tickets/CORE-043.md) | Summary compactor: LLM summary with digest fallback | 3 | Should-have | CORE-042 |
 | [CORE-044](tickets/CORE-044.md) | System prompt builder + AGENTS.md discovery | 3 | Must-have | CORE-017, CORE-011 |
-| [CORE-045](tickets/CORE-045.md) | Extension API: tools, beforeToolCall, afterToolCall, transformContext, events, prompt | 5 | Must-have | CORE-023, CORE-044, CORE-015 |
-| [CORE-046](tickets/CORE-046.md) | docs/extensions.md + example extensions (bash guard, cache-hint demo) | 2 | Should-have | CORE-045 |
+| [CORE-045](tickets/CORE-045.md) | Extension API: tools, BeforeToolCall, AfterToolCall, TransformContext, events, prompt | 5 | Must-have | CORE-023, CORE-044, CORE-015 |
+| [CORE-046](tickets/CORE-046.md) | docs/extensions.md + example extensions (bash guard, cache breakpoints) | 2 | Should-have | CORE-045 |
 
 #### Tickets
 
@@ -960,99 +979,98 @@ node examples/minimal.ts --scenario resume
 
 **Sprint:** 6 · **Points:** 2 · **Priority:** Must-have · **Area:** `context` · **Depends on:** CORE-014
 
-Estimate context size before each provider call: last real `usage.inputTokens` + chars/4 for newer messages (images counted at a fixed 1600 tokens).
+Estimate request size: last real `InputTokens` + chars/4 for newer messages, 1600 per image.
 
 **Acceptance criteria**
 
-- [ ] `estimateTokens(request)` documented as approximate; within ±25% of a reference tokenizer on fixture conversations (fixture counts committed)
-- [ ] `shouldCompact(estimate, model, settings)` uses `contextWindow − max(maxOutputTokens, 16k)` and a configurable threshold
-- [ ] Settings: `compaction: {enabled, reserveTokens, keepRecentTokens}`
+- [ ] `compaction.Estimate(req)` documented as approximate; within ±25% of committed reference counts on fixtures
+- [ ] `ShouldCompact` uses `ContextWindow − max(MaxOutputTokens, 16k)` and a configurable threshold
+- [ ] Settings `{Enabled, ReserveTokens, KeepRecentTokens}`
 
-##### CORE-042: Compaction hook + DigestCompactor default; full history kept on disk
+##### CORE-042: Compaction hook + Digest compactor; full history kept on disk
 
 **Sprint:** 6 · **Points:** 5 · **Priority:** Must-have · **Area:** `context` · **Depends on:** CORE-041, CORE-038
 
-Wire the `Compactor` interface into the loop (threshold, `context_overflow` error, manual `compact()`), choose safe cut points, persist a `compaction` entry, and ship the deterministic default.
+Wire `Compactor` into the loop (threshold, `context_overflow`, manual), choose safe cut points, persist a `CompactionEntry`, ship the deterministic default.
 
 **Acceptance criteria**
 
-- [ ] Cut point never separates a tool call from its result (property test over random transcripts)
-- [ ] `compaction_start`/`compaction_end` events; `compaction` session entry; on-disk history unchanged (all prior entries still present)
-- [ ] Context after compaction = `[summary, ...kept]`; next provider request verified via `mock.requests`
-- [ ] `context_overflow` provider error → compact + retry once; second overflow → fatal error
-- [ ] `DigestCompactor` digest includes user requests, files read/written/edited, commands with exit codes, last assistant text; bounded to `targetTokens`
-- [ ] Abort during compaction leaves context and session unchanged
-- [ ] Compactor returning `null` → continue without compaction + warning event
+- [ ] Cut points never separate a tool call and its result (fuzz/property test over random transcripts)
+- [ ] `CompactionStart`/`End` events; `CompactionEntry`; all prior entries still on disk
+- [ ] Context after = `[summary, kept…]` (asserted via `MockProvider.Requests()`)
+- [ ] `context_overflow` → compact + retry once; second overflow → fatal
+- [ ] Digest lists user requests, files read/written/edited, commands + exit codes, last assistant text; bounded
+- [ ] Abort during compaction changes nothing; `nil` result → continue + warning
 
-##### CORE-043: SummaryCompactor: LLM-written summary with digest fallback
+##### CORE-043: Summary compactor: LLM summary with digest fallback
 
 **Sprint:** 6 · **Points:** 3 · **Priority:** Should-have · **Area:** `context` · **Depends on:** CORE-042
 
-A compactor that asks the current provider to summarize the dropped turns using a structured prompt; falls back to the digest on error, abort or over-length output.
+Ask the provider to summarize the dropped turns; fall back to Digest on error, cancel, or over-length.
 
 **Acceptance criteria**
 
-- [ ] Summary prompt asks for goal, decisions, files touched, open tasks; output capped
-- [ ] Uses the same `ModelProvider`; its usage is reported in a `usage` event tagged as compaction
-- [ ] Fallback to DigestCompactor on error, with a non-fatal `error` event
+- [ ] Structured prompt (goal, decisions, files, open tasks); capped output
+- [ ] Usage reported in a `UsageReport` tagged as compaction
+- [ ] Fallback with a non-fatal `ErrorEvent`
 
 ##### CORE-044: System prompt builder + AGENTS.md discovery
 
 **Sprint:** 6 · **Points:** 3 · **Priority:** Must-have · **Area:** `context` · **Depends on:** CORE-017, CORE-011
 
-Implement `buildSystemPrompt` per ARCHITECTURE §3.9: base + tool guide + context files + env + extension parts, in a stable order, overridable.
+`prompt.Build` per ARCHITECTURE §3.9.
 
 **Acceptance criteria**
 
-- [ ] Loads `$LARP_HOME/AGENTS.md`, then `AGENTS.md` from repo root (nearest `.git` dir or file) down to cwd; no repo → cwd only
-- [ ] Each file a separate `SystemPromptPart` with id `agents:<path>`; files > 64 KB truncated with a note
-- [ ] Output byte-identical across two calls with the same inputs (caching stability test)
-- [ ] `AgentOptions.systemPrompt` accepts a string (replaces base) or a builder (replaces everything)
-- [ ] Prompt rebuilt only when tools or context files change (registry `onChange`, mtime check at run start)
+- [ ] Loads `$LARP_HOME/AGENTS.md`, then `AGENTS.md` from repo root (nearest `.git` dir or file) down to CWD; no repo → CWD only
+- [ ] One `SystemPart` per file (`agents:<path>`); > 64 KB truncated with a note
+- [ ] Byte-identical output for identical inputs (caching stability test)
+- [ ] `Options.Base` replaces base; `Options.Builder` replaces everything
+- [ ] Rebuilt only when tools or context files change
 
-##### CORE-045: Extension API: tools, beforeToolCall, afterToolCall, transformContext, events, prompt
+##### CORE-045: Extension API: tools, BeforeToolCall, AfterToolCall, TransformContext, events, prompt
 
 **Sprint:** 6 · **Points:** 5 · **Priority:** Must-have · **Area:** `extensions` · **Depends on:** CORE-023, CORE-044, CORE-015
 
-Implement `Extension.setup(api)` and the hook runner per ARCHITECTURE §3.6, with fail-safe error isolation.
+`Extension.Setup(api)` and the hook runner per ARCHITECTURE §3.6, with fail-safe isolation.
 
 **Acceptance criteria**
 
-- [ ] `extensions: Extension[]` option; `setup` awaited in order before the first run
-- [ ] `beforeToolCall`: `block` → isError result with reason; `modify` → params re-validated; first block wins
-- [ ] `afterToolCall`: shallow field-wise override, chained
-- [ ] `transformContext`: chained, receives a clone, can modify system/messages/tools; `AgentOptions.transformContext` runs last
-- [ ] Hook throws → fail-safe behaviour per §3.6 + `error{source:hook}` naming the extension
-- [ ] `api.tools.replace(bash)` overrides the built-in for subsequent turns
-- [ ] Hooks receive the run's AbortSignal
+- [ ] `Options.Extensions`; `Setup` called in order before the first run; a Setup error fails `agent.New`
+- [ ] BeforeToolCall: first `Block` wins → `IsError` with reason; `ModifyArgs` chained and re-validated
+- [ ] AfterToolCall: field-wise override, chained
+- [ ] TransformContext: chained over deep copies; `Options.TransformContext` runs last
+- [ ] Hook error or panic → fail-safe per §3.6 + `ErrorEvent{hook}` naming the extension
+- [ ] `api.Tools().Replace(bash)` overrides the built-in
+- [ ] Hooks receive the run ctx
 
-##### CORE-046: docs/extensions.md + example extensions (bash guard, cache-hint demo)
+##### CORE-046: docs/extensions.md + example extensions (bash guard, cache breakpoints)
 
 **Sprint:** 6 · **Points:** 2 · **Priority:** Should-have · **Area:** `docs` · **Depends on:** CORE-045
 
-Document the extension API and ship two example extensions as tests: one that blocks dangerous bash commands, one that marks the last system part with a cache breakpoint.
+Document the extension API with two compiled-in examples, each with a test.
 
 **Acceptance criteria**
 
-- [ ] `docs/extensions.md` covers every hook with an example
-- [ ] `examples/extensions/bash-guard.ts` blocks `rm -rf /` patterns (test)
-- [ ] `examples/extensions/cache-breakpoints.ts` sets `cacheHint` on system/tools; test asserts provider received it
+- [ ] `docs/extensions.md` covers every hook
+- [ ] `examples/extensions/bashguard` blocks destructive commands (test)
+- [ ] `examples/extensions/cachebreak` sets `CacheHint` on system/tools; test asserts provider received it
 
 #### Teammate touchpoints
 
 | Teammate | This sprint |
 |---|---|
-| Caching | **Moves to the extension API** (`transformContext` via `Extension`). **I need:** their breakpoint extension tested against compaction, since compaction changes the prefix. |
-| Model selector | **I need:** `context_overflow` error codes mapped correctly in their adapters (needed for overflow-compaction). |
-| TUI / Web UI | Can show compaction events and context usage. |
+| Caching | **Moves to the `Extension` API.** **I need:** their breakpoint extension tested against compaction. |
+| Model selector | **I need:** `context_overflow` mapped correctly in their adapters |
+| TUI / Web UI | Can show compaction events and a context-usage gauge (e.g. Bubbles `progress`) |
 
 #### Definition of done
 
 - [ ] All committed tickets meet their acceptance criteria
-- [ ] `npm run check` and `npm test` green on Linux, macOS, Windows
-- [ ] Compaction property test (no split tool pairs) passes
-- [ ] System-prompt stability test (byte-identical rebuilds) passes
-- [ ] Extension hook failure-isolation tests pass
+- [ ] `make check` and `make test` (`-race`) green on Linux, macOS, Windows
+- [ ] Cut-point property test passes
+- [ ] System-prompt stability test passes
+- [ ] Hook failure-isolation tests pass
 - [ ] `docs/extensions.md` committed
 - [ ] Demo below runs from a clean checkout
 - [ ] `SPRINT_PLAN.md` §8 updated (done / slipped / re-estimates)
@@ -1061,156 +1079,156 @@ Document the extension API and ship two example extensions as tests: one that bl
 
 | Risk | Mitigation |
 |---|---|
-| Context-limit handling: token estimates are off, so overflow happens anyway | Use real `usage` when available. Conservative reserve. Overflow error → compact and retry once. |
-| Compaction invalidates the caching teammate's breakpoints | Coordinate in week 1. The summary goes after the stable prefix (system + tools), so only the message tail changes. |
-| Extension API grows beyond the spec | Only the five hook kinds in the spec. Other requests go to the backlog. |
+| Token estimates off, so overflow happens anyway | Prefer real usage, keep a conservative reserve, compact and retry once on overflow |
+| Compaction breaks cache breakpoints | Summary placed after the stable prefix. Coordinate with caching in week 1. |
+| Extension API scope creep | Only the five hook kinds in the spec |
 
 #### Demo
 
 ```bash
-node examples/minimal.ts --scenario long-session   # prints compaction_start/end, then the session file line count
-node examples/minimal.ts --scenario extensions
+go run ./core/examples/minimal -scenario long-session
+go run ./core/examples/minimal -scenario extensions
 ```
 
 ---
 
 ### Sprint 7: Hardening and release candidate
 
-**Sprint goal:** `@larp/core@1.0.0-rc.1` is tagged, with ≥ 90% coverage on tools and agent, complete docs, measured performance, and every teammate confirming their integration on the RC.
+**Sprint goal:** `core/v1.0.0-rc.1` is tagged, with ≥ 90% coverage on tools and agent, complete docs, measured performance, and every teammate confirming their integration on the RC.
 
 **Committed points:** 19 (+6 nice-to-have stretch)
 
 | ID | Title | Pts | Priority | Depends on |
 |---|---|---|---|---|
-| [CORE-047](tickets/CORE-047.md) | Coverage push: ≥90% on tools/ and agent/ | 3 | Must-have | CORE-045 |
+| [CORE-047](tickets/CORE-047.md) | Coverage push: ≥ 90% on tool/..., internal/textedit, agent, event | 3 | Must-have | CORE-045 |
 | [CORE-048](tickets/CORE-048.md) | Cross-platform hardening | 3 | Must-have | CORE-040 |
 | [CORE-049](tickets/CORE-049.md) | Performance pass: large files, huge outputs, event throughput | 3 | Should-have | CORE-040 |
-| [CORE-050](tickets/CORE-050.md) | Docs pass: README, contracts.md, events.md, rpc.md, TSDoc completeness | 3 | Must-have | CORE-045 |
-| [CORE-051](tickets/CORE-051.md) | Release candidate 1.0.0-rc.1 | 2 | Must-have | CORE-047, CORE-048, CORE-050 |
+| [CORE-050](tickets/CORE-050.md) | Docs pass: README, contracts.md, events.md, rpc.md, Go doc completeness | 3 | Must-have | CORE-045 |
+| [CORE-051](tickets/CORE-051.md) | Release candidate core/v1.0.0-rc.1 | 2 | Must-have | CORE-047, CORE-048, CORE-050 |
 | [CORE-052](tickets/CORE-052.md) | Bug-bash buffer | 5 | Must-have | none |
-| [CORE-053](tickets/CORE-053.md) | DockerExecEnv reference implementation (spike) | 3 | Nice-to-have | CORE-024 |
-| [CORE-054](tickets/CORE-054.md) | Provider recorder: capture real provider streams into MockProvider scripts | 2 | Nice-to-have | CORE-008 |
+| [CORE-053](tickets/CORE-053.md) | Docker ExecEnv reference implementation (spike) | 3 | Nice-to-have | CORE-024 |
+| [CORE-054](tickets/CORE-054.md) | Provider recorder: capture real streams into MockProvider scripts | 2 | Nice-to-have | CORE-008 |
 | [CORE-055](tickets/CORE-055.md) | CLAUDE.md fallback for context files | 1 | Nice-to-have | CORE-044 |
 
 #### Tickets
 
-##### CORE-047: Coverage push: ≥90% on tools/ and agent/
+##### CORE-047: Coverage push: ≥ 90% on tool/..., internal/textedit, agent, event
 
 **Sprint:** 7 · **Points:** 3 · **Priority:** Must-have · **Area:** `testing` · **Depends on:** CORE-045
 
-Close coverage gaps found by the report; add tests for uncovered branches rather than excluding them.
+Close the gaps; add tests rather than exclusions.
 
 **Acceptance criteria**
 
-- [ ] Coverage thresholds enforced in CI: 90% lines and branches for `src/tools/**`, `src/agent/**`; 80% global
-- [ ] Any `/* v8 ignore */` has a comment justifying it; fewer than 10 in total
+- [ ] `covercheck` thresholds enforced in CI: 90% for the listed packages, 80% overall
+- [ ] Every exclusion justified in a comment
 
 ##### CORE-048: Cross-platform hardening
 
 **Sprint:** 7 · **Points:** 3 · **Priority:** Must-have · **Area:** `exec` · **Depends on:** CORE-040
 
-Fix platform issues found during the sprints and add regression tests.
+Fix platform issues found during the sprints, with regression tests.
 
 **Acceptance criteria**
 
-- [ ] Windows: long paths, UNC paths refused or handled, case-insensitive realpath comparison in tracker and outside-cwd checks
-- [ ] macOS: `/private/var` vs `/var` temp-dir realpath handled
+- [ ] Windows long paths, UNC paths, case-insensitive realpath in tracker and outside-CWD checks
+- [ ] macOS `/private/var` vs `/var` temp-dir realpath
 - [ ] No test skipped on any OS without a linked issue
 
 ##### CORE-049: Performance pass: large files, huge outputs, event throughput
 
 **Sprint:** 7 · **Points:** 3 · **Priority:** Should-have · **Area:** `perf` · **Depends on:** CORE-040
 
-Measure and fix hot spots. Record results in `docs/perf.md`.
+Go benchmarks + pprof; record results in `docs/perf.md`.
 
 **Acceptance criteria**
 
-- [ ] read of a 100 MB file with offset near the end streams lines (no full-file string) and completes < 1 s
-- [ ] 50k events/s through EventBus to 3 subscribers on CI hardware
-- [ ] Memory stays < 200 MB during the 1 M-line bash test
-- [ ] `docs/perf.md` with numbers and the scripts to reproduce
+- [ ] `read` near the end of a 100 MB file < 1 s without loading it whole
+- [ ] ≥ 50k events/s through the Bus to 3 subscribers (`BenchmarkBus`)
+- [ ] Memory < 200 MB during the 1M-line bash test
+- [ ] `docs/perf.md` with numbers and `go test -bench` commands
 
-##### CORE-050: Docs pass: README, contracts.md, events.md, rpc.md, TSDoc completeness
+##### CORE-050: Docs pass: README, contracts.md, events.md, rpc.md, Go doc completeness
 
 **Sprint:** 7 · **Points:** 3 · **Priority:** Must-have · **Area:** `docs` · **Depends on:** CORE-045
 
-Make the docs match the code. Add a TSDoc completeness check.
+Docs match code; examples are executable.
 
 **Acceptance criteria**
 
-- [ ] Script `npm run docs:check` fails if any exported symbol lacks TSDoc
-- [ ] Every example in docs is executed in a test (doc snippets extracted and type-checked)
-- [ ] README: quick start, architecture link, teammate integration guide
+- [ ] revive `exported` rule clean (every exported identifier documented)
+- [ ] Docs code snippets mirrored by `Example*` tests that compile and run
+- [ ] README: quick start, architecture link, teammate integration guide (incl. Bubble Tea via teabridge)
 
-##### CORE-051: Release candidate 1.0.0-rc.1
+##### CORE-051: Release candidate core/v1.0.0-rc.1
 
 **Sprint:** 7 · **Points:** 2 · **Priority:** Must-have · **Area:** `release` · **Depends on:** CORE-047, CORE-048, CORE-050
 
-Cut the RC that teammates pin to.
+Cut the RC teammates pin to.
 
 **Acceptance criteria**
 
-- [ ] `npm pack` contents reviewed (no tests/fixtures shipped except `./testing`)
-- [ ] `CHANGELOG.md` + `CONTRACTS_CHANGELOG.md` updated; `CONTRACT_VERSION` = 1.0.0
-- [ ] Each teammate confirms their integration runs against the RC
-- [ ] Tag `core-v1.0.0-rc.1`
+- [ ] `CHANGELOG.md` + `CONTRACTS_CHANGELOG.md` updated; `ContractVersion = "1.0.0"`
+- [ ] `go mod tidy` clean; `govulncheck ./...` clean
+- [ ] Each teammate confirms their integration builds against the RC
+- [ ] Tag `core/v1.0.0-rc.1`
 
 ##### CORE-052: Bug-bash buffer
 
 **Sprint:** 7 · **Points:** 5 · **Priority:** Must-have · **Area:** `release` · **Depends on:** none
 
-Reserved capacity for issues raised by teammates during integration. Unused points go to nice-to-haves.
+Reserved capacity for issues raised during integration. Unused points go to nice-to-haves.
 
 **Acceptance criteria**
 
-- [ ] All bugs labelled `integration` triaged; P0/P1 fixed or explicitly deferred with teammate sign-off
+- [ ] All `integration`-labelled bugs triaged; P0/P1 fixed or deferred with teammate sign-off
 
-##### CORE-053: DockerExecEnv reference implementation (spike)
+##### CORE-053: Docker ExecEnv reference implementation (spike)
 
 **Sprint:** 7 · **Points:** 3 · **Priority:** Nice-to-have · **Area:** `exec` · **Depends on:** CORE-024
 
-Prove the `ExecEnv` seam by running all tools inside a container via `docker exec`. Not shipped as stable.
+Prove the ExecEnv seam by running all tools inside a container via `docker exec`.
 
 **Acceptance criteria**
 
-- [ ] All tool unit suites pass against DockerExecEnv on Linux CI (optional job)
-- [ ] No tool code changed to make it work (proves the abstraction)
+- [ ] Tool test suites pass against it on Linux CI (optional job)
+- [ ] No tool code changed to make it work
 
-##### CORE-054: Provider recorder: capture real provider streams into MockProvider scripts
+##### CORE-054: Provider recorder: capture real streams into MockProvider scripts
 
 **Sprint:** 7 · **Points:** 2 · **Priority:** Nice-to-have · **Area:** `testing` · **Depends on:** CORE-008
 
-A wrapper `ModelProvider` that records events to a JSON script, so bugs found with real models become deterministic tests.
+A wrapping Provider that records events to a JSON script for deterministic regression tests.
 
 **Acceptance criteria**
 
-- [ ] `recordProvider(inner, path)` writes a script `MockProvider.fromFile` can replay
-- [ ] Secrets (API keys in metadata) never written
+- [ ] `larptest.Record(inner, path)` output replays with `LoadScript`
+- [ ] Request metadata secrets never written
 
 ##### CORE-055: CLAUDE.md fallback for context files
 
 **Sprint:** 7 · **Points:** 1 · **Priority:** Nice-to-have · **Area:** `context` · **Depends on:** CORE-044
 
-Load `CLAUDE.md` where no `AGENTS.md` exists in a directory, for repos that only have that file.
+Load `CLAUDE.md` where a directory has no `AGENTS.md`.
 
 **Acceptance criteria**
 
-- [ ] Option `contextFileNames` default `["AGENTS.md", "CLAUDE.md"]`, first match per directory wins
+- [ ] `Options.ContextFileNames` default `["AGENTS.md", "CLAUDE.md"]`; first match per directory wins
 
 #### Teammate touchpoints
 
 | Teammate | This sprint |
 |---|---|
-| All teammates | **I need:** an integration run against the RC by mid-sprint, with bugs filed under the `integration` label. |
+| All teammates | **I need:** an integration run against the RC by mid-sprint. File bugs with the `integration` label. |
 
 #### Definition of done
 
 - [ ] All committed tickets meet their acceptance criteria
-- [ ] `npm run check` and `npm test` green on Linux, macOS, Windows
-- [ ] Coverage thresholds enforced in CI
-- [ ] `npm run docs:check` passes
-- [ ] All teammates signed off on the RC
-- [ ] SPRINT_PLAN retro section written
+- [ ] `make check` and `make test` (`-race`) green on Linux, macOS, Windows
+- [ ] `covercheck` thresholds enforced
+- [ ] revive `exported` clean, `govulncheck` clean
+- [ ] All teammates signed off
+- [ ] Retro written in §8
 - [ ] Demo below runs from a clean checkout
 - [ ] `SPRINT_PLAN.md` §8 updated (done / slipped / re-estimates)
 
@@ -1218,16 +1236,15 @@ Load `CLAUDE.md` where no `AGENTS.md` exists in a directory, for repos that only
 
 | Risk | Mitigation |
 |---|---|
-| Integration bugs pile up in the final week | 5-point bug-bash buffer. Nice-to-haves are dropped first. |
-| Late breaking contract change requested | Policy: breaking changes after RC need agreement from every affected teammate, or wait until 1.1 |
+| Integration bugs pile up in the final week | 5-point buffer. Nice-to-haves are dropped first. |
+| Late breaking contract request | After the RC, breaking changes need every affected teammate's agreement, or they wait for 1.1. |
 
 #### Demo
 
 ```bash
-npm run check && npm run test:coverage
-npm run docs:check
-npm pack --workspace @larp/core --dry-run
-node examples/minimal.ts --scenario fix-bug
+make check && make cover
+govulncheck ./core/...
+go run ./core/examples/minimal -scenario fix-bug
 ```
 
 ---
@@ -1239,38 +1256,39 @@ Solid arrows mean "must finish first". Nodes are grouped by sprint.
 ```mermaid
 flowchart LR
   subgraph S0["Sprint 0: Setup and contracts"]
-    CORE001["CORE-001<br/>Monorepo scaffold"]
+    CORE001["CORE-001<br/>Go workspace scaffold"]
     CORE002["CORE-002<br/>Tooling"]
     CORE003["CORE-003<br/>CI"]
-    CORE004["CORE-004<br/>Contracts: JSON types, messages, c"]
-    CORE005["CORE-005<br/>Contracts: ModelProvider, ModelInf"]
-    CORE006["CORE-006<br/>Contracts: AgentEvent union + docs"]
+    CORE004["CORE-004<br/>Contracts: messages, sealed conten"]
+    CORE005["CORE-005<br/>Contracts: Provider, ModelInfo, Re"]
+    CORE006["CORE-006<br/>Contracts: Event union + docs/even"]
     CORE007["CORE-007<br/>Contracts: tools, ExecEnv, extensi"]
     CORE008["CORE-008<br/>MockProvider"]
     CORE009["CORE-009<br/>Contract freeze"]
   end
   subgraph S1["Sprint 1: Agent loop"]
-    CORE010["CORE-010<br/>EventBus"]
-    CORE011["CORE-011<br/>ToolRegistry"]
-    CORE012["CORE-012<br/>Tool argument validation"]
+    CORE010["CORE-010<br/>event.Bus"]
+    CORE011["CORE-011<br/>tool.Registry"]
+    CORE012["CORE-012<br/>Argument validation"]
     CORE013["CORE-013<br/>Stream assembler"]
     CORE014["CORE-014<br/>Agent loop"]
     CORE015["CORE-015<br/>Agent public API"]
-    CORE016["CORE-016<br/>examples/minimal.ts"]
+    CORE016["CORE-016<br/>examples/minimal"]
+    CORE056["CORE-056<br/>teabridge"]:::should
   end
   subgraph S2["Sprint 2: Execution environment, file tools, and parallel execution"]
-    CORE017["CORE-017<br/>LocalExecEnv"]
-    CORE018["CORE-018<br/>FileStateTracker"]
-    CORE019["CORE-019<br/>Truncation utilities"]
+    CORE017["CORE-017<br/>execenv.Local"]
+    CORE018["CORE-018<br/>FileTracker"]
+    CORE019["CORE-019<br/>Truncation helpers"]
     CORE020["CORE-020<br/>read tool"]
     CORE021["CORE-021<br/>write tool"]
     CORE022["CORE-022<br/>ls tool"]
-    CORE023["CORE-023<br/>Parallel tool execution with share"]
+    CORE023["CORE-023<br/>Parallel tool scheduler"]
   end
   subgraph S3["Sprint 3: Bash, abort, and steering"]
-    CORE024["CORE-024<br/>ExecEnv.exec + process-tree kill o"]
+    CORE024["CORE-024<br/>ExecEnv.Exec + process-tree kill"]
     CORE025["CORE-025<br/>bash tool"]
-    CORE026["CORE-026<br/>Abort semantics across the whole l"]
+    CORE026["CORE-026<br/>Cancellation semantics across the "]
     CORE027["CORE-027<br/>Abort test matrix at every loop st"]
     CORE028["CORE-028<br/>Steering queue"]
   end
@@ -1280,20 +1298,20 @@ flowchart LR
     CORE031["CORE-031<br/>edit tool"]
     CORE032["CORE-032<br/>grep tool"]
     CORE033["CORE-033<br/>find tool"]
-    CORE034["CORE-034<br/>runTask headless API"]
+    CORE034["CORE-034<br/>headless.RunTask"]
     CORE035["CORE-035<br/>Integration test"]
   end
   subgraph S5["Sprint 5: Sessions and RPC"]
     CORE036["CORE-036<br/>JSONL session store"]
     CORE037["CORE-037<br/>Session tree"]
     CORE038["CORE-038<br/>Agent ↔ session wiring"]
-    CORE039["CORE-039<br/>JSON-lines RPC server and larp-rpc"]
+    CORE039["CORE-039<br/>JSON-lines RPC server + larp-rpc b"]
     CORE040["CORE-040<br/>RPC conformance tests over a real "]
   end
   subgraph S6["Sprint 6: Context: compaction, system prompt, extensions"]
     CORE041["CORE-041<br/>Token estimation and context budge"]
-    CORE042["CORE-042<br/>Compaction hook + DigestCompactor "]
-    CORE043["CORE-043<br/>SummaryCompactor"]:::should
+    CORE042["CORE-042<br/>Compaction hook + Digest compactor"]
+    CORE043["CORE-043<br/>Summary compactor"]:::should
     CORE044["CORE-044<br/>System prompt builder + AGENTS.md "]
     CORE045["CORE-045<br/>Extension API"]
     CORE046["CORE-046<br/>docs/extensions.md + example exten"]:::should
@@ -1303,9 +1321,9 @@ flowchart LR
     CORE048["CORE-048<br/>Cross-platform hardening"]
     CORE049["CORE-049<br/>Performance pass"]:::should
     CORE050["CORE-050<br/>Docs pass"]
-    CORE051["CORE-051<br/>Release candidate 1.0.0-rc.1"]
+    CORE051["CORE-051<br/>Release candidate core/v1.0.0-rc.1"]
     CORE052["CORE-052<br/>Bug-bash buffer"]
-    CORE053["CORE-053<br/>DockerExecEnv reference implementa"]:::nice
+    CORE053["CORE-053<br/>Docker ExecEnv reference implement"]:::nice
     CORE054["CORE-054<br/>Provider recorder"]:::nice
     CORE055["CORE-055<br/>CLAUDE.md fallback for context fil"]:::nice
   end
@@ -1331,6 +1349,7 @@ flowchart LR
   CORE013 --> CORE014
   CORE014 --> CORE015
   CORE015 --> CORE016
+  CORE010 --> CORE056
   CORE007 --> CORE017
   CORE017 --> CORE018
   CORE001 --> CORE019
@@ -1396,16 +1415,18 @@ flowchart LR
   classDef nice stroke-dasharray: 2 2,opacity:0.7
 ```
 
-**Critical path** (49 points): CORE-001 → CORE-004 → CORE-005 → CORE-007 → CORE-011 → CORE-012 → CORE-014 → CORE-023 → CORE-026 → CORE-038 → CORE-039 → CORE-040 → CORE-048 → CORE-051
+**Critical path** (51 points): CORE-001 → CORE-004 → CORE-005 → CORE-007 → CORE-011 → CORE-012 → CORE-014 → CORE-023 → CORE-026 → CORE-038 → CORE-039 → CORE-040 → CORE-048 → CORE-051
 
 ## 4. Contract-change policy
 
-The teammate-facing contracts are everything exported from `@larp/core/contracts`, plus the event semantics in
+The teammate-facing contracts are everything exported from the `contract` package, plus the event semantics in
 `docs/events.md`, the RPC protocol in `docs/rpc.md`, and the session file format. They freeze at `0.1.0` at the end of
 Sprint 0.
 
-**Versioning.** `@larp/core` uses semver, and `CONTRACT_VERSION` is exported and sent in `agent_start` and the RPC
-`ready` line, so a mismatch is visible at runtime.
+**Versioning.** The `core` module uses semver via Go submodule tags (`core/vX.Y.Z`). `contract.ContractVersion` is
+sent in `agent_start` and the RPC `ready` line, so a mismatch is visible at runtime. Go's import-compatibility rule
+applies after 1.0: a major bump changes the module path to `…/core/v2`, so post-1.0 breaking changes are strongly
+discouraged.
 
 | Change | Examples | Version bump (pre-1.0 / post-1.0) | Process |
 |---|---|---|---|
@@ -1420,7 +1441,7 @@ Sprint 0.
 2. Every affected teammate approves on the issue. Silence for 2 working days counts as approval only for teammates not
    listed as affected.
 3. Land it with a **one-sprint deprecation window** where possible: the old and new shapes coexist (e.g. both fields
-   emitted), the old one is marked `@deprecated` in TSDoc, and it is removed in the next sprint's release.
+   emitted), the old one is marked with a `// Deprecated:` doc comment (staticcheck flags its use), and it is removed in the next sprint's release.
 4. Every merge to `contracts/` requires a `CONTRACTS_CHANGELOG.md` entry (CI check: a diff under
    `src/contracts/` without a changelog diff fails).
 5. Announce in the team channel with the changelog entry and the version.
@@ -1432,50 +1453,51 @@ teammate's agreement.
 
 | When (end of) | Teammate | What they can do for real |
 |---|---|---|
-| Sprint 0 | All | Code against frozen contracts. Model selector implements `ModelProvider`. TUI/web UI render **recorded fixture streams**. Caching designs against `CacheHint`. |
-| Sprint 1 | TUI | Render **live events** from `Agent` + `MockProvider` |
-| Sprint 1 | Caching | Use `transformContext` and verify hints reach the provider via `MockProvider.requests` |
-| Sprint 1 | Model selector | Run their real provider through `Agent` (text + tool calls) |
+| Sprint 0 | All | Code against frozen contracts. Model selector implements `contract.Provider`. TUI/web UI render **recorded fixture streams**. Caching designs against `CacheHint`. |
+| Sprint 1 | TUI | Render **live events in Bubble Tea** via `teabridge` + `MockProvider` |
+| Sprint 1 | Caching | Use `Options.TransformContext` and verify hints via `MockProvider.Requests()` |
+| Sprint 1 | Model selector | Run their real provider through `agent.Agent` (text + tool calls) |
 | Sprint 2 | TUI / Web UI | Render real file-tool results and parallel tool calls |
 | Sprint 3 | TUI / Web UI | Live bash output, abort (Esc), steering (type while running) |
-| **Sprint 4** | **Benchmarking** | **Call `runTask`** with all 7 tools on real repos |
-| **Sprint 5** | **Web UI** | **Drive the engine over the JSON-lines RPC** (`larp-rpc`) |
-| Sprint 5 | TUI | Session list, resume, branch/fork |
+| **Sprint 4** | **Benchmarking** | **Call `headless.RunTask`** with all 7 tools on real repos |
+| **Sprint 5** | **Web UI** | **Drive the engine over the JSON-lines RPC** (`larp-rpc`, any client language) |
+| Sprint 5 | TUI | Session picker (Bubbles `list`), resume, branch/fork |
 | Sprint 6 | Caching | Ship as an `Extension`; validate against compaction |
 | Sprint 6 | All | Extensions API stable (e.g. sandboxed bash override) |
-| Sprint 7 | All | Pin `1.0.0-rc.1` |
+| Sprint 7 | All | Pin `core/v1.0.0-rc.1` |
 
 ## 6. Project risk register
 
 | # | Risk | Likelihood | Impact | Mitigation | Owner / trigger |
 |---|---|---|---|---|---|
 | R1 | **Edit tool correctness**: EOL/BOM/trailing-newline or multi-edit bugs silently corrupt user files | Medium | High | Pure edit engine. Property-based round trips. Byte-exact fixtures. All-or-nothing apply. Stale-write check. Never apply fuzzy matches. | Core. Any corruption bug is P0. |
-| R2 | **Process-tree killing on Windows**: orphans, hangs, `taskkill` races | High | High | Day-1 spike in Sprint 3. Grandchild-liveness tests on Windows CI. Settle on parent exit + drain timeout. Fall back to `cmd.exe`. | Core. Flaky Windows test 2× = stop and investigate. |
+| R2 | **Process-tree killing on Windows**: orphans, hangs, handle inheritance | High | High | Day-1 spike in Sprint 3. Grandchild-liveness tests on Windows CI. Job Objects with `KILL_ON_JOB_CLOSE` (kernel-enforced) instead of `taskkill`. `cmd.WaitDelay` against pipe hangs. | Core. Flaky Windows test 2× = stop and investigate. |
 | R3 | **Context-limit handling**: estimates wrong, overflow mid-task, compaction breaks tool pairs or cache prefix | Medium | High | Real usage over estimates. Conservative reserve. Compact + retry on `context_overflow`. Property test on cut points. Coordinate with caching. | Core + caching |
 | R4 | **Contract churn** after freeze blocks or breaks five teammates | Medium | High | Early review (Sprint 0 days 2–4). Additive-first design. `CONTRACT_VERSION` handshake. RFC + deprecation window. | Core |
 | R5 | **Abort races** leave orphaned tool calls or a wedged agent | Medium | High | One controller per run. Check after every await. `assertConsistent` everywhere. Stage-by-stage matrix. | Core |
-| R6 | **ripgrep vs JS fallback divergence** | Medium | Medium | One shared suite through both backends. CI legs with and without `rg`. | Core |
+| R6 | **ripgrep vs Go fallback divergence** (RE2 vs Rust regex, gitignore edge cases) | Medium | Medium | One shared suite through both backends. CI legs with and without `rg`. | Core |
 | R7 | **Event volume** overwhelms web UI socket or slow consumers | Low | Medium | Bash update coalescing. Per-consumer buffers. Throughput benchmark (CORE-049). | Core + web UI |
 | R8 | **Non-JSON-safe data** in `details` (Errors, Buffers, undefined) breaks the web UI | Medium | Medium | `JsonValue` typing on `details`. Dev-mode round-trip assertion on every event. | Core |
 | R9 | **Scope creep** from teammates (MCP, sub-agents, skills…) | High | Medium | Non-goals list. Requests go to the backlog or become extensions. | Core |
 | R10 | **Flaky timing tests** on CI | Medium | Medium | Latches and injectable clocks instead of sleeps. Weekly 20× repeat job. | Core |
-| R11 | **Dependency risk** (supply chain, size) | Low | Medium | Four small runtime deps, all justified. Lockfile. `npm audit` in CI. | Core |
-| R12 | **Node type-stripping limits** for examples (no enums, param properties) | Low | Low | `erasableSyntaxOnly` in tsconfig catches it at typecheck. | Core |
+| R11 | **Dependency risk** (supply chain, size) | Low | Medium | Small, justified deps (see DECISIONS). `go.sum` pinned. `govulncheck` in CI. | Core |
+| R12 | **Go toolchain drift**: Bubble Tea v2 needs Go ≥ 1.26, and dev machines may have older Go | Medium | Low | `go 1.26.0` in go.mod plus `GOTOOLCHAIN=auto` downloads it. CI tests minimum and stable. | Core |
+| R13 | **Goroutine leaks** from abandoned streams, subscribers or exec pipes | Medium | Medium | Every goroutine owned by a ctx. goleak in every package's `TestMain`. | Core |
 
 ## 7. Velocity assumptions and scope cuts
 
-- **Planned velocity: 23 points/sprint**, for one developer working with Claude. Sprint 0 is planned at 27 on
-  purpose: contracts unblock five people. If it runs over, CORE-003 (CI) may finish on Sprint 1 day 1. The contract
-  tickets may not slip.
+- **Planned velocity: 24 points/sprint**, for one developer working with Claude. Sprint 0 is planned at 30 on
+  purpose: contracts unblock five people, and Go sealed-union JSON codecs are real work. If it runs over, CI hardening
+  and then CORE-008 (MockProvider) spill into Sprint 1 days 1–2. The contract tickets (004–007) may not slip.
 - After Sprint 1, velocity is re-measured. If actual < 20, apply cuts in the order below before moving any must-have.
 - Each sprint keeps ~10% slack inside the estimates. Sprint 7 has an explicit 5-point bug buffer.
 
 **Cut order (first to go → last)**
 
-1. Nice-to-have: CORE-055 (CLAUDE.md fallback), CORE-054 (provider recorder), CORE-053 (DockerExecEnv spike)
-2. Should-have: CORE-049 (perf pass → only measure, don't optimize), CORE-046 (extension examples → docs only),
+1. Nice-to-have: CORE-055 (CLAUDE.md fallback), CORE-054 (provider recorder), CORE-053 (Docker ExecEnv spike)
+2. Should-have: CORE-056 (teabridge → TUI teammate writes the 20-line bridge themselves), CORE-049 (perf pass → only measure, don't optimize), CORE-046 (extension examples → docs only),
    CORE-043 (SummaryCompactor → digest only), follow-up queue part of CORE-028
-3. Reduce must-have scope without dropping a ticket: CORE-030 hints → whitespace-only. CORE-032/033 JS fallback →
+3. Reduce must-have scope without dropping a ticket: CORE-030 hints → whitespace-only. CORE-032/033 Go fallback →
    files only, no nested `.gitignore` negation. CORE-040 → no 10k-event volume test.
 4. Only then move a must-have ticket to a later sprint, and announce any milestone in §5 that moves.
 
@@ -1486,8 +1508,8 @@ of EOL/BOM, cross-platform CI.
 
 | Priority | Tickets | Points |
 |---|---|---|
-| Must-have | 49 | 171 |
-| Should-have | 3 | 8 |
+| Must-have | 49 | 175 |
+| Should-have | 4 | 10 |
 | Nice-to-have | 3 | 6 |
 
 ## 8. Progress log
@@ -1496,4 +1518,4 @@ Updated at the end of each sprint: done, slipped, re-estimates, velocity.
 
 | Sprint | Planned | Done | Slipped | Notes |
 |---|---|---|---|---|
-| 0 | 27 | – | – | not started |
+| 0 | 30 | – | – | in progress |

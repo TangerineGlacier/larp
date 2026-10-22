@@ -1,18 +1,18 @@
-# CORE-018: FileStateTracker: stale-write protection
+# CORE-018: FileTracker: stale-write protection
 
 Labels: `core`, `area:exec`, `sprint-2`, `must-have`, `points:3`
 
 ## Description
 
-Track `{mtimeMs, size, sha256}` per real path when the agent reads or writes a file; refuse writes/edits to files that changed on disk since.
+Track `{ModTime, Size, SHA-256}` per real path on read and write; refuse writes/edits to files that changed on disk since.
 
 ## Acceptance criteria
 
-- [ ] `recordRead(path, bytes, stat)`, `recordWrite(path, bytes, stat)`, `check(path) → ok | {stale, reason} | {neverRead}`
-- [ ] mtime/size change with identical content (e.g. `touch`) is NOT stale (hash compared)
-- [ ] Keyed by realpath: access via symlink and via target share one record
-- [ ] Error message to model names the file and says to re-read it
-- [ ] One tracker per Agent/session; `runTask` gets a fresh one
+- [ ] `RecordRead`, `RecordWrite`, `Check(path) → OK | Stale(reason) | NeverRead`
+- [ ] Touch-only changes (same content) are not stale
+- [ ] Keyed by realpath; symlink and target share a record; case-insensitive on Windows/macOS where the FS is
+- [ ] Model-facing message names the file and says to re-read it
+- [ ] Safe for concurrent use (`-race`)
 
 ## Details
 
@@ -26,7 +26,7 @@ Track `{mtimeMs, size, sha256}` per real path when the agent reads or writes a f
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-018:`

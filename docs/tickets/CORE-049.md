@@ -4,14 +4,14 @@ Labels: `core`, `area:perf`, `sprint-7`, `should-have`, `points:3`
 
 ## Description
 
-Measure and fix hot spots. Record results in `docs/perf.md`.
+Go benchmarks + pprof; record results in `docs/perf.md`.
 
 ## Acceptance criteria
 
-- [ ] read of a 100 MB file with offset near the end streams lines (no full-file string) and completes < 1 s
-- [ ] 50k events/s through EventBus to 3 subscribers on CI hardware
-- [ ] Memory stays < 200 MB during the 1 M-line bash test
-- [ ] `docs/perf.md` with numbers and the scripts to reproduce
+- [ ] `read` near the end of a 100 MB file < 1 s without loading it whole
+- [ ] ≥ 50k events/s through the Bus to 3 subscribers (`BenchmarkBus`)
+- [ ] Memory < 200 MB during the 1M-line bash test
+- [ ] `docs/perf.md` with numbers and `go test -bench` commands
 
 ## Details
 
@@ -25,7 +25,7 @@ Measure and fix hot spots. Record results in `docs/perf.md`.
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-049:`

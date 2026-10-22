@@ -1,21 +1,21 @@
-# CORE-023: Parallel tool execution with shared/keyed/exclusive scheduling
+# CORE-023: Parallel tool scheduler: shared / keyed / exclusive
 
 Labels: `core`, `area:agent`, `sprint-2`, `must-have`, `points:5`
 
 ## Description
 
-Replace sequential execution with the scheduler in ARCHITECTURE §5.2: prepare in source order, run concurrently where safe, emit results in source order.
+Replace sequential execution with the scheduler in ARCHITECTURE §5.2: prepare in source order, run goroutines where safe, emit results in source order.
 
 ## Acceptance criteria
 
-- [ ] Prepare phase (validate + `beforeToolCall` + resolve concurrency) runs sequentially in source order
-- [ ] shared∥shared run concurrently (test with timing-independent latches, not sleeps)
-- [ ] keyed calls with the same key serialize; different keys run concurrently
-- [ ] exclusive waits for all earlier calls and blocks later ones
-- [ ] Tool-result messages appended and emitted in source order regardless of completion order
-- [ ] `tool_execution_end` emitted in completion order (documented)
-- [ ] One tool throwing does not affect siblings
-- [ ] Tool default when `concurrency` omitted: exclusive
+- [ ] Prepare phase (validate + BeforeToolCall + Concurrency) sequential in source order
+- [ ] shared∥shared concurrent (latch-based test, no sleeps)
+- [ ] keyed: same key serialized, different keys concurrent
+- [ ] exclusive is a barrier
+- [ ] Tool-result messages in source order; `ToolExecutionEnd` in completion order (documented)
+- [ ] One tool panicking does not affect siblings
+- [ ] Default for tools without a declared mode: exclusive
+- [ ] `go test -race -count=50` clean on the scheduler package
 
 ## Details
 
@@ -29,7 +29,7 @@ Replace sequential execution with the scheduler in ARCHITECTURE §5.2: prepare i
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-023:`

@@ -1,18 +1,19 @@
-# CORE-001: Monorepo scaffold: npm workspaces, packages/core, strict TS, ESM build
+# CORE-001: Go workspace scaffold: go.work, core module, package skeleton
 
 Labels: `core`, `area:infra`, `sprint-0`, `must-have`, `points:2`
 
 ## Description
 
-Create the npm-workspaces root and the `@larp/core` package. TypeScript in strict mode, ESM, `NodeNext` module resolution, `erasableSyntaxOnly` (so examples run under Node's built-in type stripping), build to `dist/` with declarations. Set up the `exports` map for `.`, `./contracts` and `./testing`.
+Create the Go workspace and the `core` module with every package from ARCHITECTURE §2 as a compiling skeleton (a `doc.go` with a package doc comment). Wire `examples/minimal` and `cmd/larp-rpc` as buildable `main` packages that use Charm (Lip Gloss, Fang) from day one.
 
 ## Acceptance criteria
 
-- [ ] Root `package.json` has `"workspaces": ["packages/*"]`, `"type": "module"`, `engines.node >= 22.18`
-- [ ] `tsconfig.base.json` has `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `verbatimModuleSyntax`, `erasableSyntaxOnly`
-- [ ] `npm run build` emits `packages/core/dist/**/*.js` and `.d.ts`
-- [ ] `exports` resolves `@larp/core`, `@larp/core/contracts`, `@larp/core/testing` from a scratch consumer package
-- [ ] `.gitignore`, `.nvmrc` (22), `.editorconfig` committed
+- [ ] `go.work` at the repo root with `use ./core`; `core/go.mod` module `github.com/sreevatsansridhar/larp/core`, `go 1.26.0`
+- [ ] Every package in ARCHITECTURE §2 exists with a `doc.go` package comment; `go build ./...` and `go vet ./...` pass
+- [ ] `contract.ContractVersion` constant exists (`0.0.0` until CORE-009)
+- [ ] `go run ./examples/minimal` prints a Lip Gloss-styled banner with the contract version; `go run ./cmd/larp-rpc --help` renders via Fang
+- [ ] Engine packages import no `charm.land/...` module (checked with `go list -deps`)
+- [ ] `.gitignore`, `.gitattributes` (LF; byte-exact `testdata/`), `.editorconfig`, `Makefile` with `build`/`run-example` targets committed
 
 ## Details
 
@@ -26,7 +27,7 @@ Create the npm-workspaces root and the `@larp/core` package. TypeScript in stric
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-001:`

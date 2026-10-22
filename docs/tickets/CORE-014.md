@@ -4,17 +4,17 @@ Labels: `core`, `area:agent`, `sprint-1`, `must-have`, `points:5`
 
 ## Description
 
-The core loop (ARCHITECTURE §5.1, §5.5) with sequential tool execution: send context, stream, run tool calls, append results, repeat until no tool calls or `maxTurns`.
+The loop (ARCHITECTURE §5.1, §5.5) with sequential tool execution.
 
 ## Acceptance criteria
 
-- [ ] Event order per turn matches ARCHITECTURE §3.3 rule 2 (golden test)
-- [ ] Unknown tool, invalid args, tool throws, tool returns `isError` → model sees an `isError` tool result; run continues
-- [ ] Thrown tool errors: message to model, stack in `details.stack`
-- [ ] `maxTurns` reached → pending tool calls of last turn still get results, then `agent_end{reason:max_turns}`
-- [ ] Provider `error` → assistant message with `stopReason: error` appended, `error` event (fatal), `agent_end{reason:error}`
-- [ ] `max_tokens` with an incomplete tool call → error result explaining truncation
-- [ ] `agent_end.finalMessage` is the last assistant message; `usage` is cumulative
+- [ ] Per-turn event order matches ARCHITECTURE §3.3 rule 2 (golden test)
+- [ ] Unknown tool, invalid args, tool returns error, tool panics, `IsError` result → model sees an `IsError` tool result; run continues
+- [ ] Panics recovered; stack in `Details`, not in model content
+- [ ] `MaxTurns` reached → last turn's tool calls still get results → `AgentEnd{max_turns}`
+- [ ] Provider error → assistant message `StopReason: error`, fatal `ErrorEvent`, `AgentEnd{error}`
+- [ ] `max_tokens` with an incomplete tool call → explanatory error result
+- [ ] `AgentEnd.FinalMessage` = last assistant message; `Usage` cumulative
 
 ## Details
 
@@ -28,7 +28,7 @@ The core loop (ARCHITECTURE §5.1, §5.5) with sequential tool execution: send c
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-014:`

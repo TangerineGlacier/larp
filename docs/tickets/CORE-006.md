@@ -1,18 +1,18 @@
-# CORE-006: Contracts: AgentEvent union + docs/events.md
+# CORE-006: Contracts: Event union + docs/events.md + fixture streams
 
 Labels: `core`, `area:contracts`, `sprint-0`, `must-have`, `points:3`
 
 ## Description
 
-Define every engine event (ARCHITECTURE §3.3) with the shared `{seq, ts, runId}` base, ordering guarantees, and ship recorded fixture streams so UI teammates can build before the loop exists.
+Define every engine event (ARCHITECTURE §3.3) with `EventMeta{Seq, TS, RunID}`, the ordering guarantees, and recorded fixture streams so the TUI and web UI can build before the loop exists.
 
 ## Acceptance criteria
 
-- [ ] `AgentEvent` discriminated union with all event types from ARCHITECTURE §3.3; `AgentEventType` and `EventOf<T>` helper types exported
-- [ ] `docs/events.md` documents every event: when it fires, fields, an example JSON payload, and the ordering guarantees (§3.3 list)
-- [ ] `test/fixtures/events/` contains hand-written JSONL streams: simple text reply, parallel tools, bash streaming, abort mid-tool, provider error; exported via `@larp/core/testing` as `fixtureStreams`
-- [ ] Type test: `AgentEvent` assignable to `JsonValue`
-- [ ] TUI and web-UI teammates have reviewed `events.md` (blocking for freeze)
+- [ ] `Event` sealed interface + one struct per event type; `EventType` constants; `UnmarshalEvent`
+- [ ] `docs/events.md`: every event with when it fires, fields, example JSON, and the §3.3 ordering rules
+- [ ] `larptest/testdata/streams/*.jsonl` (embedded with `go:embed`): text reply, parallel tools, bash streaming, abort mid-tool, provider error; `larptest.FixtureStream(name) []contract.Event`
+- [ ] Round-trip test over all fixture events
+- [ ] TUI and web-UI teammates reviewed `events.md` (blocking for freeze)
 
 ## Details
 
@@ -26,7 +26,7 @@ Define every engine event (ARCHITECTURE §3.3) with the shared `{seq, ts, runId}
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-006:`

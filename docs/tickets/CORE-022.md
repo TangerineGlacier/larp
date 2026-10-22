@@ -8,11 +8,11 @@ Implements `ls` per ARCHITECTURE §6.
 
 ## Acceptance criteria
 
-- [ ] Lists entries with type marker (`/` for dirs, `@` for symlinks) and human size for files
-- [ ] Dirs first, then case-insensitive alphabetical; dotfiles hidden unless `all: true`
-- [ ] Cap 500 entries with a `[N more entries]` note
-- [ ] Missing path / file path → helpful isError
-- [ ] `details.entries: {name, type, size}[]`; concurrency `shared`
+- [ ] Type marker (`/` dir, `@` symlink) and human size
+- [ ] Dirs first, then case-insensitive alphabetical; dotfiles hidden unless `all`
+- [ ] Cap 500 with `[N more entries]`
+- [ ] Missing path / file path → helpful `IsError`
+- [ ] `Details.entries`; concurrency `shared`
 
 ## Details
 
@@ -26,7 +26,7 @@ Implements `ls` per ARCHITECTURE §6.
 ## Definition of done
 
 - [ ] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `npm run check` and `npm test` green on CI (Linux, macOS, Windows)
-- [ ] Public types and functions have TSDoc
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
 - [ ] Commit message starts with `CORE-022:`
