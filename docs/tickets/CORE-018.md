@@ -8,7 +8,7 @@ Track `{ModTime, Size, SHA-256}` per real path on read and write; refuse writes/
 
 ## Acceptance criteria
 
-- [ ] `RecordRead`, `RecordWrite`, `Check(path) → OK | Stale(reason) | NeverRead`
+- [ ] `Record(path, stat, digest)`, `Check(ctx, env, path) → unchanged | stale(reason) | never_read | missing`, `Forget` (contract changed in CORE-007, D-034)
 - [ ] Touch-only changes (same content) are not stale
 - [ ] Keyed by realpath; symlink and target share a record; case-insensitive on Windows/macOS where the FS is
 - [ ] Model-facing message names the file and says to re-read it

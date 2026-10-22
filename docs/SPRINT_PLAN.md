@@ -430,7 +430,7 @@ Track `{ModTime, Size, SHA-256}` per real path on read and write; refuse writes/
 
 **Acceptance criteria**
 
-- [ ] `RecordRead`, `RecordWrite`, `Check(path) → OK | Stale(reason) | NeverRead`
+- [ ] `Record(path, stat, digest)`, `Check(ctx, env, path) → unchanged | stale(reason) | never_read | missing`, `Forget` (contract changed in CORE-007, D-034)
 - [ ] Touch-only changes (same content) are not stale
 - [ ] Keyed by realpath; symlink and target share a record; case-insensitive on Windows/macOS where the FS is
 - [ ] Model-facing message names the file and says to re-read it
@@ -1518,4 +1518,28 @@ Updated at the end of each sprint: done, slipped, re-estimates, velocity.
 
 | Sprint | Planned | Done | Slipped | Notes |
 |---|---|---|---|---|
-| 0 | 30 | – | – | in progress |
+| 0 | 30 | 30 (CORE-001…009) | none in code; external items pending (below) | Demo green. Velocity on target. |
+| 1 | 25 | – | – | in progress |
+
+### Sprint 0 review (2026-10-22)
+
+**Done:** all 9 tickets. 4 packages have tests. Coverage: contract 99.2%, larptest 99.2%, archtest 90.4%,
+covercheck 88.9%.
+
+**Pending (not doable from the repo alone):**
+- CI has not run on GitHub yet (no remote). The workflow passes actionlint.
+- Teammate sign-offs on the contracts.
+- Module path confirmation (D-002), which blocks the `core/v0.1.0` tag.
+
+**Changes vs. plan:**
+- golangci-lint is pinned in a `tools/` module outside `go.work` (D-027).
+- Layer table corrected: `agent` sits above `session`/`prompt`/`compaction`/`extension` (D-026).
+- Provider events are named `Stream*` (D-031).
+- `ExecEnv` gained `OpenFile` and a streaming `CreateTemp`, and `ToolContext` gained `Model` (D-033).
+- `FileTracker` uses a single digest-based `Record` instead of `RecordRead`/`RecordWrite` (D-034). CORE-018's
+  criteria now read "Record/Check/Forget".
+- Two event-ordering rules pinned down: user messages come inside the turn, and every tool call gets exactly one
+  `tool_execution_start` and one `tool_execution_end`.
+- Added `larptest.CheckEventOrder` and doc-example tests (not in the plan; they make later golden tests cheaper).
+
+**Re-estimates:** no change for Sprints 1–7.
