@@ -177,7 +177,7 @@ func TestDecodeErrors(t *testing.T) {
 		{"args not object", `{"role":"assistant","id":"x","timestamp":1,"content":[{"type":"tool_call","id":"c","name":"n","args":[1]}],"provider":"p","model":"m","stopReason":"tool_use"}`, "args must be a JSON object"},
 		{"wrong field type", `{"role":"user","id":7,"timestamp":1,"content":[]}`, "user message"},
 		{"content not array", `{"role":"assistant","id":"x","timestamp":1,"content":{},"provider":"p","model":"m","stopReason":"end_turn"}`, "assistant message"},
-		{"bad block field", `{"role":"user","id":"x","timestamp":1,"content":[{"type":"text","text":5}]}`, `content block "text"`},
+		{"bad block field", `{"role":"user","id":"x","timestamp":1,"content":[{"type":"text","text":5}]}`, "content.text"},
 		{"tool result bad field", `{"role":"tool_result","id":"x","timestamp":1,"toolCallId":3}`, "tool_result message"},
 	}
 	for _, tt := range tests {
@@ -291,6 +291,36 @@ func FuzzMessageRoundTrip(f *testing.F) {
 		}
 		if !bytes.Equal(first, second) {
 			t.Fatalf("encoding not stable\n1: %s\n2: %s", first, second)
+		}
+	})
+}
+
+// FuzzFastAndSlowDecodersAgree: the single-pass decoder must accept exactly what the typed
+// decoder accepts and produce the same message.
+func FuzzFastAndSlowDecodersAgree(f *testing.F) {
+	files, _ := filepath.Glob("testdata/messages/*.json")
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			f.Fatal(err)
+		}
+		f.Add(data)
+	}
+	f.Add([]byte(`{"role":"user","content":[{"type":"tool_call","id":"x"}]}`))
+	f.Add([]byte(`{"role":"assistant","content":[{"type":"tool_call","args":[1]}]}`))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		fast, fastErr := UnmarshalMessage(data)
+		slow, slowErr := unmarshalMessageSlow(data)
+		if (fastErr == nil) != (slowErr == nil) {
+			t.Fatalf("decoders disagree on %q: fast err %v, slow err %v", data, fastErr, slowErr)
+		}
+		if fastErr != nil {
+			return
+		}
+		a, _ := json.Marshal(fast)
+		b, _ := json.Marshal(slow)
+		if !bytes.Equal(a, b) {
+			t.Fatalf("decoders produced different messages for %q:\n%s\n%s", data, a, b)
 		}
 	})
 }

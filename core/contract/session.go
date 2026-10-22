@@ -186,8 +186,19 @@ func (e UnknownEntry) MarshalJSON() ([]byte, error) {
 	return e.Raw, nil
 }
 
-// UnmarshalJSON decodes the message with UnmarshalMessage.
+// UnmarshalJSON decodes the message in one pass (falling back to UnmarshalMessage for a
+// precise error).
 func (e *MessageEntry) UnmarshalJSON(data []byte) error {
+	var fast struct {
+		EntryBase
+		Message *wireMessage `json:"message"`
+	}
+	if err := json.Unmarshal(data, &fast); err == nil {
+		if msg, err := fast.Message.message(); err == nil {
+			e.EntryBase, e.Message = fast.EntryBase, msg
+			return nil
+		}
+	}
 	var raw struct {
 		EntryBase
 		Message json.RawMessage `json:"message"`

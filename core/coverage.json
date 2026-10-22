@@ -13,6 +13,7 @@
     "github.com/sreevatsansridhar/larp/core/execenv": 90,
     "github.com/sreevatsansridhar/larp/core/internal/textedit": 90,
     "github.com/sreevatsansridhar/larp/core/internal/ignore": 90,
-    "github.com/sreevatsansridhar/larp/core/headless": 90
+    "github.com/sreevatsansridhar/larp/core/headless": 90,
+    "github.com/sreevatsansridhar/larp/core/session": 88
   }
 }

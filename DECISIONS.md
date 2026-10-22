@@ -237,6 +237,22 @@ stay ignored whatever glob the model uses. A glob without `/` matches file names
 paths relative to the search root, and globs don't apply when the path is a single file. The shared tests run
 against both backends on macOS and on Linux (with and without ripgrep).
 
+### D-044 Session storage details (CORE-036/037)
+- **One file per session:** `$LARP_HOME/sessions/<cwd-slug>/<UTC time>_<id>.jsonl`, mode 0600 (sessions can hold
+  secrets).
+- **Appends:** each entry is one line written in a single write, opening and appending per entry, so no file handle
+  is held.
+- **Reading:** a torn last line is skipped with a warning and the file is repaired, so the next append starts on a
+  fresh line. Corrupt middle lines are skipped with a warning. Files from a newer format version are refused, not
+  misread.
+- **Branch and fork:** `BranchFrom` appends a `branch` entry whose parent is the branch point. `Fork` copies the path
+  into a new file and keeps the entry IDs. Both refuse points that would leave tool calls without results.
+- **Listing:** one cheap pass per file. Only user-message and metadata lines are decoded, and `UpdatedAt` comes from
+  the file's modification time.
+- **Speed:** messages and blocks are decoded in one pass into wide structs. Malformed input falls back to the typed
+  decoders, so error messages stay precise. A differential fuzz test keeps the two decoders in agreement. Opening a
+  ~50 MB session dropped from 3.1 s to under 2 s.
+
 ## Dependencies
 
 | Module | Used in | Justification |

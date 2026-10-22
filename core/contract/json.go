@@ -7,24 +7,45 @@ import (
 	"fmt"
 )
 
-// peekString returns the string value of a top-level field of a JSON object.
+// peekString returns the string value of a top-level field ("type" or "role") of a JSON
+// object. It decodes into a one-field struct, so large sibling values are skipped rather
+// than copied (this matters for big session files).
 func peekString(data []byte, field string) (string, error) {
-	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(data, &obj); err != nil {
+	var (
+		v   *string
+		err error
+	)
+	switch field {
+	case "type":
+		var probe struct {
+			V *string `json:"type"`
+		}
+		err, v = json.Unmarshal(data, &probe), probe.V
+	case "role":
+		var probe struct {
+			V *string `json:"role"`
+		}
+		err, v = json.Unmarshal(data, &probe), probe.V
+	default:
+		return "", fmt.Errorf("peekString: unsupported field %q", field)
+	}
+	if err != nil {
+		var te *json.UnmarshalTypeError
+		if errors.As(err, &te) && te.Field == field {
+			return "", fmt.Errorf("%q field must be a string", field)
+		}
+		if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+			return "", errors.New("not a JSON object")
+		}
 		return "", err
 	}
-	if obj == nil {
-		return "", errors.New("not a JSON object")
-	}
-	raw, ok := obj[field]
-	if !ok {
+	if v == nil {
+		if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+			return "", errors.New("not a JSON object")
+		}
 		return "", fmt.Errorf("missing %q field", field)
 	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err != nil {
-		return "", fmt.Errorf("%q field must be a string", field)
-	}
-	return s, nil
+	return *v, nil
 }
 
 // isJSONObject reports whether raw is a JSON object (after leading whitespace).

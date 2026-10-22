@@ -2,6 +2,7 @@ package contract
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -190,22 +191,65 @@ func (bs Blocks) MarshalJSON() ([]byte, error) {
 	return json.Marshal([]Block(bs))
 }
 
-// UnmarshalJSON decodes each element with UnmarshalBlock.
+// wireBlock has the fields of every block kind. Decoding a whole array into it at once
+// avoids copying and re-parsing each element (large session files depend on this).
+type wireBlock struct {
+	Type      *string         `json:"type"`
+	Text      string          `json:"text"`
+	MimeType  string          `json:"mimeType"`
+	Data      string          `json:"data"`
+	Thinking  string          `json:"thinking"`
+	Signature string          `json:"signature"`
+	Redacted  bool            `json:"redacted"`
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	Args      json.RawMessage `json:"args"`
+	ArgsError string          `json:"argsError"`
+	Cache     *CacheHint      `json:"cacheHint"`
+}
+
+// UnmarshalJSON decodes the blocks, checking each "type" like UnmarshalBlock.
 func (bs *Blocks) UnmarshalJSON(data []byte) error {
-	var raws []json.RawMessage
-	if err := json.Unmarshal(data, &raws); err != nil {
+	var wire []*wireBlock
+	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
 	}
-	out := make(Blocks, 0, len(raws))
-	for i, raw := range raws {
-		b, err := UnmarshalBlock(raw)
+	out := make(Blocks, 0, len(wire))
+	for i, w := range wire {
+		b, err := w.block()
 		if err != nil {
-			return fmt.Errorf("[%d]: %w", i, err)
+			return fmt.Errorf("[%d]: content block: %w", i, err)
 		}
 		out = append(out, b)
 	}
 	*bs = out
 	return nil
+}
+
+func (w *wireBlock) block() (Block, error) {
+	if w == nil {
+		return nil, errors.New("not a JSON object")
+	}
+	if w.Type == nil {
+		return nil, errors.New(`missing "type" field`)
+	}
+	switch BlockType(*w.Type) {
+	case BlockText:
+		return &TextBlock{Text: w.Text, Cache: w.Cache}, nil
+	case BlockImage:
+		return &ImageBlock{MimeType: w.MimeType, Data: w.Data, Cache: w.Cache}, nil
+	case BlockThinking:
+		return &ThinkingBlock{Thinking: w.Thinking, Signature: w.Signature, Redacted: w.Redacted, Cache: w.Cache}, nil
+	case BlockToolCall:
+		c := &ToolCallBlock{ID: w.ID, Name: w.Name, Args: w.Args, ArgsError: w.ArgsError, Cache: w.Cache}
+		if len(c.Args) == 0 || string(c.Args) == "null" {
+			c.Args = json.RawMessage("{}")
+		} else if !isJSONObject(c.Args) {
+			return nil, fmt.Errorf("tool_call %q: args must be a JSON object", c.ID)
+		}
+		return c, nil
+	}
+	return nil, fmt.Errorf("unknown type %q", *w.Type)
 }
 
 // Text concatenates the text of every TextBlock.
@@ -478,6 +522,18 @@ func (m *ToolResultMessage) UnmarshalJSON(data []byte) error {
 
 // UnmarshalMessage decodes one message using its "role" field.
 func UnmarshalMessage(data []byte) (Message, error) {
+	var w wireMessage
+	if err := json.Unmarshal(data, &w); err == nil {
+		if m, err := w.message(); err == nil {
+			return m, nil
+		}
+	}
+	return unmarshalMessageSlow(data) // the precise error for malformed input
+}
+
+// unmarshalMessageSlow decodes through the typed UnmarshalJSON methods. It is slower but
+// produces the most specific error messages.
+func unmarshalMessageSlow(data []byte) (Message, error) {
 	role, err := peekString(data, "role")
 	if err != nil {
 		return nil, fmt.Errorf("message: %w", err)
@@ -497,6 +553,55 @@ func UnmarshalMessage(data []byte) (Message, error) {
 		return nil, fmt.Errorf("%s message: %w", role, err)
 	}
 	return m, nil
+}
+
+// wireMessage has the fields of every message kind, so a message is parsed once.
+type wireMessage struct {
+	Role         *string         `json:"role"`
+	ID           string          `json:"id"`
+	Timestamp    int64           `json:"timestamp"`
+	Content      Blocks          `json:"content"`
+	Origin       Origin          `json:"origin"`
+	Provider     string          `json:"provider"`
+	Model        string          `json:"model"`
+	StopReason   StopReason      `json:"stopReason"`
+	ErrorMessage string          `json:"errorMessage"`
+	Usage        *Usage          `json:"usage"`
+	ToolCallID   string          `json:"toolCallId"`
+	ToolName     string          `json:"toolName"`
+	IsError      bool            `json:"isError"`
+	Details      json.RawMessage `json:"details"`
+	Cache        *CacheHint      `json:"cacheHint"`
+}
+
+func (w *wireMessage) message() (Message, error) {
+	if w == nil || w.Role == nil {
+		return nil, errors.New("no role")
+	}
+	switch Role(*w.Role) {
+	case RoleUser:
+		if err := allowBlocks(w.Content, RoleUser, BlockText, BlockImage); err != nil {
+			return nil, err
+		}
+		return &UserMessage{ID: w.ID, Timestamp: w.Timestamp, Content: w.Content, Origin: w.Origin, Cache: w.Cache}, nil
+	case RoleAssistant:
+		if err := allowBlocks(w.Content, RoleAssistant, BlockText, BlockThinking, BlockToolCall); err != nil {
+			return nil, err
+		}
+		return &AssistantMessage{
+			ID: w.ID, Timestamp: w.Timestamp, Content: w.Content, Provider: w.Provider, Model: w.Model,
+			StopReason: w.StopReason, ErrorMessage: w.ErrorMessage, Usage: w.Usage, Cache: w.Cache,
+		}, nil
+	case RoleToolResult:
+		if err := allowBlocks(w.Content, RoleToolResult, BlockText, BlockImage); err != nil {
+			return nil, err
+		}
+		return &ToolResultMessage{
+			ID: w.ID, Timestamp: w.Timestamp, ToolCallID: w.ToolCallID, ToolName: w.ToolName,
+			Content: w.Content, IsError: w.IsError, Details: w.Details, Cache: w.Cache,
+		}, nil
+	}
+	return nil, errors.New("unknown role")
 }
 
 // Messages is a list of messages that decodes itself from JSON. A nil Messages encodes as
