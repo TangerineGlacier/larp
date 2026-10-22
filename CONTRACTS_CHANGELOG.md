@@ -16,6 +16,21 @@ line.
 No breaking changes in the last two days of a sprint, and none after `1.0.0-rc.1` without every teammate's
 agreement. Every change under `core/contract/` needs an entry here.
 
+## Unreleased (since 0.1.0)
+
+Additive, plus clarifications. The version is bumped once at the release candidate (CORE-051).
+
+- **RPC `compact`** is implemented. Its response is `{"runId"}` (the draft said `{"tokensBefore","tokensAfter"}`); the
+  token counts arrive in `compaction_end`. The run has no turns. (CORE-042)
+- **Events:** `compaction_start`/`compaction_end` are always paired and a run never ends between them; the summary
+  message is not announced with `message_start`/`message_end`. `larptest.CheckEventOrder` checks the pairing.
+  (CORE-042)
+- **RPC `seq`** now keeps increasing on one connection when the server switches sessions (it restarted at 1). (CORE-042)
+- **`CompactionResult.KeepFromIndex`** is documented as 1..len(Messages)−1, moved *back* (not forward) to avoid
+  separating a tool call from its result. (CORE-042)
+- **Provider requests** no longer include failed assistant messages (`stopReason: "error"`) or empty aborted ones. They
+  remain in the history and the session. (CORE-042)
+
 ## 0.1.0 (Sprint 0 freeze)
 
 First frozen version.

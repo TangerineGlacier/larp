@@ -71,10 +71,17 @@ func Estimate(req *contract.Request) int {
 }
 
 // lastUsage returns the usage of the last assistant message that has one and the
-// messages after it.
+// messages after it. Usage recorded before the latest compaction summary describes the
+// uncompacted context, so only messages newer than the summary are trusted.
 func lastUsage(msgs contract.Messages) (*contract.Usage, contract.Messages) {
+	var since int64 = -1 << 63
+	for _, m := range msgs {
+		if u, ok := m.(*contract.UserMessage); ok && u.Origin == contract.OriginCompactionSummary {
+			since = u.Timestamp
+		}
+	}
 	for i := len(msgs) - 1; i >= 0; i-- {
-		if am, ok := msgs[i].(*contract.AssistantMessage); ok && am.Usage != nil {
+		if am, ok := msgs[i].(*contract.AssistantMessage); ok && am.Usage != nil && am.Timestamp > since {
 			return am.Usage, msgs[i+1:]
 		}
 	}

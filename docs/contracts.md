@@ -233,8 +233,12 @@ type Compactor interface {
 ```
 
 The engine calls the compactor when the context nears the model's window (or on overflow, or on request). The result
-replaces `Messages[:KeepFromIndex]` with `Summary` **in the in-context view only**. The engine never splits a tool
-call from its result. Returning `(nil, nil)` skips compaction.
+replaces `Messages[:KeepFromIndex]` with `Summary` **in the in-context view only**. `KeepFromIndex` must be in
+`1..len(Messages)-1`; the engine moves it back if the kept part would start with a tool result. Returning `(nil, nil)`
+skips compaction (the engine emits a non-fatal `compaction_skipped` error). An error, a panic or an unusable result
+leaves the context unchanged. Configure it with `agent.Options.Compactor` and `agent.Options.Compaction` (nil means
+`compaction.Digest` with `compaction.DefaultSettings`); `Agent.Compact` and the RPC `compact` command run it on
+request.
 
 ## Headless API (benchmarking)
 

@@ -487,7 +487,8 @@ type Compactor interface {
 
 - **Trigger**: before each provider call, core estimates the context: the last real `Usage` plus chars/4 for newer
   messages, and 1600 tokens per image. It compacts when the estimate exceeds
-  `ContextWindow − max(MaxOutputTokens, 16k)`. A `context_overflow` provider error compacts and retries once.
+  `ContextWindow − max(MaxOutputTokens, 16k)`. A `context_overflow` provider error compacts and retries once, as a
+  new turn (D-045).
 - **Cut points** never separate a tool call from its result.
 - **Defaults**: `compaction.Digest` is deterministic and must-have. `compaction.Summary` uses the LLM and falls back
   to the digest (should-have).

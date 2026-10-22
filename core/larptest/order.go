@@ -24,6 +24,7 @@ import (
 //     tool_execution_start, one tool_execution_end, and one tool_result message, with
 //     tool-result messages in call order, each after its tool_execution_end.
 //   - turn_end carries the turn's assistant message and tool results.
+//   - compaction_start and compaction_end alternate, and a run does not end mid-compaction.
 func CheckEventOrder(events []contract.Event) error {
 	c := &orderChecker{}
 	for i, e := range events {
@@ -47,9 +48,10 @@ type orderChecker struct {
 }
 
 type runState struct {
-	id       string
-	inTurn   *turnState
-	lastTurn int
+	id         string
+	inTurn     *turnState
+	lastTurn   int
+	compacting bool
 }
 
 type turnState struct {
@@ -104,6 +106,9 @@ func (c *orderChecker) check() {
 	t := c.run.inTurn
 	switch e := c.ev.(type) {
 	case *contract.AgentEnd:
+		if c.run.compacting {
+			c.fail("agent_end inside a compaction (missing compaction_end)")
+		}
 		if t != nil {
 			c.fail("agent_end inside turn %d (missing turn_end)", t.number)
 		}
@@ -173,7 +178,17 @@ func (c *orderChecker) check() {
 			}
 			t.execEnded[e.ToolCallID] = true
 		}
-	case *contract.CompactionStart, *contract.CompactionEnd, *contract.ErrorEvent, *contract.QueueUpdate:
+	case *contract.CompactionStart:
+		if c.run.compacting {
+			c.fail("compaction_start inside a compaction")
+		}
+		c.run.compacting = true
+	case *contract.CompactionEnd:
+		if !c.run.compacting {
+			c.fail("compaction_end without compaction_start")
+		}
+		c.run.compacting = false
+	case *contract.ErrorEvent, *contract.QueueUpdate:
 		// Allowed anywhere inside a run.
 	}
 }

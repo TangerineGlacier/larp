@@ -46,6 +46,10 @@ type Option func(*Bus)
 // WithClock sets the clock used for EventMeta.TS (for deterministic tests).
 func WithClock(clock func() time.Time) Option { return func(b *Bus) { b.clock = clock } }
 
+// WithSeqStart makes the first event's Seq start+1 instead of 1, so a consumer that moves
+// from one bus to another (an RPC server replacing its agent) sees Seq keep increasing.
+func WithSeqStart(start int64) Option { return func(b *Bus) { b.seq = max(start, 0) } }
+
 // WithDevChecks makes Emit panic if an event does not survive a JSON round trip unchanged.
 // It defaults to true when the LARP_DEV environment variable is "1".
 func WithDevChecks(on bool) Option { return func(b *Bus) { b.devCheck = on } }
@@ -57,6 +61,13 @@ func New(opts ...Option) *Bus {
 		o(b)
 	}
 	return b
+}
+
+// Seq returns the Seq of the last emitted event (or the start set by WithSeqStart).
+func (b *Bus) Seq() int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.seq
 }
 
 // Emit stamps e with the next Seq, the current time, and runID, then delivers it. Emitting

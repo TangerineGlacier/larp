@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sreevatsansridhar/larp/core/compaction"
 	"github.com/sreevatsansridhar/larp/core/contract"
 	"github.com/sreevatsansridhar/larp/core/larptest"
 	"github.com/sreevatsansridhar/larp/core/session"
@@ -199,7 +200,7 @@ func TestBusySteerAbort(t *testing.T) {
 	if r.OK || r.Error.Code != contract.RPCErrBusy {
 		t.Errorf("busy prompt %+v", r)
 	}
-	for _, typ := range []string{"new_session", "resume_session", "branch", "fork", "set_model"} {
+	for _, typ := range []string{"new_session", "resume_session", "branch", "fork", "set_model", "compact"} {
 		cmd := map[string]any{"type": typ, "sessionId": "x", "entryId": "x", "model": "a/b"}
 		if r, _ := c.response(c.send(cmd)); r.OK || r.Error.Code != contract.RPCErrBusy {
 			t.Errorf("%s while running: %+v", typ, r.Error)
@@ -353,12 +354,49 @@ func TestProtocolErrors(t *testing.T) {
 			t.Errorf("%v: %+v", cmd, r.Error)
 		}
 	}
-	if r, _ := c.response(c.send(map[string]any{"type": "compact"})); r.Error.Code != contract.RPCErrUnsupported {
-		t.Errorf("compact %+v", r.Error)
-	}
 	// The server is still up.
 	if r, _ := c.response(c.send(map[string]any{"type": "get_state"})); !r.OK {
 		t.Error("server stopped after bad input")
+	}
+}
+
+func TestCompactOverRPC(t *testing.T) {
+	p := larptest.NewMockProvider(larptest.Turn().Text("one").Build(), larptest.Turn().Text("two").Build(), larptest.Turn().Text("three").Build())
+	c := startServer(t, Options{Provider: p, Compaction: &compaction.Settings{KeepRecentTokens: 5}})
+	c.next()
+	for _, prompt := range []string{strings.Repeat("long ", 200), "short"} {
+		c.response(c.send(map[string]any{"type": "prompt", "content": prompt}))
+		c.until(contract.EventAgentEnd)
+	}
+	r, _ := c.response(c.send(map[string]any{"type": "compact"}))
+	if d := data[map[string]string](t, r); !r.OK || d["runId"] == "" {
+		t.Fatalf("compact %+v", r)
+	}
+	events := c.until(contract.EventAgentEnd)
+	var end *contract.CompactionEnd
+	for _, e := range events {
+		if ce, ok := e.(*contract.CompactionEnd); ok {
+			end = ce
+		}
+	}
+	if end == nil || end.SummaryMessageID == "" || events[len(events)-1].(*contract.AgentEnd).Turns != 0 {
+		t.Fatalf("events %v", events)
+	}
+	r, _ = c.response(c.send(map[string]any{"type": "get_messages"}))
+	if msgs := data[map[string]contract.Messages](t, r)["messages"]; msgs[0].MessageID() != end.SummaryMessageID {
+		t.Errorf("first message %s, want the summary %s", msgs[0].MessageID(), end.SummaryMessageID)
+	}
+	// Seq keeps increasing after the server replaces its agent.
+	last := events[len(events)-1].Meta().Seq
+	c.response(c.send(map[string]any{"type": "new_session"}))
+	c.response(c.send(map[string]any{"type": "prompt", "content": "fresh"}))
+	if ev := c.until(contract.EventAgentEnd); ev[0].Meta().Seq != last+1 {
+		t.Errorf("first event of the new agent has seq %d, want %d", ev[0].Meta().Seq, last+1)
+	}
+	r, _ = c.response(c.send(map[string]any{"type": "get_messages"}))
+	msgs := data[map[string]contract.Messages](t, r)["messages"]
+	if len(msgs) != 2 {
+		t.Errorf("new session has %d messages", len(msgs))
 	}
 }
 

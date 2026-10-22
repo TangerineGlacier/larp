@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/sreevatsansridhar/larp/core/agent"
+	"github.com/sreevatsansridhar/larp/core/compaction"
 	"github.com/sreevatsansridhar/larp/core/contract"
 	"github.com/sreevatsansridhar/larp/core/execenv"
 	"github.com/sreevatsansridhar/larp/core/prompt"
@@ -39,6 +40,10 @@ type Options struct {
 	System []contract.SystemPart
 	// MaxTurns caps each run; 0 means the agent default.
 	MaxTurns int
+	// Compactor and Compaction configure context compaction (see agent.Options); nil
+	// means the digest compactor with the default settings.
+	Compactor  contract.Compactor
+	Compaction *compaction.Settings
 	// Logger receives diagnostics (never stdout); nil discards them.
 	Logger *slog.Logger
 }
@@ -261,7 +266,14 @@ func (s *server) run(cmd contract.RPCCommand) (any, error) {
 			return map[string]string{"sessionId": forked.Header().ID}, nil
 		})
 	case contract.RPCCompact:
-		return nil, errf(contract.RPCErrUnsupported, "compaction is not available yet")
+		r, err := s.current().Compact(s.ctx)
+		if errors.Is(err, agent.ErrBusy) {
+			return nil, errf(contract.RPCErrBusy, "a run is active; abort it or wait for it to finish")
+		}
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"runId": r.ID}, nil
 	case contract.RPCSetModel:
 		provider, model, ok := strings.Cut(cmd.Model, "/")
 		if !ok || provider == "" || model == "" {
@@ -343,6 +355,10 @@ func (s *server) attach(sess contract.Session, p contract.Provider, resume bool)
 	opts := agent.Options{
 		Provider: p, Tools: reg, Env: s.env, Files: execenv.NewTracker(), CWD: s.env.CWD(),
 		System: system, MaxTurns: s.opts.MaxTurns, Logger: s.opts.Logger, Session: sess,
+		Compactor: s.opts.Compactor, Compaction: s.opts.Compaction,
+	}
+	if prev := s.current(); prev != nil {
+		opts.SeqStart = prev.LastSeq() // keep seq increasing on this connection
 	}
 	var a *agent.Agent
 	if resume {

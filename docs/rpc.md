@@ -3,7 +3,7 @@
 `larp-rpc` (or `rpc.Serve` in-process) lets another process drive the engine over stdin/stdout. The web UI uses it,
 and any language can be the client. Go types are in `core/contract/rpc.go`.
 
-Status: **implemented** (CORE-039). `compact` answers `unsupported` until compaction lands (CORE-042).
+Status: **implemented** (CORE-039; `compact` since CORE-042).
 
 ## Framing
 
@@ -12,7 +12,7 @@ Status: **implemented** (CORE-039). `compact` answers `unsupported` until compac
 - **stdout carries protocol lines only.** Logs go to stderr.
 - **The server writes three kinds of line:** `ready` (once, first), `response` (exactly one per command, matched by
   `id`), and `event` (engine events, in order).
-- **Commands are processed in arrival order.** Commands that start work (`prompt`, `steer`, `follow_up`) respond as
+- **Commands are processed in arrival order.** Commands that start work (`prompt`, `steer`, `follow_up`, `compact`) respond as
   soon as the work is accepted. The work itself is reported through events.
 - **Unknown fields are ignored** in both directions.
 
@@ -43,7 +43,7 @@ Every command has `id` (string, required, echoed in the response) and `type`.
 | `list_sessions` | `limit` (optional) | allowed | `{"sessions":[SessionSummary…]}` |
 | `branch` | `entryId` | error `busy` | `{"leafId"}` |
 | `fork` | `entryId` | error `busy` | `{"sessionId"}` (the agent switches to the fork) |
-| `compact` | none | error `busy` | `{"tokensBefore","tokensAfter"}` |
+| `compact` | none | error `busy` | `{"runId"}`; the run has no turns, only `compaction_start`/`compaction_end` (tokens before and after, and the summary message ID) |
 | `set_model` | `model`: `"provider/model"` | error `busy` | `{"model": ModelInfo}` |
 | `shutdown` | none | aborts the run first | `{}`; then the server exits |
 

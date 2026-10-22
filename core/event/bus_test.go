@@ -33,6 +33,21 @@ func TestEmitStampsMeta(t *testing.T) {
 	}
 }
 
+func TestSeqStart(t *testing.T) {
+	b := New(WithSeqStart(41))
+	if b.Seq() != 41 {
+		t.Fatalf("Seq() = %d before any event", b.Seq())
+	}
+	e := turn(1)
+	b.Emit("r", e)
+	if e.Meta().Seq != 42 || b.Seq() != 42 {
+		t.Errorf("seq %d, Seq() %d", e.Meta().Seq, b.Seq())
+	}
+	if New(WithSeqStart(-5)).Seq() != 0 {
+		t.Error("negative start not clamped")
+	}
+}
+
 func TestSubscribeOrderAndUnsubscribe(t *testing.T) {
 	b := New()
 	var calls []string

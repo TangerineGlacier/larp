@@ -37,8 +37,8 @@ type CompactionResult struct {
 	// Summary is the user message (Origin OriginCompactionSummary) that replaces the
 	// dropped messages.
 	Summary *UserMessage
-	// KeepFromIndex is the first message kept verbatim. The engine moves it forward if it
-	// would separate a tool call from its result.
+	// KeepFromIndex is the first message kept verbatim, in 1..len(Messages)-1. The engine
+	// moves it back if it would separate a tool call from its result.
 	KeepFromIndex int
 	// Details is compactor-specific data recorded in the session.
 	Details json.RawMessage

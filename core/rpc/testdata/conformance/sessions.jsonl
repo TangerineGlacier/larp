@@ -17,4 +17,6 @@
 {"send": {"id": "9", "type": "set_model", "model": "nobody/nothing"}}
 {"expect": {"id": "9", "ok": false, "error": {"code": "unsupported"}}}
 {"send": {"id": "10", "type": "compact"}}
-{"expect": {"id": "10", "command": "compact"}}
+{"expect": {"id": "10", "command": "compact", "ok": true}}
+{"until": {"type": "compaction_end"}}
+{"until": {"type": "agent_end", "turns": 0}}

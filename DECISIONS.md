@@ -253,6 +253,40 @@ against both backends on macOS and on Linux (with and without ripgrep).
   decoders, so error messages stay precise. A differential fuzz test keeps the two decoders in agreement. Opening a
   ~50 MB session dropped from 3.1 s to under 2 s.
 
+### D-045 Compaction in the agent loop (CORE-041/042)
+
+- **Where it runs:** the threshold check runs once per turn, after the turn's user input is appended and before
+  the request is built. If a threshold compaction changes nothing, it is not retried for the rest of that run, so a
+  context that cannot shrink does not add a compaction pair to every turn.
+- **The default compactor is deterministic.** `compaction.Digest` lists requests, files, commands (with exit codes),
+  searches and the last reply, and makes no model call, so it cannot fail because of the provider. A second
+  compaction carries the first summary forward. The LLM summary compactor (CORE-043) falls back to it.
+- **Overflow:** a `context_overflow` provider error is answered by compacting and retrying as a **new turn**, once.
+  A second overflow before a successful response is fatal. The failed assistant message stays in the history.
+- **Failed messages are not resent.** Assistant messages with `stopReason: "error"` (which never carry tool calls)
+  and aborted ones with no content stay in the history and the session, but are left out of provider requests.
+  Resending them gave providers empty or broken assistant turns.
+- **The cut never separates a tool call from its result:** the kept part never starts with a tool result. Compactor
+  results are clamped the same way, and an index outside 1..len−1 is rejected.
+- **The summary is not a message event.** It replaces older messages in the in-context view rather than entering the
+  conversation, so it has no `message_start`/`message_end`. `compaction_end.summaryMessageId` points at it.
+- **Estimates after compaction:** usage reported before the latest summary describes the uncompacted context, so the
+  estimate ignores it and counts characters instead.
+- **Manual compaction is its own run** (`Agent.Compact`, RPC `compact`): agent_start, the compaction pair, agent_end,
+  zero turns. Using a run keeps "one thing at a time" and the RPC rule that a response precedes its events. The RPC
+  response is `{"runId"}` rather than the token counts the draft listed; the counts arrive in `compaction_end`.
+- **Session:** a `compaction` entry names the session entry of the first kept message. If that message is not in the
+  session (messages seeded without one), compaction is skipped with an error rather than writing an entry that would
+  rebuild a different context.
+
+### D-046 seq keeps increasing across agents on one RPC connection (CORE-042)
+
+The RPC server replaces its agent on `new_session`, `resume_session`, `branch` and `fork`. Each agent has its own
+event bus, so `seq` restarted at 1, breaking the "seq strictly increases" guarantee for RPC clients (found when the
+conformance scenario first produced events after `new_session`). New agents now start numbering after the previous
+agent's last seq (`agent.Options.SeqStart`, `event.WithSeqStart`). The previous agent is idle at that point, so its
+last seq is final.
+
 ## Dependencies
 
 | Module | Used in | Justification |

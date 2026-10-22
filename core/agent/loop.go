@@ -19,6 +19,10 @@ type runState struct {
 	usage contract.Usage
 	final *contract.AssistantMessage
 	err   error
+	// compacted is set when this run compacted the context; overflowed while a
+	// context_overflow is being retried after compaction; thresholdFailed after a
+	// threshold compaction changed nothing (it is not retried in the same run).
+	compacted, overflowed, thresholdFailed bool
 }
 
 func (a *Agent) emit(r *Run, e contract.Event) { a.bus.Emit(r.ID, e) }
@@ -35,7 +39,7 @@ func (a *Agent) runLoop(ctx context.Context, r *Run, input []*contract.UserMessa
 		if reason == contract.EndAborted && st.err == nil {
 			st.err = context.Cause(ctx) // ErrAborted, ErrClosed, or the caller's cause
 		}
-		r.result = RunResult{Reason: reason, Turns: st.turns, Usage: st.usage, FinalMessage: st.final, Err: st.err}
+		r.result = RunResult{Reason: reason, Turns: st.turns, Usage: st.usage, FinalMessage: st.final, Err: st.err, Compacted: st.compacted}
 		a.mu.Lock()
 		r.finishing = true // queued input from now on waits for the next run
 		a.mu.Unlock()
@@ -57,6 +61,14 @@ func (a *Agent) runLoop(ctx context.Context, r *Run, input []*contract.UserMessa
 	a.emit(r, start)
 	if drained {
 		a.emitQueue(r)
+	}
+
+	if r.compactOnly {
+		a.compact(ctx, st, contract.CompactManual)
+		if ctx.Err() != nil {
+			reason = contract.EndAborted
+		}
+		return
 	}
 
 	pending := input
@@ -131,6 +143,10 @@ func (a *Agent) turn(ctx context.Context, st *runState, provider contract.Provid
 	if ctx.Err() != nil {
 		return false, contract.EndAborted
 	}
+	a.maybeCompact(ctx, st)
+	if ctx.Err() != nil {
+		return false, contract.EndAborted
+	}
 
 	req, err := a.buildRequest(ctx, r, st.turns, provider)
 	if err != nil {
@@ -177,6 +193,21 @@ func (a *Agent) turn(ctx context.Context, st *runState, provider contract.Provid
 
 	switch msg.StopReason {
 	case contract.StopError:
+		if res.err.Code == contract.ErrContextOverflow && !st.overflowed {
+			// Compact and retry once, as a new turn. The failed message stays in the
+			// history but is not sent again (providerView).
+			st.overflowed = true
+			a.emit(r, &contract.ErrorEvent{
+				Message: res.err.Error() + " Compacting the context and retrying.",
+				Source:  contract.SourceProvider, Code: string(res.err.Code),
+			})
+			if a.compact(ctx, st, contract.CompactOverflow) {
+				return true, ""
+			}
+			if ctx.Err() != nil {
+				return false, contract.EndAborted
+			}
+		}
 		st.err = res.err
 		a.emit(r, &contract.ErrorEvent{Message: res.err.Error(), Source: contract.SourceProvider, Code: string(res.err.Code), Fatal: true})
 		return false, contract.EndError
@@ -185,6 +216,7 @@ func (a *Agent) turn(ctx context.Context, st *runState, provider contract.Provid
 		return false, contract.EndAborted
 	}
 
+	st.overflowed = false
 	calls := msg.ToolCalls()
 	if len(calls) == 0 {
 		return false, ""
@@ -255,7 +287,7 @@ func (a *Agent) buildRequest(ctx context.Context, r *Run, turn int, provider con
 	meta, _ := json.Marshal(map[string]string{"runId": r.ID}) // cannot fail
 	req := &contract.Request{
 		System:          append([]contract.SystemPart(nil), a.opts.System...),
-		Messages:        msgs,
+		Messages:        providerView(msgs),
 		Tools:           a.opts.Tools.Specs(),
 		MaxOutputTokens: a.opts.MaxOutputTokens,
 		Thinking:        a.opts.Thinking,

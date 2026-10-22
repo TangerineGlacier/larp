@@ -55,7 +55,7 @@ These rules are checked by `larptest.CheckEventOrder`, which runs on every strea
    aborted and failed runs.
 3. **Turns are bracketed and numbered.** `turn_start` (1, 2, …) is always matched by `turn_end`, even on abort.
 4. **Inside a turn the order is fixed:**
-   1. user messages (prompt, steering, follow-up, compaction summary), each as `message_start` → `message_end`
+   1. user messages (prompt, steering, follow-up), each as `message_start` → `message_end`
    2. at most one assistant message: `message_start` → deltas (`text_delta`, `thinking_delta`,
       `tool_call_start`/`_args_delta`/`_end`, `provider_retry`) → `message_end`
    3. `usage`
@@ -71,7 +71,7 @@ These rules are checked by `larptest.CheckEventOrder`, which runs on every strea
    own `tool_execution_end`.
 8. **`turn_end` summarizes the turn.** It carries the turn's assistant message (absent if none was produced) and the
    tool-result messages in call order.
-9. **Anywhere inside a run:** `error`, `queue_update`, `compaction_start`/`compaction_end`.
+9. **Anywhere inside a run:** `error`, `queue_update`, `compaction_start`/`compaction_end` (always paired; a run never ends between them). A run started by `Agent.Compact` has no turns, only the compaction pair.
 
 ### Example: a turn with two parallel tool calls
 
@@ -164,7 +164,7 @@ Go type: `contract.TurnStart`
 
 Go type: `contract.MessageStart`
 
-**When:** A message enters the conversation. **User** messages (the prompt, steering, follow-ups, compaction summaries) are complete and come right after `turn_start`. The **assistant** message starts empty (`content: []`, `stopReason: ""`) and is filled by delta events. **Tool-result** messages are complete and come after their `tool_execution_end`, in call order.
+**When:** A message enters the conversation. **User** messages (the prompt, steering, follow-ups) are complete and come right after `turn_start`. The **assistant** message starts empty (`content: []`, `stopReason: ""`) and is filled by delta events. **Tool-result** messages are complete and come after their `tool_execution_end`, in call order.
 
 | Field | Meaning |
 |---|---|
@@ -651,7 +651,7 @@ Go type: `contract.CompactionStart`
 
 Go type: `contract.CompactionEnd`
 
-**When:** Compaction finished. The summary appears as a user message with `origin: "compaction_summary"` in later requests. If `aborted` is true, nothing changed.
+**When:** Compaction finished. The summary replaces older messages in the in-context view as a user message with `origin: "compaction_summary"` (ID `summaryMessageId`). It is not announced with `message_start`/`message_end`; read it with `get_messages`/`Agent.Messages`. If `aborted` is true, nothing changed.
 
 | Field | Meaning |
 |---|---|

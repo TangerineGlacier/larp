@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sreevatsansridhar/larp/core/compaction"
 	"github.com/sreevatsansridhar/larp/core/contract"
 	"github.com/sreevatsansridhar/larp/core/event"
 	"github.com/sreevatsansridhar/larp/core/tool"
@@ -58,8 +59,18 @@ type Options struct {
 	// TransformContext rewrites each request before it is sent (see
 	// contract.TransformContextHook). It runs after extension hooks.
 	TransformContext contract.TransformContextHook
+	// Compactor summarizes older context when it grows too large; nil means a
+	// compaction.Digest keeping Compaction.KeepRecent() tokens.
+	Compactor contract.Compactor
+	// Compaction controls automatic compaction; nil means compaction.DefaultSettings.
+	// Compaction after a provider context_overflow and Agent.Compact work regardless of
+	// Enabled.
+	Compaction *compaction.Settings
 	// Logger receives diagnostics; nil discards them.
 	Logger *slog.Logger
+	// SeqStart makes the first event's Seq SeqStart+1, for consumers that replace one agent
+	// with another and need Seq to keep increasing (see event.WithSeqStart).
+	SeqStart int64
 	// Clock and NewID make runs deterministic in tests; nil means time.Now and random IDs.
 	Clock func() time.Time
 	NewID func(prefix string) string
@@ -97,9 +108,11 @@ type Run struct {
 	emits     sync.WaitGroup
 	// persistErr is set (by the run goroutine only) when writing to the session failed.
 	persistErr error
-	cancel     context.CancelCauseFunc
-	done       chan struct{}
-	result     RunResult
+	// compactOnly marks a run started by Agent.Compact: it has no turns.
+	compactOnly bool
+	cancel      context.CancelCauseFunc
+	done        chan struct{}
+	result      RunResult
 }
 
 // RunResult summarizes a finished run.
@@ -112,6 +125,8 @@ type RunResult struct {
 	// Err describes a failure when Reason is EndError, and the cancellation cause
 	// (ErrAborted, ErrClosed, or the caller's context cause) when Reason is EndAborted.
 	Err error
+	// Compacted reports whether the run compacted the context.
+	Compacted bool
 }
 
 // Events returns the run's events from its agent_start to its agent_end. It may be
@@ -158,7 +173,7 @@ func New(opts Options) (*Agent, error) {
 	if a.log == nil {
 		a.log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	a.bus = event.New(event.WithClock(a.clock))
+	a.bus = event.New(event.WithClock(a.clock), event.WithSeqStart(opts.SeqStart))
 	if err := a.recordModel(context.Background()); err != nil {
 		return nil, err
 	}
@@ -219,6 +234,10 @@ func randomID(prefix string) string {
 // Subscribe calls fn for every event (see event.Bus.Subscribe). Callbacks must be fast.
 func (a *Agent) Subscribe(fn func(contract.Event)) (unsubscribe func()) { return a.bus.Subscribe(fn) }
 
+// LastSeq returns the Seq of the last event the agent emitted (Options.SeqStart before
+// the first).
+func (a *Agent) LastSeq() int64 { return a.bus.Seq() }
+
 // Events returns every event emitted after the call, until ctx ends or the agent closes.
 func (a *Agent) Events(ctx context.Context) iter.Seq[contract.Event] { return a.bus.Events(ctx) }
 
@@ -277,12 +296,18 @@ func (a *Agent) start(ctx context.Context, input []*contract.UserMessage) (*Run,
 func (a *Agent) startLocked(ctx context.Context, input []*contract.UserMessage) *Run {
 	leftover := append(append([]*contract.UserMessage(nil), a.steering...), a.followUp...)
 	a.steering, a.followUp = nil, nil
+	r, runCtx := a.newRunLocked(ctx)
+	go a.runLoop(runCtx, r, append(leftover, input...), len(leftover) > 0)
+	return r
+}
+
+// newRunLocked registers a new active run. a.mu must be held and no run may be active.
+func (a *Agent) newRunLocked(ctx context.Context) (*Run, context.Context) {
 	runCtx, cancel := context.WithCancelCause(ctx)
 	r := &Run{ID: a.newID("run"), model: a.provider.Info(), cancel: cancel, done: make(chan struct{})}
 	r.stream = a.bus.RunEvents(r.ID) // before the first event of the run
 	a.run = r
-	go a.runLoop(runCtx, r, append(leftover, input...), len(leftover) > 0)
-	return r
+	return r, runCtx
 }
 
 // Steer adds a user message to the active run, injected at the next turn boundary: after
