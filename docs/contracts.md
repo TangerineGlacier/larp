@@ -15,6 +15,13 @@ field-level details. Changes follow the policy in [`SPRINT_PLAN.md` §4](SPRINT_
 | `Provider` and stream events | `provider.go` | model selector | core |
 | Provider registry | `provider.go` | model selector (registers) | binaries, RPC `set_model` |
 | Event stream | `event.go` (+ [events.md](events.md)) | core | TUI, web UI, benchmarks, extensions |
+| `Tool`, `ToolRegistry`, `FileTracker` | `tool.go` | core (built-ins), extensions | core |
+| `ExecEnv` | `execenv.go` | core (`execenv.Local`); later Docker/VM backends | tools |
+| `Extension`, hooks | `extension.go` | extension authors (e.g. caching) | core |
+| `Session`, `SessionStore`, entries | `session.go` | core (`session` package) | core, TUI/web UI via RPC |
+| `Compactor` | `compaction.go` | core (defaults), anyone | core |
+| `TaskOptions`, `TaskResult` | `headless.go` | core (`headless.RunTask`) | benchmarking |
+| RPC lines, `AgentState` | `rpc.go` (+ [rpc.md](rpc.md)) | core (`rpc` package) | web UI |
 
 ## Messages
 
@@ -135,3 +142,111 @@ through the same registry. Registering a name twice panics.
 
 `larptest.MockProvider` (CORE-008) is the reference implementation of these rules. Its tests show the exact
 behaviour the engine expects.
+
+## Tools
+
+```go
+type Tool interface {
+    Spec() contract.ToolSpec                                             // name, description, JSON Schema
+    Concurrency(args json.RawMessage, tc *contract.ToolContext) contract.Concurrency
+    Execute(ctx context.Context, args json.RawMessage, tc *contract.ToolContext) (contract.ToolResult, error)
+}
+```
+
+- **Arguments.** `args` is already validated against `Spec().InputSchema` when `Execute` runs.
+- **Errors.** Return an error, or set `IsError: true`, for failures. Both reach the model as an error result. A
+  panic is recovered the same way.
+- **Two audiences.** `Content` is what the model sees. `Details` is JSON for UIs (diffs, exit codes) and is never
+  sent to the model.
+- **System access.** Use only `tc.Env` (an `ExecEnv`) for files and processes. Report progress with `tc.Update`.
+- **Concurrency.** Choose a mode per call:
+  - `shared`: read-only.
+  - `keyed`: serialized on the given keys, such as real file paths.
+  - `exclusive`: runs alone. Use it when in doubt.
+- **Overriding built-ins.** Register through `ToolRegistry`. `Replace` overrides a built-in in place, for example a
+  sandboxed `bash`.
+
+## ExecEnv
+
+The execution backend. Every file read or write and every process launch made by a tool goes through it, so a Docker
+or VM backend can be swapped in without touching tool code. Paths passed to it are absolute (from `ResolvePath`).
+Errors wrap `io/fs` sentinels.
+
+Requirements on any implementation:
+- **Atomic writes.** `WriteFile{Atomic: true}` never leaves a partial file.
+- **Process trees.** `Exec` kills the whole process tree when `ctx` is cancelled or `Timeout` expires.
+- **Output chunks.** Chunks passed to `OnStdout`/`OnStderr` never split a UTF-8 sequence.
+- **Missing files.** `Stat` returns `(nil, nil)` for a path that doesn't exist.
+
+## Extensions
+
+Extensions are compiled-in Go values passed to the agent. Go has no safe runtime plug-in loading.
+
+```go
+type Extension interface {
+    Name() string
+    Setup(api contract.ExtensionAPI) error
+}
+```
+
+In `Setup` an extension can:
+- add, replace or remove tools (`api.Tools()`)
+- subscribe to events (`OnEvent`)
+- register `BeforeToolCall` (block, or modify arguments), `AfterToolCall` (override the result) and
+  `TransformContext` (rewrite the provider request) hooks
+- contribute system-prompt parts (`SystemPrompt`)
+
+**For the caching workstream:** `TransformContext` receives a deep copy of the whole `Request` (system parts,
+messages, tools), so you can set `Cache` hints anywhere. Your changes reach the provider but never touch agent state
+or the session file. Until the extension API lands (Sprint 6), use `agent.Options.TransformContext`, a single hook
+with the same signature.
+
+A hook that errors or panics fails safe and emits an `error` event with `source: "hook"`. See
+`ExtensionAPI` for the exact rules.
+
+## Sessions
+
+A session is one JSONL file. Line 1 is a `SessionHeader` (`"type":"session","version":1`), and every following line
+is a `SessionEntry`:
+
+| Entry `type` | Purpose |
+|---|---|
+| `message` | A conversation message |
+| `model_change` | Switched provider/model |
+| `compaction` | The in-context view was compacted from here on (history stays on disk) |
+| `branch` | Continued from an earlier entry. The tree branches here. |
+| `metadata` | Session property (`name`, labels) |
+| `custom` | Extension data. Ignored by core. |
+
+Entries link through `parentId` into a tree. The leaf is the last entry appended. Branching appends a `branch` entry
+whose parent is the branch point. Forking copies the path to an entry into a new file. Entry types this version
+doesn't know are preserved verbatim, so newer files survive older readers.
+
+## Compaction
+
+```go
+type Compactor interface {
+    Name() string
+    Compact(ctx context.Context, in contract.CompactionInput) (*contract.CompactionResult, error)
+}
+```
+
+The engine calls the compactor when the context nears the model's window (or on overflow, or on request). The result
+replaces `Messages[:KeepFromIndex]` with `Summary` **in the in-context view only**. The engine never splits a tool
+call from its result. Returning `(nil, nil)` skips compaction.
+
+## Headless API (benchmarking)
+
+```go
+res := headless.RunTask(ctx, contract.TaskOptions{
+    Prompt: "make the tests pass", CWD: dir, Provider: p, MaxTurns: 30, Timeout: 10 * time.Minute,
+})
+// res.FinalMessage, res.Events, res.Usage, res.DurationMs, res.ToolCallCount, res.EndReason
+```
+
+`RunTask` never returns an error. Failures show up in `EndReason` (`completed`, `max_turns`, `aborted`, `error`,
+`timeout`) and `Error`. `TaskResult` marshals to JSON and decodes back with its events intact.
+
+## RPC
+
+See [rpc.md](rpc.md). Go clients decode server lines with `contract.UnmarshalRPCOutLine`.

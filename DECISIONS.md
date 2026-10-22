@@ -148,6 +148,20 @@ ARCHITECTURE drafts called them `*StartEvent` … `*ErrorEvent`, which clashes w
 It is the one piece of runtime state in `contract`: a mutex-guarded map, standard library only. Keeping it next to
 `Provider` means provider packages import a single package, and the module needs no extra teammate-facing package.
 
+### D-033 ExecEnv gains OpenFile and a streaming CreateTemp; ToolContext carries the model (CORE-007)
+`read` must page through very large files without loading them whole, and `bash` must spill huge output to disk
+while it streams. So `ExecEnv` has `OpenFile` (an `io.ReadCloser`), and `CreateTemp` returns a writable `TempFile`
+instead of taking all the bytes up front. `ToolContext.Model` lets `read` refuse images for text-only models.
+
+### D-034 FileTracker records a SHA-256 digest, not content (CORE-007)
+The digest is recorded on every read and write. `Check` re-stats the file and re-hashes (streaming) only when size or
+mtime changed. A single `Record` covers both reads and writes, because the semantics are identical.
+
+### D-035 RPC commands are one flat struct (CORE-007)
+`RPCCommand` has optional fields per command instead of a sealed union. Commands are only decoded (by the server),
+and clients in any language build them by hand. A flat shape is the easiest to document and to produce. Server
+output lines remain typed (`RPCReady`/`RPCResponse`/`RPCEventLine`).
+
 ## Dependencies
 
 | Module | Used in | Justification |

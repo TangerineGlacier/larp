@@ -1,6 +1,7 @@
 package contract
 
 import (
+	"encoding/json"
 	"os"
 	"regexp"
 	"strings"
@@ -66,6 +67,27 @@ func TestContractsDocMessageExamplesAreValid(t *testing.T) {
 	for _, b := range blocks {
 		if _, err := UnmarshalMessage([]byte(b[1])); err != nil {
 			t.Errorf("contracts.md example does not decode as a message: %v\n%s", err, b[1])
+		}
+	}
+}
+
+// TestRPCDocExamplesAreValid checks that each JSON example in rpc.md is a server line or an
+// AgentState with no unknown fields.
+func TestRPCDocExamplesAreValid(t *testing.T) {
+	doc := readDoc(t, "rpc.md")
+	blocks := jsonBlock.FindAllStringSubmatch(doc, -1)
+	if len(blocks) < 2 {
+		t.Fatalf("rpc.md has %d JSON examples", len(blocks))
+	}
+	for _, b := range blocks {
+		if _, err := UnmarshalRPCOutLine([]byte(b[1])); err == nil {
+			continue
+		}
+		dec := json.NewDecoder(strings.NewReader(b[1]))
+		dec.DisallowUnknownFields()
+		var st AgentState
+		if err := dec.Decode(&st); err != nil {
+			t.Errorf("rpc.md example is neither a server line nor an AgentState: %v\n%s", err, b[1])
 		}
 	}
 }
