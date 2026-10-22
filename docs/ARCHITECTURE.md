@@ -78,7 +78,8 @@ larp/
     ├── teabridge/                Bubble Tea adapter (the ONLY core package importing bubbletea)
     ├── larptest/                 MockProvider, script builders, fixture streams, AssertConsistent, goleak helpers
     ├── cmd/larp-rpc/             RPC binary (Fang + Cobra)
-    └── examples/minimal/         engine + MockProvider; prints events with Lip Gloss (not the TUI)
+    ├── examples/minimal/         engine + MockProvider; prints events with Lip Gloss (not the TUI)
+    └── examples/extensions/      bashguard, cachebreak (see docs/extensions.md)
 ```
 
 **Layering rule** (enforced by `core/internal/archtest` in `go test`, mirrored by `depguard` for editor feedback).

@@ -7,6 +7,8 @@ contracts that the TUI, provider, caching, benchmarking and web-UI workstreams b
 
 - Architecture: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 - Sprint plan and tickets: [`docs/SPRINT_PLAN.md`](docs/SPRINT_PLAN.md), [`docs/tickets/`](docs/tickets/)
+- Contracts for teammates: [`docs/contracts.md`](docs/contracts.md), [`docs/events.md`](docs/events.md),
+  [`docs/rpc.md`](docs/rpc.md), [`docs/extensions.md`](docs/extensions.md)
 - Decisions: [`DECISIONS.md`](DECISIONS.md)
 
 ## Developing
