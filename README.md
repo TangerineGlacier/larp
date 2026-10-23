@@ -78,6 +78,14 @@ reason outside fuzz targets):
   tool. ripgrep is the exception: CI removes it on macOS on purpose, so the Go fallback runs end to end there.
 - **Symlinks are unavailable** (Windows without developer mode).
 - **`-short`**, for tests that build binaries or measure timing.
+- **Opt-in container tests**: `execenv/docker` needs a container named by `LARP_TEST_DOCKER`. To run them, and the
+  whole built-in tool suite through `docker exec`:
+
+  ```bash
+  docker run -d --name larp-test -v "$TMPDIR":"$TMPDIR" golang:1.26 sleep infinity   # macOS: mount /private/var/folders
+  docker exec larp-test sh -c 'apt-get update -q && apt-get install -y -q ripgrep procps'
+  cd core && LARP_TEST_DOCKER=larp-test go test ./execenv/docker ./tool/builtin
+  ```
 
 Anything else (a known bug, a flaky test) needs a linked issue in the skip message.
 

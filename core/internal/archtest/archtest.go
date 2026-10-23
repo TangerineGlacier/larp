@@ -42,6 +42,7 @@ var ranks = map[string]int{
 	"internal":            1, // internal helpers (textedit, …) depend only on contract
 	"event":               1,
 	"execenv":             1,
+	"execenv/docker":      2, // builds on execenv's helpers
 	"larptest":            1,
 	"tool":                2,
 	"tool/builtin":        3,

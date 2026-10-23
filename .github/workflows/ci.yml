@@ -104,3 +104,27 @@ jobs:
         if: github.event_name == 'schedule'
         working-directory: core
         run: go test -race -count=20 ./...
+
+  # CORE-053: the Docker ExecEnv, and the built-in tool suite run through it. Optional:
+  # it proves the ExecEnv seam but does not block merges.
+  docker-env:
+    name: docker env (optional)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+      - name: Start a container that sees /tmp at the same path
+        run: |
+          docker run -d --name larp-test -v /tmp:/tmp golang:1.26 sleep infinity
+          docker exec larp-test sh -c 'apt-get update -q && apt-get install -y -q ripgrep procps'
+      - name: Test through docker exec
+        working-directory: core
+        env:
+          LARP_TEST_DOCKER: larp-test
+          TMPDIR: /tmp
+        run: go test ./execenv/docker ./tool/builtin
+

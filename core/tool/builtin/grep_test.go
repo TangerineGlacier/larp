@@ -210,6 +210,9 @@ func TestGrepWithoutRipgrep(t *testing.T) {
 	if d := details[GrepDetails](t, te.call(Grep(), grepArgs("needle", ""))); d.Backend != BackendGo {
 		t.Errorf("auto without rg chose %s", d.Backend)
 	}
+	if os.Getenv("LARP_TEST_DOCKER") != "" {
+		return // PATH is the container's there; the auto-backend check above still ran
+	}
 	t.Setenv("PATH", t.TempDir()) // an empty directory: no rg to run either
 	if res := te.call(GrepWith(BackendRipgrep), grepArgs("needle", "")); !res.IsError || !strings.Contains(res.Content.Text(), "rg") {
 		t.Errorf("forced ripgrep without rg: %q", res.Content.Text())

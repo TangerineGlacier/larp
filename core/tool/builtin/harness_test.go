@@ -9,6 +9,7 @@ import (
 
 	"github.com/sreevatsansridhar/larp/core/contract"
 	"github.com/sreevatsansridhar/larp/core/execenv"
+	"github.com/sreevatsansridhar/larp/core/execenv/docker"
 	"github.com/sreevatsansridhar/larp/core/larptest"
 	"github.com/sreevatsansridhar/larp/core/tool"
 )
@@ -32,7 +33,14 @@ func newEnv(t *testing.T) *testEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env, err := execenv.NewLocal(dir)
+	var env contract.ExecEnv
+	if c := os.Getenv("LARP_TEST_DOCKER"); c != "" {
+		// The same suite against a container (CORE-053). The container must see the host
+		// temp directory at the same path, e.g. docker run -v /tmp:/tmp.
+		env, err = docker.New(context.Background(), c, dir)
+	} else {
+		env, err = execenv.NewLocal(dir)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -57,7 +57,7 @@ func (l *Local) Exec(ctx context.Context, spec contract.ExecSpec, opts contract.
 	if opts.Stdin != nil {
 		cmd.Stdin = &bytesReader{b: opts.Stdin}
 	} // nil Stdin reads from the null device, never the terminal
-	stdout, stderr := newRuneWriter(opts.OnStdout), newRuneWriter(opts.OnStderr)
+	stdout, stderr := NewChunkWriter(opts.OnStdout), NewChunkWriter(opts.OnStderr)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	cmd.WaitDelay = pipeDrainDelay
 	tree := prepareTree(cmd, spec)
@@ -95,8 +95,8 @@ func (l *Local) Exec(ctx context.Context, spec contract.ExecSpec, opts contract.
 		tree.reap(killGrace)
 	}
 	tree.release()
-	stdout.flush()
-	stderr.flush()
+	stdout.Flush()
+	stderr.Flush()
 
 	res := contract.ExecResult{ExitCode: -1}
 	if cmd.ProcessState != nil {
@@ -149,17 +149,20 @@ func (r *bytesReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// runeWriter forwards output to fn in chunks that never split a UTF-8 sequence. An
-// incomplete trailing sequence is held until more bytes arrive or flush is called.
-type runeWriter struct {
+// ChunkWriter forwards output to fn in chunks that never split a UTF-8 sequence, as
+// contract.ExecOptions.OnStdout/OnStderr require. An incomplete trailing sequence is held
+// until more bytes arrive or Flush is called. Other ExecEnv implementations can use it.
+type ChunkWriter struct {
 	mu   sync.Mutex
 	fn   func([]byte)
 	tail []byte
 }
 
-func newRuneWriter(fn func([]byte)) *runeWriter { return &runeWriter{fn: fn} }
+// NewChunkWriter returns a ChunkWriter that calls fn; a nil fn discards output.
+func NewChunkWriter(fn func([]byte)) *ChunkWriter { return &ChunkWriter{fn: fn} }
 
-func (w *runeWriter) Write(p []byte) (int, error) {
+// Write implements io.Writer. It never fails.
+func (w *ChunkWriter) Write(p []byte) (int, error) {
 	if w.fn == nil {
 		return len(p), nil
 	}
@@ -176,8 +179,8 @@ func (w *runeWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// flush delivers any held bytes (an invalid or truncated sequence at end of output).
-func (w *runeWriter) flush() {
+// Flush delivers any held bytes (an invalid or truncated sequence at end of output).
+func (w *ChunkWriter) Flush() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.fn != nil && len(w.tail) > 0 {

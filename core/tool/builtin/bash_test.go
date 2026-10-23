@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"runtime"
 	"strings"
 	"testing"
@@ -157,7 +156,7 @@ func TestBashTruncatesAndSavesFullOutput(t *testing.T) {
 	if res.IsError || !d.Truncated || d.FullOutputPath == "" {
 		t.Fatalf("details %+v", d)
 	}
-	defer os.Remove(d.FullOutputPath)
+	defer func() { _ = te.tc.Env.Remove(bg, d.FullOutputPath) }() // the file lives in the env (maybe a container)
 	if !strings.HasPrefix(text, "1\n2\n3\n") || !strings.Contains(text, "\n200\n") || strings.Contains(text, "\n201\n") {
 		t.Errorf("head wrong: %q", text[:40])
 	}
@@ -167,7 +166,7 @@ func TestBashTruncatesAndSavesFullOutput(t *testing.T) {
 	if !strings.Contains(text, "[... 3000 lines omitted (5000 lines, 23893 bytes in total); full output saved to "+d.FullOutputPath) {
 		t.Errorf("note missing in:\n%s", text)
 	}
-	full, err := os.ReadFile(d.FullOutputPath)
+	full, err := te.tc.Env.ReadFile(bg, d.FullOutputPath)
 	if err != nil || bytes.Count(full, []byte("\n")) != 5000 {
 		t.Errorf("full output file: %d lines, %v", bytes.Count(full, []byte("\n")), err)
 	}
@@ -194,7 +193,7 @@ func TestBashMillionLines(t *testing.T) {
 		t.Errorf("peak heap %d MB (budget 200 MB)", peak>>20)
 	}
 	det := details[BashDetails](t, res)
-	defer os.Remove(det.FullOutputPath)
+	defer func() { _ = te.tc.Env.Remove(bg, det.FullOutputPath) }()
 	text := res.Content.Text()
 	if !det.Truncated || !strings.HasPrefix(text, "1\n2\n") || !strings.Contains(text, "999999\n1000000\n\n[exit code: 0]") ||
 		!strings.Contains(text, "1000000 lines, 6888896 bytes in total") {
@@ -203,7 +202,7 @@ func TestBashMillionLines(t *testing.T) {
 	if !strings.Contains(text, fmt.Sprintf("[... %d lines omitted", 1000000-bashHeadLines-bashTailLines)) {
 		t.Error("omitted count wrong")
 	}
-	full, _ := os.ReadFile(det.FullOutputPath)
+	full, _ := te.tc.Env.ReadFile(bg, det.FullOutputPath)
 	if bytes.Count(full, []byte("\n")) != 1000000 {
 		t.Errorf("full file has %d lines", bytes.Count(full, []byte("\n")))
 	}
@@ -220,8 +219,8 @@ func TestCaptureMemoryIsBounded(t *testing.T) {
 		t.Errorf("all=%d head=%d tail=%d spill=%v", len(c.all), len(c.head), len(c.tail), c.spill)
 	}
 	_, truncated, path := c.render(bg)
-	defer os.Remove(path)
-	if fi, err := os.Stat(path); !truncated || err != nil || fi.Size() != int64(600*len(chunk)) {
+	defer func() { _ = te.tc.Env.Remove(bg, path) }()
+	if fi, err := te.tc.Env.Stat(bg, path); !truncated || err != nil || fi == nil || fi.Size != int64(600*len(chunk)) {
 		t.Errorf("spill file %v %v", fi, err)
 	}
 	c.write(nil) // no-op

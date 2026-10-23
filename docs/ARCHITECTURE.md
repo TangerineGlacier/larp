@@ -65,6 +65,7 @@ larp/
     │   └── version.go            const ContractVersion
     ├── event/                    Bus: Subscribe, Events (iter.Seq), Chan; seq/ts stamping
     ├── execenv/                  LocalEnv, path resolution, process-tree kill, FileTracker
+    │   └── docker/               ExecEnv inside a container via docker exec (reference implementation)
     ├── tool/                     Registry, argument validation, truncation helpers, typed-tool helper
     │   └── builtin/              read, write, edit, bash, grep, find, ls
     ├── internal/textedit/        pure edit engine (EOL/BOM handling, matching, hints)
@@ -89,7 +90,7 @@ A package may import only core packages in a strictly lower layer:
 |---|---|
 | 0 | `contract` |
 | 1 | `event`, `execenv`, `larptest`, `internal/...` helpers |
-| 2 | `tool` |
+| 2 | `tool`, `execenv/docker` |
 | 3 | `tool/builtin`, `prompt`, `compaction`, `extension`, `session` |
 | 4 | `agent` |
 | 5 | `headless`, `teabridge` |

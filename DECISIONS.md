@@ -347,6 +347,23 @@ default stays `Digest`: it costs nothing and cannot fail; `larp-rpc --compactor 
 - **Skips:** see "Skipping tests" in the README. Missing-tool skips fail in CI (`LARP_CI`), and every skip states its
   reason (enforced by `internal/archtest`).
 
+### D-051 Docker ExecEnv: docker exec plus tagged process trees (CORE-053)
+
+`execenv/docker` implements `contract.ExecEnv` with the docker CLI, proving the seam: the whole built-in tool suite
+passes through it with no tool code changed (only test helpers that opened the bash spill file with the host's `os`
+package now read it through the env).
+- **File operations** are short POSIX `sh` scripts with paths passed as arguments, never interpolated. Failures
+  come back as exit codes and are mapped to `fs.ErrNotExist`/`fs.ErrPermission`. It needs GNU coreutils and
+  findutils in the container (the `golang` and `debian` images; not busybox).
+- **Killing the tree:** killing the `docker exec` client does not stop the process in the container. Each command
+  gets a unique `LARP_EXEC_ID` environment variable; on abort or timeout every container process carrying it gets
+  SIGTERM, then SIGKILL after the grace period. A process that clears its environment escapes this; a container
+  sandbox is the boundary for untrusted work anyway.
+- **Signals** are read from the exit status as docker reports it (129–159 = 128 + signal), so a command that exits
+  with such a status itself is reported as killed.
+- **Layering:** it is its own package (layer 2) so its container-only code does not weigh on `execenv`'s coverage
+  gate; `execenv.ChunkWriter` (the UTF-8-safe output chunker) is exported for it and other ExecEnvs.
+
 ## Dependencies
 
 | Module | Used in | Justification |

@@ -350,12 +350,12 @@ func TestExecOutputChunksAreValidUTF8(t *testing.T) {
 
 func TestRuneWriter(t *testing.T) {
 	var chunks []string
-	w := newRuneWriter(func(b []byte) { chunks = append(chunks, string(b)) })
+	w := NewChunkWriter(func(b []byte) { chunks = append(chunks, string(b)) })
 	full := "a日本🚀b"
 	for i := range len(full) { // one byte at a time
 		_, _ = w.Write([]byte{full[i]})
 	}
-	w.flush()
+	w.Flush()
 	if strings.Join(chunks, "") != full {
 		t.Fatalf("reassembled %q", strings.Join(chunks, ""))
 	}
@@ -366,7 +366,7 @@ func TestRuneWriter(t *testing.T) {
 	}
 	chunks = nil
 	_, _ = w.Write([]byte("ok\xe6\x97")) // ends inside a character
-	w.flush()                            // truncated tail is still delivered
+	w.Flush()                            // truncated tail is still delivered
 	if strings.Join(chunks, "") != "ok\xe6\x97" || chunks[0] != "ok" {
 		t.Errorf("flush: %q", chunks)
 	}
@@ -375,11 +375,11 @@ func TestRuneWriter(t *testing.T) {
 	if strings.Join(chunks, "") != "bad\xff\xfe" {
 		t.Errorf("invalid bytes held back: %q", chunks)
 	}
-	n, err := newRuneWriter(nil).Write([]byte("discarded"))
+	n, err := NewChunkWriter(nil).Write([]byte("discarded"))
 	if n != 9 || err != nil {
 		t.Errorf("nil callback: %d %v", n, err)
 	}
-	newRuneWriter(nil).flush()
+	NewChunkWriter(nil).Flush()
 }
 
 func TestCompletePrefix(t *testing.T) {

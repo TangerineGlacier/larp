@@ -25,6 +25,7 @@
     "github.com/sreevatsansridhar/larp/core/tool/builtin": 90
   },
   "unchecked": {
-    "github.com/sreevatsansridhar/larp/core/examples/tea": "Interactive Bubble Tea program: its event handling is teabridge (gated at 90%); what remains is the terminal main loop, which needs a TTY. Its test drives the model headlessly."
+    "github.com/sreevatsansridhar/larp/core/examples/tea": "Interactive Bubble Tea program: its event handling is teabridge (gated at 90%); what remains is the terminal main loop, which needs a TTY. Its test drives the model headlessly.",
+    "github.com/sreevatsansridhar/larp/core/execenv/docker": "Most of it needs a running container. Its parsers are unit-tested everywhere; the container tests and the whole built-in tool suite run against it in the docker-env CI job (LARP_TEST_DOCKER)."
   }
 }
