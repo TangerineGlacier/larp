@@ -12,6 +12,45 @@ contracts that the TUI, provider, caching, benchmarking and web-UI workstreams b
 - Performance budgets and measurements: [`docs/perf.md`](docs/perf.md)
 - Decisions: [`DECISIONS.md`](DECISIONS.md)
 
+## Quick start
+
+```bash
+cd core
+go run ./examples/minimal                          # a scripted run, one styled line per event
+go run ./examples/minimal -scenario fix-bug        # read, edit and test a real Go package (see -h for all)
+go run ./examples/tea                              # the same engine inside a Bubble Tea program
+go run ./cmd/larp-rpc --mock examples/scripts/hello.json --cwd . --memory   # JSON-lines RPC on stdin/stdout
+```
+
+No API key is needed: the demos use `larptest.MockProvider`, which replays a scripted model. Using the engine from
+Go takes a provider and a prompt:
+
+```go
+a, err := agent.New(agent.Options{
+    Provider: provider,                                   // any contract.Provider
+    Tools:    reg,                                        // tool.NewRegistry(builtin.All(builtin.Options{})...)
+    Env:      env, CWD: env.CWD(), Files: execenv.NewTracker(), // env, _ := execenv.NewLocal(dir)
+})
+run, err := a.PromptText(ctx, "Fix the failing test.")
+for ev := range run.Events() { /* render */ }
+res := run.Wait() // res.Reason, res.FinalMessage, res.Usage
+```
+
+The Go snippets in the docs have runnable counterparts as `Example` tests in each package (for example `go doc -all ./core/agent`), so they cannot drift from the code.
+
+## Integrating with the engine
+
+Each workstream builds against the `contract` package and the documents below. Everything is versioned by
+`contract.ContractVersion` (changes: [`CONTRACTS_CHANGELOG.md`](CONTRACTS_CHANGELOG.md)).
+
+| Workstream | Start here | You implement or use |
+|---|---|---|
+| **TUI** (Bubble Tea) | [`docs/events.md`](docs/events.md), `core/examples/tea` | `teabridge.Subscribe(agent)` turns engine events into `tea.Msg`s: return `sub.Next()` from `Init` and after every `teabridge.EventMsg` in `Update`; `teabridge.Coalesce` merges text deltas to cut redraws. Drive the agent with `Prompt`, `Steer`, `FollowUp`, `Abort`, `Compact`; sessions come from `session.NewJSONL`. |
+| **Model provider** | [`docs/contracts.md`](docs/contracts.md) ("Provider") | A `contract.Provider` that streams `Stream*` events, maps errors to `ProviderError` codes (`context_overflow` makes the engine compact and retry), and registers itself with `contract.RegisterProvider`. Test it against scripted requests from `larptest`. |
+| **Prompt caching** | [`docs/extensions.md`](docs/extensions.md) | An `Extension` with a `TransformContext` hook that sets `CacheHint`s; `core/examples/extensions/cachebreak` is a starting point. Hints reach the provider, never the session. |
+| **Benchmarking** | [`docs/contracts.md`](docs/contracts.md) ("Headless API"), [`docs/perf.md`](docs/perf.md) | `headless.RunTask` runs one task and returns events, usage, tool-call count, duration and end reason; it never returns an error. |
+| **Web UI** | [`docs/rpc.md`](docs/rpc.md) | Run `larp-rpc` and speak JSON lines; `core/rpc/testdata/conformance` is a language-neutral test suite for your client. |
+
 ## Developing
 
 Requirements: Go 1.26 or newer. An older local Go works too: with the default `GOTOOLCHAIN=auto`, the go command

@@ -1,6 +1,6 @@
 # L.A.R.P. core engine: architecture
 
-Status: **Draft for review** · Module: `github.com/sreevatsansridhar/larp/core` (placeholder path, see D-002) ·
+Status: **Implemented** (Sprints 0–7; release candidate `core/v1.0.0-rc.1`) · Module: `github.com/sreevatsansridhar/larp/core` (placeholder path, see D-002) ·
 Language: **Go 1.26+** · Terminal stack: **Charm** (charm.sh) · Contract version: `0.1.0` (frozen at end of Sprint 0)
 
 L.A.R.P. is a minimal, extensible coding-agent harness, written in Go on the Charm ecosystem. This document covers

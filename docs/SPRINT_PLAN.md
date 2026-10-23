@@ -1,6 +1,6 @@
 # L.A.R.P. core engine: sprint plan
 
-Owner: core engine (`packages/core`) · Sprint length: 1 week · Team: one developer + Claude · Status: **Draft for Phase 0 review**
+Owner: core engine (`core/`) · Sprint length: 1 week · Team: one developer + Claude · Status: **Draft for Phase 0 review**
 
 Companion docs: [`ARCHITECTURE.md`](ARCHITECTURE.md) · tickets in [`tickets/`](tickets/) (one GitHub-issue-ready file per ticket).
 
