@@ -49,6 +49,8 @@ jobs:
   test:
     name: test (${{ matrix.os }}, go ${{ matrix.go }})
     runs-on: ${{ matrix.os }}
+    env:
+      LARP_CI: "1" # tests that need git, go or a POSIX shell fail instead of skipping (larptest.SkipMissing)
     strategy:
       fail-fast: false
       matrix:

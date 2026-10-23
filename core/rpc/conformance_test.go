@@ -155,7 +155,7 @@ func TestConformance(t *testing.T) {
 		name := strings.TrimSuffix(filepath.Base(file), ".jsonl")
 		t.Run(name, func(t *testing.T) {
 			if name == "abort" && runtime.GOOS == "windows" && strings.EqualFold(execenv.Shell(), "cmd.exe") {
-				t.Skip("scenario uses a POSIX shell command")
+				larptest.SkipMissing(t, "scenario uses a POSIX shell command; needs Git Bash on Windows")
 			}
 			runScenario(t, file, strings.TrimSuffix(file, ".jsonl")+".script.json")
 		})

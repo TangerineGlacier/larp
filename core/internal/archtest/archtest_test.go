@@ -64,6 +64,61 @@ func TestExportedAPIHasNoAny(t *testing.T) {
 	}
 }
 
+func TestEverySkipHasAReason(t *testing.T) {
+	root := moduleRoot(t)
+	fset := token.NewFileSet()
+	files := 0
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if d.Name() == "testdata" || (strings.HasPrefix(d.Name(), ".") && path != root) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		files++
+		for _, msg := range CheckSkipReasons(fset, f) {
+			t.Error(msg)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if files == 0 {
+		t.Fatal("no test files scanned")
+	}
+}
+
+func TestCheckSkipReasons(t *testing.T) {
+	src := `package p
+func TestA(t *testing.T) { t.Skip("no git") }
+func TestB(t *testing.T) { t.Skip() }
+func TestC(t *testing.T) { t.SkipNow() }
+func TestD(t *testing.T) { t.Skipf("x %d", 1); other.Skip() }
+func FuzzE(f *testing.F) { f.Fuzz(func(t *testing.T, s string) { t.Skip() }) }
+var x = 1
+`
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "p_test.go", src, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := CheckSkipReasons(fset, f)
+	if len(got) != 3 || !strings.Contains(got[0], "p_test.go:3") || !strings.Contains(got[1], "SkipNow") || !strings.Contains(got[2], ":5:") {
+		t.Errorf("findings %q", got)
+	}
+}
+
 func TestRules(t *testing.T) {
 	m := func(rel string) string { return Module + "/" + rel }
 	tests := []struct {

@@ -31,10 +31,10 @@ const (
 // its test in parallel, fixes the bug with edit, runs the tests with bash, and reports.
 func TestReadEditBashFixesBug(t *testing.T) {
 	if _, err := exec.LookPath("go"); err != nil {
-		t.Skip("go toolchain not on PATH")
+		larptest.SkipMissing(t, "go toolchain not on PATH")
 	}
 	if runtime.GOOS == "windows" && strings.EqualFold(execenv.Shell(), "cmd.exe") {
-		t.Skip("needs a POSIX shell")
+		larptest.SkipMissing(t, "needs a POSIX shell (Git Bash) on Windows")
 	}
 	dir := tempDir(t)
 	for name, content := range map[string]string{

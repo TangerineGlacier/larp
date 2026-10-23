@@ -41,7 +41,7 @@ func sh(cmd string) contract.ExecSpec { return contract.ExecSpec{Shell: cmd} }
 func needPOSIXShell(t *testing.T) {
 	t.Helper()
 	if runtime.GOOS == "windows" && gitBashForTests() == "" {
-		t.Skip("needs a POSIX shell (Git Bash) on Windows")
+		larptest.SkipMissing(t, "needs a POSIX shell (Git Bash) on Windows")
 	}
 }
 

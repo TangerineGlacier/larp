@@ -275,7 +275,7 @@ func runAbortCase(t *testing.T, tc abortCase, env contract.ExecEnv, files contra
 
 func TestAbortMatrixBashWithGrandchild(t *testing.T) {
 	if runtime.GOOS == "windows" && strings.EqualFold(execenv.Shell(), "cmd.exe") {
-		t.Skip("needs a POSIX shell")
+		larptest.SkipMissing(t, "needs a POSIX shell (Git Bash) on Windows")
 	}
 	larptest.CheckNoLeaks(t)
 	dir, err := filepath.EvalSymlinks(t.TempDir())

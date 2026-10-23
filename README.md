@@ -27,6 +27,20 @@ downloads the version `core/go.mod` asks for.
 golangci-lint is pinned in `tools/go.mod` and built into `bin/` on first use. The `tools` module is deliberately
 not part of `go.work`, so the linter's dependencies never change the versions `core` is built and tested with.
 
+### Skipping tests
+
+A test may skip only for one of these reasons, and must say which (`internal/archtest` rejects a skip without a
+reason outside fuzz targets):
+
+- **Not applicable on this OS**, e.g. POSIX signals on Windows.
+- **An optional tool is missing** (git, the go command, a POSIX shell such as Git Bash on Windows). Use
+  `larptest.SkipMissing`: CI sets `LARP_CI=1`, which turns these skips into failures, because CI provides every
+  tool. ripgrep is the exception: CI removes it on macOS on purpose, so the Go fallback runs end to end there.
+- **Symlinks are unavailable** (Windows without developer mode).
+- **`-short`**, for tests that build binaries or measure timing.
+
+Anything else (a known bug, a flaky test) needs a linked issue in the skip message.
+
 Every package that starts goroutines checks for leaks in `TestMain`:
 
 ```go

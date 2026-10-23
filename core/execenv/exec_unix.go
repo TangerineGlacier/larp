@@ -3,10 +3,13 @@
 package execenv
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -58,11 +61,11 @@ func (t *procTree) reap(grace time.Duration) {
 
 func (t *procTree) release() {}
 
-// waitGroupGone polls until no process is left in the group or d elapses.
+// waitGroupGone polls until no live process is left in the group or d elapses.
 func waitGroupGone(pgid int, d time.Duration) bool {
 	deadline := time.Now().Add(d)
 	for {
-		if err := syscall.Kill(-pgid, 0); errors.Is(err, syscall.ESRCH) {
+		if err := syscall.Kill(-pgid, 0); errors.Is(err, syscall.ESRCH) || onlyZombies(pgid) {
 			return true
 		}
 		if time.Now().After(deadline) {
@@ -91,4 +94,55 @@ func shellCommand(cmd string) (string, []string) {
 		}
 	}
 	return sh, []string{"-c", cmd}
+}
+
+// procDir is the proc filesystem (a variable for tests).
+var procDir = "/proc"
+
+// onlyZombies reports whether every process in the group has exited but is not yet
+// reaped. Orphans are reaped by init; in a container without an init process they stay
+// zombies forever, and without this check every aborted command would wait out the full
+// grace period. It reads /proc (Linux); elsewhere it reports false.
+func onlyZombies(pgid int) bool {
+	entries, err := os.ReadDir(procDir)
+	if err != nil {
+		return false
+	}
+	found := false
+	for _, e := range entries {
+		if e.Name()[0] < '0' || e.Name()[0] > '9' {
+			continue
+		}
+		b, err := os.ReadFile(procDir + "/" + e.Name() + "/stat")
+		if err != nil {
+			continue // the process just exited
+		}
+		state, group, ok := parseStat(b)
+		if !ok || group != pgid {
+			continue
+		}
+		if state != 'Z' {
+			return false
+		}
+		found = true
+	}
+	return found
+}
+
+// parseStat extracts the state and process group from a /proc/<pid>/stat line:
+// "pid (comm) state ppid pgrp ...". The command name may contain spaces and parentheses.
+func parseStat(b []byte) (state byte, pgrp int, ok bool) {
+	i := bytes.LastIndexByte(b, ')')
+	if i < 0 {
+		return 0, 0, false
+	}
+	fields := strings.Fields(string(b[i+1:]))
+	if len(fields) < 3 || len(fields[0]) != 1 {
+		return 0, 0, false
+	}
+	pgrp, err := strconv.Atoi(fields[2])
+	if err != nil {
+		return 0, 0, false
+	}
+	return fields[0][0], pgrp, true
 }

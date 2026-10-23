@@ -86,9 +86,9 @@ func checkWritable(ctx context.Context, tc *contract.ToolContext, t target, allo
 	if err != nil {
 		return err
 	}
-	_, insideAbs := relInside(tc.Env.CWD(), t.abs)
-	_, insideReal := relInside(root, t.real)
-	if !insideAbs || !insideReal {
+	// Only the resolved paths count (D-012): the same directory can be spelled
+	// differently, e.g. /var and /private/var on macOS, or through a symlinked CWD.
+	if _, inside := relInside(root, t.real); !inside {
 		return fmt.Errorf("refusing to modify %s: it is outside the working directory %s", t.show, filepath.ToSlash(tc.Env.CWD()))
 	}
 	return nil

@@ -330,6 +330,22 @@ default stays `Digest`: it costs nothing and cannot fail; `larp-rpc --compactor 
   an extension must not assume a single Setup per process.
 - **Registrations after `Setup` returns are ignored**, so an extension cannot add hooks while a run is reading them.
 
+### D-050 Cross-platform path and process details (CORE-048)
+
+- **The outside-CWD check uses resolved paths only** (as D-012 says). It used to also require the unresolved path to
+  be inside the CWD, which refused writes when the same directory was spelled two ways: `/var` and `/private/var` on
+  macOS, or a CWD reached through a symlink.
+- **Windows extended-length paths** (`\\?\C:\x`, `\\?\UNC\server\share\x`) are turned into their plain form when the
+  env receives them, so they compare correctly against the CWD. Go adds the prefix itself for long paths, so nothing
+  is lost. Volume GUID paths have no plain form and are left alone.
+- **Case:** on Windows and macOS, `relInside` and the file tracker compare case-insensitively (the default
+  filesystems are), which errs toward refusing a write on a case-sensitive volume, never toward allowing one.
+- **Zombies count as gone.** In a container without an init process, killed orphans are never reaped and stay
+  zombies. The process-group wait now ignores zombie members (via `/proc` on Linux), so an aborted command no longer
+  waits out the full grace period plus a second there. Test liveness checks treat zombies the same way.
+- **Skips:** see "Skipping tests" in the README. Missing-tool skips fail in CI (`LARP_CI`), and every skip states its
+  reason (enforced by `internal/archtest`).
+
 ## Dependencies
 
 | Module | Used in | Justification |

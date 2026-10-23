@@ -15,12 +15,13 @@ import (
 
 	"github.com/sreevatsansridhar/larp/core/contract"
 	"github.com/sreevatsansridhar/larp/core/execenv"
+	"github.com/sreevatsansridhar/larp/core/larptest"
 )
 
 func needShell(t *testing.T) {
 	t.Helper()
 	if runtime.GOOS == "windows" && strings.EqualFold(execenv.Shell(), "cmd.exe") {
-		t.Skip("bash tool tests need a POSIX shell (Git Bash) on Windows")
+		larptest.SkipMissing(t, "bash tool tests need a POSIX shell (Git Bash) on Windows")
 	}
 }
 

@@ -28,6 +28,9 @@ var _ contract.ExecEnv = (*Local)(nil)
 // NewLocal returns a Local environment rooted at cwd, which must be an existing directory.
 // A relative cwd is resolved against the process working directory.
 func NewLocal(cwd string) (*Local, error) {
+	if runtime.GOOS == "windows" {
+		cwd = trimWindowsPrefix(cwd)
+	}
 	abs, err := filepath.Abs(cwd)
 	if err != nil {
 		return nil, fmt.Errorf("execenv: %w", err)
@@ -57,6 +60,9 @@ func (l *Local) ResolvePath(p string) (string, error) {
 	if strings.ContainsRune(p, 0) {
 		return "", errors.New("path contains a NUL byte")
 	}
+	if runtime.GOOS == "windows" {
+		p = trimWindowsPrefix(p)
+	}
 	if p == "~" || strings.HasPrefix(p, "~/") || (runtime.GOOS == "windows" && strings.HasPrefix(p, `~\`)) {
 		if l.home == "" {
 			return "", errors.New("cannot expand ~: home directory unknown")
@@ -84,6 +90,9 @@ func (l *Local) Realpath(ctx context.Context, path string) (string, error) {
 	for {
 		real, err := filepath.EvalSymlinks(cur)
 		if err == nil {
+			if runtime.GOOS == "windows" {
+				real = trimWindowsPrefix(real)
+			}
 			parts := append([]string{real}, rest...)
 			return filepath.Join(parts...), nil
 		}

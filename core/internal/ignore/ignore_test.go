@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/sreevatsansridhar/larp/core/larptest"
 )
 
 func TestParseAndMatchBasics(t *testing.T) {
@@ -64,7 +66,7 @@ func TestDeeperFilesOverride(t *testing.T) {
 // is ignored if it or any parent directory is).
 func TestAgainstGit(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
+		larptest.SkipMissing(t, "git not installed")
 	}
 	dir := t.TempDir()
 	gitignores := map[string]string{

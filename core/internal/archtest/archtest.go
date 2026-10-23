@@ -282,3 +282,36 @@ func receiverExported(recv *ast.FieldList) bool {
 		}
 	}
 }
+
+// CheckSkipReasons reports Skip and SkipNow calls in a test file that give no reason.
+// Every skip must say why (see "Skipping tests" in the README). Fuzz targets are exempt:
+// there t.Skip() discards an uninteresting input.
+func CheckSkipReasons(fset *token.FileSet, file *ast.File) []string {
+	var found []string
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Body == nil || strings.HasPrefix(fn.Name.Name, "Fuzz") {
+			continue
+		}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			switch sel.Sel.Name {
+			case "SkipNow":
+				found = append(found, fmt.Sprintf("%s: SkipNow gives no reason; use Skip(reason)", fset.Position(call.Pos())))
+			case "Skip", "Skipf":
+				if len(call.Args) == 0 {
+					found = append(found, fmt.Sprintf("%s: %s without a reason", fset.Position(call.Pos()), sel.Sel.Name))
+				}
+			}
+			return true
+		})
+	}
+	return found
+}

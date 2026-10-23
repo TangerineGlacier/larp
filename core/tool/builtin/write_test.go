@@ -1,6 +1,7 @@
 package builtin
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/sreevatsansridhar/larp/core/execenv"
 )
 
 func writeArgs(path, content string) string {
@@ -151,5 +153,38 @@ func TestWriteConcurrencyKeyedOnRealPath(t *testing.T) {
 	te.tc.Env = nil
 	if c := w.Concurrency(json.RawMessage(writeArgs("x", "")), te.tc); c.Mode != contract.ConcurrencyExclusive {
 		t.Errorf("unresolvable path should be exclusive: %+v", c)
+	}
+}
+
+// TestWriteThroughAnotherSpellingOfCWD covers a working directory reached through a
+// symlink, like /var -> /private/var on macOS: a path spelled through either name is
+// inside, and an escape is still refused.
+func TestWriteThroughAnotherSpellingOfCWD(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	real := filepath.Join(base, "real")
+	if err := os.Mkdir(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err) // Windows without developer mode
+	}
+	env, err := execenv.NewLocal(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tc := &contract.ToolContext{CWD: link, Env: env, Files: execenv.NewTracker()}
+	for _, p := range []string{"a.txt", filepath.Join(link, "b.txt"), filepath.Join(real, "c.txt")} {
+		res, err := Write(Options{}).Execute(context.Background(), json.RawMessage(`{"path":`+mustJSON(p)+`,"content":"x"}`), tc)
+		if err != nil || res.IsError {
+			t.Errorf("write %s: %q %v", p, res.Content.Text(), err)
+		}
+	}
+	res, _ := Write(Options{}).Execute(context.Background(), json.RawMessage(`{"path":`+mustJSON(filepath.Join(base, "out.txt"))+`,"content":"x"}`), tc)
+	if !res.IsError || !strings.Contains(res.Content.Text(), "outside the working directory") {
+		t.Errorf("escape: %q", res.Content.Text())
 	}
 }
