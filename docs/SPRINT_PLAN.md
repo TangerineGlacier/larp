@@ -1243,7 +1243,7 @@ Load `CLAUDE.md` where a directory has no `AGENTS.md`.
 
 ```bash
 make check && make cover
-govulncheck ./core/...
+make vulncheck
 go run ./core/examples/minimal -scenario fix-bug
 ```
 
@@ -1525,7 +1525,7 @@ Updated at the end of each sprint: done, slipped, re-estimates, velocity.
 | 4 | 25 | 25 (CORE-029…035) | none | Demo green (`fix-bug`). |
 | 5 | 21 | 21 (CORE-036…040) | none | Demo: `larp-rpc --mock`, conformance suite. |
 | 6 | 20 | 20 (CORE-041…046) | CORE-041 tokenizer-accuracy criterion unverified (below) | Demo green (`long-session`, `extensions`). |
-| 7 | 25 | – | – | in progress |
+| 7 | 19 (+6 stretch) | 25 (CORE-047…055, stretch included) | RC tag and teammate sign-offs (external, below) | Demo green from a clean clone (`make check`, `make cover`, `make vulncheck`, `-scenario fix-bug`). |
 
 ### Sprint 0 review (2026-10-22)
 
@@ -1697,3 +1697,51 @@ response. The provider teammate should check it against real counts when the fir
 
 **Re-estimates:** none. The caching teammate can ship as an extension now (see `cachebreak`), and the benchmark
 teammate can pass extensions to `RunTask`.
+
+### Sprint 7 review (2026-10-23)
+
+**Done:** all 9 tickets, including the three nice-to-haves.
+- **Coverage:** gates on every package, 80% overall. Every un-gated package carries a written reason, enforced by
+  `covercheck`.
+- **Cross-platform hardening:** checked on macOS, on Linux in Docker, and by cross-compiling for Windows.
+- **Performance:** budgets measured and enforced (`docs/perf.md`).
+- **Docs:** runnable `Example` tests and a per-workstream integration guide in the README.
+- **Release candidate:** contract version `1.0.0`, `govulncheck` clean, changelogs written.
+- **Bug-bash:** five new fuzz targets.
+- **Optional extras:** a Docker `ExecEnv` that runs the whole tool suite in a container, a provider recorder, and the
+  `CLAUDE.md` fallback.
+
+**Found and fixed along the way:**
+- **A safety test that tested nothing.** The SIGKILL-escalation test passed because its child died from SIGTERM
+  anyway, so escalation never ran. Replaced with a helper process that really ignores SIGTERM, covering both
+  escalation paths.
+- **grep backends disagreed.** The Go fallback kept context lines after the match limit and ripgrep did not.
+- **`/var` vs `/private/var`.** Writes were refused when the working directory was spelled differently from the
+  resolved path (macOS temp dirs, symlinked checkouts).
+- **Slow aborts in containers without init.** Killed orphans stay zombies there, and the process-group wait counted
+  them as alive, adding about 2.5 s to every aborted command.
+- **Goroutine leak in `rpc.Serve`** after a `shutdown` command, found by the new RPC fuzzer's seed.
+- **Vulnerable dependencies.** `govulncheck` found standard-library issues reachable from our code in Go 1.26.0
+  and one in `golang.org/x/text`. The minimum is now Go 1.26.10 and x/text v0.39.0.
+- **A wrong demo command.** The plan's `govulncheck ./core/...` cannot run from the repository root. It is now
+  `make vulncheck`.
+
+**Not done (needs people or infrastructure):**
+- **The `core/v1.0.0-rc.1` tag** waits on two things: confirming the module path (D-002) and every teammate
+  confirming their integration builds against the RC.
+- **CI has never run** (no remote). The Windows tests and the optional `docker-env` job have therefore never
+  executed. Everything else was run locally, on macOS and on Linux in Docker.
+- **CORE-041's tokenizer-accuracy check** (Sprint 6) is still open.
+
+### Project retro
+
+- **Velocity:** 185 committed points across 8 sprints, all delivered, plus the 6 stretch points (191 in total).
+- **What worked:**
+  - Contracts frozen early and checked by tests: event order, conversation consistency, no `any`, and layering.
+  - Committing only when `make check`, `make test` and `make cover` all pass.
+  - Running demos and fuzzers on purpose. They found more real bugs than reviews did: the compaction limit on small
+    models, `seq` continuity over RPC, and the leak in `Serve`.
+- **What to repeat:** whenever a test passes suspiciously fast, check that it reaches the code it claims to test.
+  Coverage of `kill()` at 0% exposed one that never had.
+- **What hurt:** no remote, so no CI signal for Windows. That is the first thing to fix once the module path is
+  confirmed.

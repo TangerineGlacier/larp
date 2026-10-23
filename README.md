@@ -60,6 +60,7 @@ downloads the version `core/go.mod` asks for.
 |---|---|
 | `make check` | Formatting check (gofumpt, goimports), golangci-lint (incl. depguard layering), `go vet`, build |
 | `make test` | `go test -race ./...`, including the architecture tests in `core/internal/archtest` |
+| `make vulncheck` | govulncheck on `core` (known vulnerabilities reachable from the code) |
 | `make cover` | Tests with coverage, then `covercheck` enforces the thresholds in `core/coverage.json` |
 | `make fmt` | Apply formatting |
 | `make run-example` | Run `core/examples/minimal` |
