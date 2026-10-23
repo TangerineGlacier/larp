@@ -89,6 +89,7 @@ larp-rpc --mock script.json --cwd ./repo          # replay a MockProvider script
 larp-rpc --provider anthropic --model claude-x     # a provider registered in this binary
 larp-rpc --memory ...                              # keep sessions in memory instead of $LARP_HOME
 larp-rpc --compactor summary ...                   # LLM summaries for compaction (default: digest)
+larp-rpc --provider p --model m --record rec.json  # record the model's replies; replay with --mock rec.json
 ```
 
 Sessions are written as JSONL under `$LARP_HOME/sessions` (or `--home`), unless `--memory` is given. The system

@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"io"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -56,6 +59,48 @@ func TestPersistentStoreUsesHome(t *testing.T) {
 	t.Setenv("LARP_HOME", home)
 	if _, err := runCmd(t, "", "--mock", "../../examples/scripts/hello.json", "--cwd", t.TempDir(), "-v", "--compactor", "summary"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRecordFlag(t *testing.T) {
+	rec := filepath.Join(t.TempDir(), "rec.json")
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	var errOut bytes.Buffer
+	cmd := newRootCmd(inR, outW, &errOut)
+	cmd.SetArgs([]string{"--mock", "../../examples/scripts/hello.json", "--cwd", t.TempDir(), "--memory", "--record", rec})
+	cmd.SetOut(&errOut)
+	cmd.SetErr(&errOut)
+	done := make(chan error, 1)
+	go func() {
+		done <- cmd.ExecuteContext(context.Background())
+		_ = outW.Close()
+	}()
+	go func() { _, _ = io.WriteString(inW, `{"id":"1","type":"prompt","content":"hi"}`+"\n") }()
+	sc := bufio.NewScanner(outR)
+	for sc.Scan() {
+		if strings.Contains(sc.Text(), `"type":"agent_end"`) {
+			break
+		}
+	}
+	_ = inW.Close()
+	go func() {
+		for sc.Scan() { // drain until the server exits
+		}
+	}()
+	if err := <-done; err != nil {
+		t.Fatalf("%v\n%s", err, errOut.String())
+	}
+	m, err := larptest.LoadScript(rec)
+	if err != nil {
+		t.Fatalf("recording does not replay: %v", err)
+	}
+	n := 0
+	for range m.Stream(context.Background(), &contract.Request{}) {
+		n++
+	}
+	if n == 0 {
+		t.Error("recording is empty")
 	}
 }
 

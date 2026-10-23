@@ -42,7 +42,7 @@ func main() {
 
 type flags struct {
 	mock, provider, model, cwd, home string
-	compactor                        string
+	compactor, record                string
 	memory, verbose                  bool
 	maxTurns                         int
 }
@@ -68,6 +68,7 @@ func newRootCmd(stdin io.Reader, stdout, stderr io.Writer) *cobra.Command {
 	fl.StringVar(&f.home, "home", "", "L.A.R.P. home for sessions (default $LARP_HOME or ~/.larp)")
 	fl.BoolVar(&f.memory, "memory", false, "keep sessions in memory instead of writing JSONL files")
 	fl.IntVar(&f.maxTurns, "max-turns", 0, "maximum turns per run (0 = default)")
+	fl.StringVar(&f.record, "record", "", "record the model's streamed replies to a script file replayable with --mock")
 	fl.StringVar(&f.compactor, "compactor", "digest", `context compaction: "digest" (deterministic) or "summary" (asks the model; falls back to digest)`)
 	fl.BoolVarP(&f.verbose, "verbose", "v", false, "log engine diagnostics to stderr")
 	return cmd
@@ -83,6 +84,11 @@ func serve(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writ
 	provider, err := openProvider(f)
 	if err != nil {
 		return err
+	}
+	var rec *larptest.Recorder
+	if f.record != "" {
+		rec = larptest.Record(provider, f.record)
+		provider = rec
 	}
 	opts := rpc.Options{Provider: provider, CWD: f.cwd, MaxTurns: f.maxTurns, Logger: logger}
 	home := f.home
@@ -103,7 +109,14 @@ func serve(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writ
 		opts.Store = session.NewJSONL(home, session.Options{})
 	}
 	logger.Debug("serving", "cwd", f.cwd, "model", provider.Info().ID)
-	return rpc.Serve(ctx, stdin, stdout, opts)
+	err = rpc.Serve(ctx, stdin, stdout, opts)
+	if rec != nil {
+		if rerr := rec.Wait(); rerr != nil {
+			logger.Error("recording", "err", rerr)
+			err = errors.Join(err, rerr)
+		}
+	}
+	return err
 }
 
 func openProvider(f flags) (contract.Provider, error) {
