@@ -82,7 +82,8 @@ type server struct {
 
 // Serve runs the JSON-lines protocol (docs/rpc.md) until the input ends, a shutdown
 // command arrives, or ctx is cancelled. In every case an active run is aborted and has
-// ended before Serve returns.
+// ended before Serve returns. A goroutine reading in may outlive Serve while it is
+// blocked in in.Read (Go cannot interrupt a read); close in to release it.
 func Serve(ctx context.Context, in io.Reader, out io.Writer, opts Options) error {
 	if opts.Provider == nil {
 		return errors.New("rpc: Options.Provider is required")
@@ -111,6 +112,8 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, opts Options) error
 
 	lines := make(chan []byte)
 	readErr := make(chan error, 1)
+	done := make(chan struct{}) // closed when Serve returns, so the reader stops handing over lines
+	defer close(done)
 	go func() {
 		sc := bufio.NewScanner(in)
 		sc.Buffer(make([]byte, 0, 64<<10), maxLine)
@@ -119,6 +122,8 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, opts Options) error
 			select {
 			case lines <- line:
 			case <-ctx.Done():
+				return
+			case <-done:
 				return
 			}
 		}
