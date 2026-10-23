@@ -468,7 +468,9 @@ func TestPerformance(t *testing.T) {
 	for i := range 10000 {
 		mustAppend(t, s, user(fmt.Sprint(i)))
 	}
-	if d := time.Since(start); d > time.Second {
+	d := time.Since(start)
+	t.Logf("10k appends: %s", d)
+	if d > time.Second {
 		t.Errorf("10k appends took %s", d)
 	}
 	// ~50 MB session: entries with 5 KB of text each.
@@ -490,7 +492,9 @@ func TestPerformance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d := time.Since(start); d > 2*time.Second {
+	d = time.Since(start)
+	t.Logf("open a ~50 MB session: %s", d)
+	if d > 2*time.Second {
 		t.Errorf("opening a ~50 MB session took %s", d)
 	}
 	if len(re.Entries()) != 20000 {

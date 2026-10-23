@@ -183,21 +183,27 @@ func TestBashMillionLines(t *testing.T) {
 	}
 	te := newEnv(t)
 	start := time.Now()
-	res := te.call(Bash(), bashArgs(countTo(1000000), ""))
-	if d := time.Since(start); d > 5*time.Second {
+	var res contract.ToolResult
+	peak := larptest.PeakHeap(func() { res = te.call(Bash(), bashArgs(countTo(1000000), "")) })
+	d := time.Since(start)
+	t.Logf("1M lines: %s, peak heap %d MB", d, peak>>20)
+	if d > 5*time.Second {
 		t.Errorf("took %s", d)
 	}
-	d := details[BashDetails](t, res)
-	defer os.Remove(d.FullOutputPath)
+	if peak > 200<<20 { // CORE-049 budget; docs/perf.md
+		t.Errorf("peak heap %d MB (budget 200 MB)", peak>>20)
+	}
+	det := details[BashDetails](t, res)
+	defer os.Remove(det.FullOutputPath)
 	text := res.Content.Text()
-	if !d.Truncated || !strings.HasPrefix(text, "1\n2\n") || !strings.Contains(text, "999999\n1000000\n\n[exit code: 0]") ||
+	if !det.Truncated || !strings.HasPrefix(text, "1\n2\n") || !strings.Contains(text, "999999\n1000000\n\n[exit code: 0]") ||
 		!strings.Contains(text, "1000000 lines, 6888896 bytes in total") {
 		t.Errorf("text head %q tail %q", text[:20], text[len(text)-60:])
 	}
 	if !strings.Contains(text, fmt.Sprintf("[... %d lines omitted", 1000000-bashHeadLines-bashTailLines)) {
 		t.Error("omitted count wrong")
 	}
-	full, _ := os.ReadFile(d.FullOutputPath)
+	full, _ := os.ReadFile(det.FullOutputPath)
 	if bytes.Count(full, []byte("\n")) != 1000000 {
 		t.Errorf("full file has %d lines", bytes.Count(full, []byte("\n")))
 	}
