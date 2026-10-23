@@ -505,7 +505,8 @@ The parts come in a stable order so prompt caching works:
 
 1. `base`
 2. `tools`: a usage guide per tool
-3. `agents:<path>`: global `$LARP_HOME/AGENTS.md`, then `AGENTS.md` files from the repo root (nearest `.git`) down to
+3. `agents:<path>`: global `$LARP_HOME/AGENTS.md`, then one context file per directory (`AGENTS.md`, or `CLAUDE.md` where
+   there is none; `prompt.Options.ContextFileNames`) from the repo root (nearest `.git`) down to
    CWD
 4. `env`: CWD, OS, and the date (no time)
 5. `ext:<name>` contributions

@@ -92,7 +92,8 @@ larp-rpc --compactor summary ...                   # LLM summaries for compactio
 ```
 
 Sessions are written as JSONL under `$LARP_HOME/sessions` (or `--home`), unless `--memory` is given. The system
-prompt includes `$LARP_HOME/AGENTS.md` and the `AGENTS.md` files from the repository root down to `--cwd`. A command's
+prompt includes `$LARP_HOME/AGENTS.md` and the `AGENTS.md` files from the repository root down to `--cwd` (`CLAUDE.md`
+in directories without one). A command's
 `response` is always written before the events it causes.
 
 A real provider needs a binary that registers it. Go cannot load providers at runtime, so a `main` package

@@ -329,3 +329,42 @@ func texts(parts []contract.SystemPart) []string {
 	}
 	return out
 }
+
+func TestClaudeMDFallback(t *testing.T) {
+	pc, home, repo := tree(t)
+	// repo has AGENTS.md (wins over CLAUDE.md); repo/a has only CLAUDE.md; home has both.
+	write(t, filepath.Join(repo, "CLAUDE.md"), "claude repo rules\n")
+	if err := os.Remove(filepath.Join(repo, "a", "AGENTS.md")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(repo, "a", "CLAUDE.md"), "claude package rules\n")
+	write(t, filepath.Join(home, "CLAUDE.md"), "claude global\n")
+	parts, err := Build(context.Background(), pc, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"base", "tools", "agents:" + filepath.Join(home, "AGENTS.md"), "agents:" + filepath.Join(repo, "AGENTS.md"),
+		"agents:" + filepath.Join(repo, "a", "CLAUDE.md"), "env",
+	}
+	if !reflect.DeepEqual(ids(parts), want) {
+		t.Fatalf("parts %v\nwant  %v", ids(parts), want)
+	}
+	// Only AGENTS.md when asked; custom names in custom order.
+	parts, _ = Build(context.Background(), pc, Options{ContextFileNames: []string{"AGENTS.md"}})
+	if len(parts) != 5 {
+		t.Errorf("AGENTS.md only: %v", ids(parts))
+	}
+	parts, _ = Build(context.Background(), pc, Options{ContextFileNames: []string{"CLAUDE.md", "AGENTS.md"}})
+	if got := ids(parts); got[2] != "agents:"+filepath.Join(home, "CLAUDE.md") || got[3] != "agents:"+filepath.Join(repo, "CLAUDE.md") {
+		t.Errorf("CLAUDE.md first: %v", got)
+	}
+	// Creating AGENTS.md next to CLAUDE.md switches the cached prompt to it.
+	c := NewCache(Options{})
+	first, _ := c.Build(context.Background(), pc)
+	write(t, filepath.Join(repo, "a", "AGENTS.md"), "now agents\n")
+	second, _ := c.Build(context.Background(), pc)
+	if reflect.DeepEqual(ids(first), ids(second)) || ids(second)[4] != "agents:"+filepath.Join(repo, "a", "AGENTS.md") {
+		t.Errorf("cache did not notice the new AGENTS.md: %v", ids(second))
+	}
+}

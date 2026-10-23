@@ -19,8 +19,12 @@ import (
 // DefaultMaxFileBytes is the size above which an AGENTS.md file is truncated.
 const DefaultMaxFileBytes = 64 << 10
 
-// ContextFileName is the name of context files.
+// ContextFileName is the name of the standard context file.
 const ContextFileName = "AGENTS.md"
+
+// DefaultContextFileNames are the context file names looked for in each directory, in
+// order of preference: AGENTS.md, then CLAUDE.md for projects that only have that.
+var DefaultContextFileNames = []string{ContextFileName, "CLAUDE.md"}
 
 // Contribution is an extension's system-prompt contributor.
 type Contribution struct {
@@ -38,6 +42,9 @@ type Options struct {
 	Builder contract.PromptContributor
 	// Contributions are appended in order as "ext:" parts.
 	Contributions []Contribution
+	// ContextFileNames are the file names looked for in each directory, in order of
+	// preference; the first that exists is used (nil = DefaultContextFileNames).
+	ContextFileNames []string
 	// MaxFileBytes caps each context file (0 = DefaultMaxFileBytes).
 	MaxFileBytes int
 	// Now gives the date in the env part; nil means time.Now.
@@ -49,7 +56,8 @@ type Options struct {
 
 // Build assembles the system prompt. The parts come in a fixed order so prompt caching
 // works: "base", "tools", one "agents:<path>" part per context file (the global one in
-// pc.GlobalDir, then AGENTS.md from the repository root down to pc.CWD), "env", then
+// pc.GlobalDir, then one per directory from the repository root down to pc.CWD: AGENTS.md,
+// or CLAUDE.md where there is no AGENTS.md; see Options.ContextFileNames), "env", then
 // extension contributions. Identical inputs give byte-identical output.
 //
 // The repository root is the nearest ancestor of pc.CWD that contains .git (a directory
@@ -59,7 +67,7 @@ func Build(ctx context.Context, pc contract.PromptContext, opts Options) ([]cont
 	if opts.Builder != nil {
 		return opts.Builder(ctx, pc)
 	}
-	files, root, err := discover(ctx, pc)
+	files, root, err := discover(ctx, pc, opts.ContextFileNames)
 	if err != nil {
 		return nil, err
 	}
@@ -143,12 +151,18 @@ func (f contextFile) read(ctx context.Context) ([]byte, error) {
 }
 
 // discover finds the context files and the repository root ("" without one).
-func discover(ctx context.Context, pc contract.PromptContext) ([]contextFile, string, error) {
+func discover(ctx context.Context, pc contract.PromptContext, names []string) ([]contextFile, string, error) {
+	if names == nil {
+		names = DefaultContextFileNames
+	}
 	var files []contextFile
 	if pc.GlobalDir != "" {
-		p := filepath.Join(pc.GlobalDir, ContextFileName)
-		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
-			files = append(files, contextFile{path: p, global: true, stat: fmt.Sprintf("%d/%d", st.Size(), st.ModTime().UnixNano())})
+		for _, name := range names {
+			p := filepath.Join(pc.GlobalDir, name)
+			if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
+				files = append(files, contextFile{path: p, global: true, stat: fmt.Sprintf("%d/%d", st.Size(), st.ModTime().UnixNano())})
+				break
+			}
 		}
 	}
 	if pc.Env == nil || pc.CWD == "" {
@@ -180,16 +194,19 @@ func discover(ctx context.Context, pc contract.PromptContext) ([]contextFile, st
 		}
 	}
 	for _, dir := range dirs {
-		p := filepath.Join(dir, ContextFileName)
-		if len(files) > 0 && files[0].global && files[0].path == p {
+		if len(files) > 0 && files[0].global && filepath.Dir(files[0].path) == dir {
 			continue // the global directory is inside the repository
 		}
-		st, err := pc.Env.Stat(ctx, p)
-		if err != nil && ctx.Err() != nil {
-			return nil, "", ctx.Err()
-		}
-		if st != nil && st.Type == contract.TypeFile {
-			files = append(files, contextFile{path: p, env: pc.Env, stat: fmt.Sprintf("%d/%d", st.Size, st.ModTime.UnixNano())})
+		for _, name := range names {
+			p := filepath.Join(dir, name)
+			st, err := pc.Env.Stat(ctx, p)
+			if err != nil && ctx.Err() != nil {
+				return nil, "", ctx.Err()
+			}
+			if st != nil && st.Type == contract.TypeFile {
+				files = append(files, contextFile{path: p, env: pc.Env, stat: fmt.Sprintf("%d/%d", st.Size, st.ModTime.UnixNano())})
+				break // the first name present wins
+			}
 		}
 	}
 	return files, root, nil
@@ -281,7 +298,7 @@ func (c *Cache) Build(ctx context.Context, pc contract.PromptContext) ([]contrac
 	if c.opts.Builder != nil {
 		return c.opts.Builder(ctx, pc)
 	}
-	files, root, err := discover(ctx, pc)
+	files, root, err := discover(ctx, pc, c.opts.ContextFileNames)
 	if err != nil {
 		return nil, err
 	}
