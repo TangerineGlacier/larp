@@ -1,6 +1,6 @@
 module github.com/sreevatsansridhar/larp/core
 
-go 1.26.0
+go 1.26.10
 
 require (
 	charm.land/bubbles/v2 v2.2.1
@@ -15,7 +15,7 @@ require (
 	github.com/spf13/cobra v1.10.2
 	go.uber.org/goleak v1.3.0
 	golang.org/x/sys v0.49.0
-	golang.org/x/text v0.24.0
+	golang.org/x/text v0.39.0
 )
 
 require (

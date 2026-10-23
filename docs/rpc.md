@@ -17,7 +17,7 @@ Status: **implemented** (CORE-039; `compact` since CORE-042).
 - **Unknown fields are ignored** in both directions.
 
 ```
-← {"type":"ready","contractVersion":"0.1.0","capabilities":["prompt","steer","follow_up","abort",…]}
+← {"type":"ready","contractVersion":"1.0.0","capabilities":["prompt","steer","follow_up","abort",…]}
 → {"id":"1","type":"prompt","content":"fix the failing test"}
 ← {"type":"response","id":"1","command":"prompt","ok":true,"data":{"runId":"run_01"}}
 ← {"type":"event","event":{"type":"agent_start","seq":1,"ts":1792000000001,"runId":"run_01",…}}

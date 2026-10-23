@@ -45,6 +45,9 @@ jobs:
       - name: go vet
         working-directory: core
         run: go vet ./...
+      - name: govulncheck
+        working-directory: core
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
   test:
     name: test (${{ matrix.os }}, go ${{ matrix.go }})

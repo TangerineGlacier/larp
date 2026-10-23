@@ -1,4 +1,4 @@
-{"type":"agent_start","seq":1,"ts":1792000000007,"runId":"run_err","contractVersion":"0.1.0","model":{"id":"mock-1","provider":"mock","displayName":"Mock Model","contextWindow":200000,"maxOutputTokens":8192,"supportsImages":true,"supportsThinking":true,"pricing":{"inputPerMTok":3,"outputPerMTok":15}}}
+{"type":"agent_start","seq":1,"ts":1792000000007,"runId":"run_err","contractVersion":"1.0.0","model":{"id":"mock-1","provider":"mock","displayName":"Mock Model","contextWindow":200000,"maxOutputTokens":8192,"supportsImages":true,"supportsThinking":true,"pricing":{"inputPerMTok":3,"outputPerMTok":15}}}
 {"type":"turn_start","seq":2,"ts":1792000000014,"runId":"run_err","turn":1}
 {"type":"message_start","seq":3,"ts":1792000000021,"runId":"run_err","message":{"role":"user","id":"msg_u1","timestamp":1792000000001,"content":[{"type":"text","text":"Summarize the repo."}],"origin":"prompt"}}
 {"type":"message_end","seq":4,"ts":1792000000028,"runId":"run_err","message":{"role":"user","id":"msg_u1","timestamp":1792000000001,"content":[{"type":"text","text":"Summarize the repo."}],"origin":"prompt"}}

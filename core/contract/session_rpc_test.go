@@ -130,7 +130,7 @@ func TestRPCCommandContentBlocks(t *testing.T) {
 
 func TestRPCOutLinesRoundTrip(t *testing.T) {
 	lines := []string{
-		`{"type":"ready","contractVersion":"0.1.0","capabilities":["prompt","steer"]}`,
+		`{"type":"ready","contractVersion":"1.0.0","capabilities":["prompt","steer"]}`,
 		`{"type":"response","id":"7","command":"prompt","ok":true,"data":{"runId":"r1"}}`,
 		`{"type":"response","id":"8","command":"fork","ok":false,"error":{"code":"not_found","message":"no entry e9"}}`,
 		`{"type":"event","event":{"type":"turn_start","seq":4,"ts":10,"runId":"r1","turn":1}}`,

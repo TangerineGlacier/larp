@@ -53,7 +53,7 @@ Each workstream builds against the `contract` package and the documents below. E
 
 ## Developing
 
-Requirements: Go 1.26 or newer. An older local Go works too: with the default `GOTOOLCHAIN=auto`, the go command
+Requirements: Go 1.26.10 or newer (the first 1.26 release without known vulnerabilities in the code paths L.A.R.P. uses). An older local Go works too: with the default `GOTOOLCHAIN=auto`, the go command
 downloads the version `core/go.mod` asks for.
 
 | Command | What it does |

@@ -1,7 +1,7 @@
 # L.A.R.P. core engine: architecture
 
 Status: **Implemented** (Sprints 0–7; release candidate `core/v1.0.0-rc.1`) · Module: `github.com/sreevatsansridhar/larp/core` (placeholder path, see D-002) ·
-Language: **Go 1.26+** · Terminal stack: **Charm** (charm.sh) · Contract version: `0.1.0` (frozen at end of Sprint 0)
+Language: **Go 1.26+** · Terminal stack: **Charm** (charm.sh) · Contract version: `1.0.0` (release candidate; `0.1.0` was frozen at the end of Sprint 0)
 
 L.A.R.P. is a minimal, extensible coding-agent harness, written in Go on the Charm ecosystem. This document covers
 `core/`, the engine that every other part plugs into. The TUI (Bubble Tea), the model selector/provider layer, prompt
@@ -50,7 +50,7 @@ larp/
 ├── .github/workflows/ci.yml      lint, vet, test -race on ubuntu, macos, windows
 ├── docs/                         ARCHITECTURE, SPRINT_PLAN, contracts, events, rpc, extensions, tickets/
 └── core/                         module github.com/sreevatsansridhar/larp/core
-    ├── go.mod                    go 1.26.0
+    ├── go.mod                    go 1.26.10
     ├── contract/                 TYPES + JSON codecs ONLY (stdlib imports only). Teammates import this.
     │   ├── message.go            Message, content blocks, Usage, StopReason, CacheHint
     │   ├── provider.go           Provider, ModelInfo, Request, ProviderEvent, ProviderError
@@ -550,7 +550,7 @@ in each direction. The web UI can use any language for its client. Full protocol
 
 ```
 → {"id":"1","type":"prompt","content":"fix the test"}
-← {"type":"ready","contractVersion":"0.1.0","capabilities":[…]}
+← {"type":"ready","contractVersion":"1.0.0","capabilities":[…]}
 ← {"type":"response","id":"1","ok":true,"data":{"runId":"r_…"}}
 ← {"type":"event","event":{"type":"agent_start","seq":1,…}}
 ```

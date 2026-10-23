@@ -26,7 +26,7 @@ Go equivalents:
 other workstreams.
 
 ### D-002 Module path `github.com/sreevatsansridhar/larp/core` (placeholder) **[contract]**
-There is no remote yet. This path is a placeholder and **must be confirmed before the `core/v0.1.0` tag**, because
+There is no remote yet. This path is a placeholder and **must be confirmed before the first tag (`core/v1.0.0-rc.1`)**, because
 teammates import it. Changing it after the tag is a breaking change.
 
 ### D-003 Flat events instead of Pi's `message_update` wrapper **[contract]**
@@ -109,8 +109,9 @@ Engine packages (`agent`, `tool`, `session`, …) import no `charm.land` module.
 only in `examples/` and `cmd/`. A headless benchmark build pulls in no UI code. depguard enforces this.
 
 ### D-025 Go 1.26 minimum
-`charm.land/bubbletea/v2` requires Go 1.26. `go 1.26.0` in `go.mod`, with `GOTOOLCHAIN=auto` for older local Go. CI
-tests 1.26 and stable.
+`charm.land/bubbletea/v2` requires Go 1.26. `go.mod` says `go 1.26.10` (raised from 1.26.0 at the release candidate:
+govulncheck found standard-library vulnerabilities in `net/url` and `os` that 1.26.0 has and our code reaches), with
+`GOTOOLCHAIN=auto` for older local Go. CI tests that minimum and stable, and runs govulncheck.
 
 ## Sprint 0
 

@@ -16,9 +16,11 @@ line.
 No breaking changes in the last two days of a sprint, and none after `1.0.0-rc.1` without every teammate's
 agreement. Every change under `core/contract/` needs an entry here.
 
-## Unreleased (since 0.1.0)
+## 1.0.0 (release candidate `core/v1.0.0-rc.1`, 2026-10-23)
 
-Additive, plus clarifications. The version is bumped once at the release candidate (CORE-051).
+The first stable version. From here on, breaking changes need a major version and every teammate's agreement
+(Policy above). Compared with 0.1.0 the changes are additive, plus clarifications and three behaviour changes that
+consumers may notice (RPC `compact` response, RPC `seq` continuity, failed messages not resent), all listed below.
 
 - **RPC `compact`** is implemented. Its response is `{"runId"}` (the draft said `{"tokensBefore","tokensAfter"}`); the
   token counts arrive in `compaction_end`. The run has no turns. (CORE-042)

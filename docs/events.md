@@ -123,7 +123,7 @@ Go type: `contract.AgentStart`
   "seq": 1,
   "ts": 1792000000007,
   "runId": "run_text",
-  "contractVersion": "0.1.0",
+  "contractVersion": "1.0.0",
   "model": {
     "id": "mock-1",
     "provider": "mock",
