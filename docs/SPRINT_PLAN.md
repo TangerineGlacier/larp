@@ -1524,7 +1524,7 @@ Updated at the end of each sprint: done, slipped, re-estimates, velocity.
 | 3 | 21 | 21 (CORE-024…028) | 3 abort-matrix rows deferred to CORE-045 (hooks) | Demo green (`bash`, `abort`, `steer`). |
 | 4 | 25 | 25 (CORE-029…035) | none | Demo green (`fix-bug`). |
 | 5 | 21 | 21 (CORE-036…040) | none | Demo: `larp-rpc --mock`, conformance suite. |
-| 6 | 20 | 20 (CORE-041…046) | CORE-041 tokenizer-accuracy criterion unverified (below) | Demo green (`long-session`, `extensions`). |
+| 6 | 20 | 20 (CORE-041…046) | none (CORE-041 tokenizer check closed 2026-10-24, below) | Demo green (`long-session`, `extensions`). |
 | 7 | 19 (+6 stretch) | 25 (CORE-047…055, stretch included) | RC tag and teammate sign-offs (external, below) | Demo green from a clean clone (`make check`, `make cover`, `make vulncheck`, `-scenario fix-bug`). |
 
 ### Sprint 0 review (2026-10-22)
@@ -1691,9 +1691,19 @@ a session picker from `list_sessions`/`resume_session`.
 - Headless runs leave out the global `AGENTS.md`, so benchmark results do not depend on the machine (D-048).
 - `examples/extensions` is layer 6, so the demo binaries can import the example extensions.
 
-**Not verified:** CORE-041's "within ±25% of a reference tokenizer" criterion. No tokenizer is available offline.
-The estimate is anchored on the provider's reported usage, so its error only covers messages added since the last
-response. The provider teammate should check it against real counts when the first real provider lands.
+**Tokenizer accuracy (CORE-041), verified 2026-10-24:** the bytes/4 estimate was checked against tiktoken's
+`cl100k_base` and `o200k_base` encodings on this repository's own text. It is within the ±25% criterion
+everywhere, but it always undercounts:
+
+| Text | Estimate vs `cl100k_base` | vs `o200k_base` |
+|---|---|---|
+| Go source (181 files, 946 KB) | −12.7% | −12.8% |
+| Markdown (68 files, 345 KB) | −5.3% | −5.0% |
+| JSON/JSONL fixtures (21 files, 32 KB) | −21.3% | −22.1% |
+
+JSON-heavy tool results come closest to the bound. The error only applies to messages added since the last
+provider-reported usage, and the reserve absorbs it, so the constant stays at 4. Neither encoding is a Claude
+tokenizer, so the provider teammate should still compare against real counts when the first real provider lands.
 
 **Re-estimates:** none. The caching teammate can ship as an extension now (see `cachebreak`), and the benchmark
 teammate can pass extensions to `RunTask`.
@@ -1731,7 +1741,8 @@ teammate can pass extensions to `RunTask`.
   confirming their integration builds against the RC.
 - **CI has never run** (no remote). The Windows tests and the optional `docker-env` job have therefore never
   executed. Everything else was run locally, on macOS and on Linux in Docker.
-- **CORE-041's tokenizer-accuracy check** (Sprint 6) is still open.
+- ~~**CORE-041's tokenizer-accuracy check** (Sprint 6).~~ Closed 2026-10-24: within ±25% of two reference
+  tokenizers (see the Sprint 6 review).
 
 ### Project retro
 

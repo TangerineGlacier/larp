@@ -364,6 +364,17 @@ package now read it through the env).
 - **Layering:** it is its own package (layer 2) so its container-only code does not weigh on `execenv`'s coverage
   gate; `execenv.ChunkWriter` (the UTF-8-safe output chunker) is exported for it and other ExecEnvs.
 
+### D-052 Token estimate stays at four bytes per token (CORE-041)
+
+Checked on 2026-10-24 against tiktoken's `cl100k_base` and `o200k_base` on this repository's Go source, Markdown
+and JSON fixtures, the bytes/4 estimate undercounts by 5% (prose), 13% (Go) and 22% (JSON). That is within the
+ticket's ±25%, so the constant is unchanged.
+- **Why not tune it:** the estimate only covers messages added since the last provider-reported usage, and the
+  reserve (at least 16k tokens, or half the window on small models) absorbs an undercount of that tail. A
+  provider's `context_overflow` error still triggers compact-and-retry.
+- **Caveat:** neither encoding is a Claude tokenizer. If real counts show a larger gap, switch to about 3.3
+  bytes per token for JSON-like text rather than changing the anchor logic.
+
 ## Dependencies
 
 | Module | Used in | Justification |

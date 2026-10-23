@@ -30,7 +30,7 @@ The first release candidate. Contract version `1.0.0`.
 
 ### Quality
 
-- Tests run with `-race` on Linux, macOS and Windows; coverage is 94% overall with per-package gates, and every
+- Tests run with `-race` on Linux and macOS (Windows in CI once it runs); coverage is 91.5% overall with per-package gates, and every
   un-gated package has a written reason. Architecture rules (layering, no `any` in exported APIs, skips need a
   reason) are tests.
 - Performance budgets are measured and enforced (docs/perf.md).
@@ -39,5 +39,6 @@ The first release candidate. Contract version `1.0.0`.
 ### Known limitations
 
 - Windows support is built and vetted but its tests run only in CI, which has not run yet (no remote).
-- The token estimate has not been checked against a real tokenizer (CORE-041).
+- The token estimate (four bytes per token) undercounts by 5–22% against OpenAI's tiktoken tokenizers, within
+  the ±25% target; it has not been checked against Claude's tokenizer (D-052).
 - The module path `github.com/sreevatsansridhar/larp/core` is a placeholder until confirmed (D-002).
