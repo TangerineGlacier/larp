@@ -8,9 +8,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
-	"github.com/sreevatsansridhar/larp/core/larptest"
-	"github.com/sreevatsansridhar/larp/core/rpc"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/rpc"
 )
 
 // Serve speaks the JSON-lines protocol (docs/rpc.md) on any reader and writer; larp-rpc
@@ -31,11 +31,11 @@ func ExampleServe() {
 		case line.Ready != nil:
 			fmt.Println("ready", line.Ready.ContractVersion)
 		case line.Response != nil:
-			fmt.Println("response", line.Response.ID, line.Response.Command, line.Response.OK)
+			fmt.Println("response", line.Response.ID, line.Response.Command, line.Response.Success)
 		}
 	}
 	// Output:
-	// ready 1.0.0
+	// ready 2.0.0
 	// response 1 get_state true
 	// response 2 shutdown true
 }

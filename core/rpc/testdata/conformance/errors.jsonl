@@ -1,14 +1,14 @@
 {"sendRaw": "{this is not json"}
-{"expect": {"id": "", "ok": false, "error": {"code": "parse_error"}}}
+{"expect": {"command": "parse", "success": false, "code": "parse_error"}}
 {"sendRaw": "{\"id\":\"c1\",\"type\":\"get_state\"}\r"}
-{"expect": {"id": "c1", "ok": true}}
+{"expect": {"id": "c1", "success": true}}
 {"send": {"id": "2", "type": "teleport"}}
-{"expect": {"id": "2", "ok": false, "error": {"code": "unknown_command"}}}
-{"send": {"id": "3", "type": "prompt", "content": ""}}
-{"expect": {"id": "3", "ok": false, "error": {"code": "invalid_params"}}}
-{"send": {"id": "4", "type": "prompt", "content": [{"type": "text", "text": "blocks work too"}]}}
-{"expect": {"id": "4", "ok": true}}
+{"expect": {"id": "2", "success": false, "error": "Unknown command: teleport", "code": "unknown_command"}}
+{"send": {"id": "3", "type": "prompt", "message": ""}}
+{"expect": {"id": "3", "success": false, "code": "invalid_params"}}
+{"send": {"id": "4", "type": "prompt", "message": "images work too", "images": [{"type": "image", "mimeType": "image/png", "data": "iVBORw0KGgo="}]}}
+{"expect": {"id": "4", "success": true}}
 {"until": {"type": "agent_end", "reason": "completed"}}
 {"send": {"id": "5", "type": "shutdown"}}
-{"expect": {"id": "5", "ok": true}}
+{"expect": {"id": "5", "success": true}}
 {"exit": true}

@@ -7,17 +7,17 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
-	"github.com/sreevatsansridhar/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/larptest"
 )
 
 // FuzzServeLine: any input line gets exactly one response (blank lines none), every
 // output line decodes, and the server still answers and shuts down afterwards.
 func FuzzServeLine(f *testing.F) {
 	for _, s := range []string{
-		`{"id":"1","type":"get_state"}`, `{"id":"1","type":"prompt","content":"hi"}`, `{not json`,
+		`{"id":"1","type":"get_state"}`, `{"id":"1","type":"prompt","message":"hi"}`, `{not json`,
 		`{"id":"1","type":"branch","entryId":"x"}`, `{"id":"1","type":"set_model","model":"/"}`,
-		`{"type":"prompt"}`, `{"id":"1","type":"steer","content":[{"type":"image","mimeType":"image/png","data":"!"}]}`,
+		`{"type":"prompt"}`, `{"id":"1","type":"steer","message":[{"type":"image","mimeType":"image/png","data":"!"}]}`,
 		`{"id":"1","type":"compact"}`, `[]`, `"str"`, `{"id":7,"type":"abort"}`, " ",
 		`{"id":"1","type":"shutdown"}`,
 	} {
@@ -47,12 +47,12 @@ func FuzzServeLine(f *testing.F) {
 			if r := ol.Response; r != nil {
 				switch r.ID {
 				case "__state":
-					sawState = r.OK
+					sawState = r.Success
 				case "__bye":
-					sawBye = r.OK
+					sawBye = r.Success
 				default:
 					responses++
-					shutdown = shutdown || (r.OK && r.Command == contract.RPCShutdown)
+					shutdown = shutdown || (r.Success && r.Command == contract.RPCShutdown)
 				}
 			}
 		}

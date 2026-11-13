@@ -5,13 +5,15 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
-	"github.com/sreevatsansridhar/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/bifrostx"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/larptest"
 )
 
 func runCmd(t *testing.T, stdin string, args ...string) (string, error) {
@@ -26,13 +28,13 @@ func runCmd(t *testing.T, stdin string, args ...string) (string, error) {
 }
 
 func TestServeWithMockScript(t *testing.T) {
-	out, err := runCmd(t, `{"id":"1","type":"prompt","content":"hi"}`+"\n",
+	out, err := runCmd(t, `{"id":"1","type":"prompt","message":"hi"}`+"\n",
 		"--mock", "../../examples/scripts/hello.json", "--cwd", t.TempDir(), "--memory")
 	if err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if !strings.HasPrefix(lines[0], `{"type":"ready"`) || !strings.Contains(lines[1], `"command":"prompt","ok":true`) {
+	if !strings.HasPrefix(lines[0], `{"type":"ready"`) || !strings.Contains(lines[1], `"command":"prompt","success":true`) {
 		t.Errorf("output:\n%s", out)
 	}
 	var events []contract.Event
@@ -76,7 +78,7 @@ func TestRecordFlag(t *testing.T) {
 		done <- cmd.ExecuteContext(context.Background())
 		_ = outW.Close()
 	}()
-	go func() { _, _ = io.WriteString(inW, `{"id":"1","type":"prompt","content":"hi"}`+"\n") }()
+	go func() { _, _ = io.WriteString(inW, `{"id":"1","type":"prompt","message":"hi"}`+"\n") }()
 	sc := bufio.NewScanner(outR)
 	for sc.Scan() {
 		if strings.Contains(sc.Text(), `"type":"agent_end"`) {
@@ -106,14 +108,28 @@ func TestRecordFlag(t *testing.T) {
 
 var registerOnce sync.Once
 
+// isolate clears every provider key and points LARP_HOME at an empty directory, so the result does
+// not depend on the developer's environment; it returns the home.
+func isolate(t *testing.T) string {
+	t.Helper()
+	for _, p := range bifrostx.Providers() {
+		t.Setenv(bifrostx.EnvVar(p), "")
+	}
+	home := t.TempDir()
+	t.Setenv("LARP_HOME", home)
+	return home
+}
+
 func TestProviderFlagErrors(t *testing.T) {
+	isolate(t)
 	cases := map[string][]string{
-		"no model":      {},
-		"both":          {"--mock", "x.json", "--provider", "p"},
-		"missing model": {"--provider", "p"},
-		"unknown":       {"--provider", "nobody", "--model", "m"},
-		"bad script":    {"--mock", "missing.json"},
-		"bad compactor": {"--mock", "../../examples/scripts/hello.json", "--compactor", "magic"},
+		"no model":       {},
+		"both":           {"--mock", "x.json", "--provider", "p"},
+		"mock and model": {"--mock", "x.json", "--model", "anthropic/claude-sonnet-5-5"},
+		"missing model":  {"--provider", "p"},
+		"unknown":        {"--provider", "nobody", "--model", "m"},
+		"bad script":     {"--mock", "missing.json"},
+		"bad compactor":  {"--mock", "../../examples/scripts/hello.json", "--compactor", "magic"},
 	}
 	for name, args := range cases {
 		if _, err := runCmd(t, "", append(args, "--memory")...); err == nil {
@@ -128,5 +144,40 @@ func TestProviderFlagErrors(t *testing.T) {
 	}
 	if _, err := runCmd(t, "", "--provider", "cmd-test", "--model", "m", "--memory", "--cwd", t.TempDir()); err != nil {
 		t.Errorf("registered provider: %v", err)
+	}
+}
+
+// --model goes through the shared resolver: references, typos with suggestions, and the settings
+// default. Opening a Bifrost provider makes no request, so no key or network is needed until a prompt.
+func TestModelResolution(t *testing.T) {
+	home := isolate(t)
+	if _, err := runCmd(t, "", "--model", "anthropic/claude-sonnet-5-5:high", "--memory", "--cwd", t.TempDir()); err != nil {
+		t.Errorf("a catalog model: %v", err)
+	}
+	_, err := runCmd(t, "", "--model", "anthropic/claude-sonet-5-5", "--memory")
+	if err == nil || !strings.Contains(err.Error(), "did you mean anthropic/claude-sonnet-5-5") {
+		t.Errorf("typo: %v", err)
+	}
+	if _, err := runCmd(t, "", "--memory"); err == nil || !strings.Contains(err.Error(), "API key") {
+		t.Errorf("no key, no settings: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "settings.json"), []byte(`{"defaultModel":"anthropic/claude-opus-5-5"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runCmd(t, "", "--memory", "--cwd", t.TempDir()); err != nil {
+		t.Errorf("settings default: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "settings.json"), []byte(`{`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runCmd(t, "", "--memory"); err == nil || !strings.Contains(err.Error(), "settings") {
+		t.Errorf("broken settings: %v", err)
+	}
+	t.Setenv("ANTHROPIC_API_KEY", "sk-test")
+	if err := os.WriteFile(filepath.Join(home, "settings.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runCmd(t, "", "--memory", "--cwd", t.TempDir()); err != nil {
+		t.Errorf("a key picks pi's default model: %v", err)
 	}
 }

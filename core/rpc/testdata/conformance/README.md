@@ -11,7 +11,7 @@ Each `<name>.jsonl` file is a list of steps, one JSON object per line:
 | `{"send": {...}}` | Write this command line to the server. |
 | `{"sendRaw": "..."}` | Write this exact text plus `\n` (malformed input, CRLF, …). |
 | `{"expect": {...}}` | Read lines until a **response** whose fields include every field given here (partial match; nested objects match partially too). Events seen on the way are fine. |
-| `{"until": {...}}` | Read lines until an **event** whose fields include every field given. |
+| `{"until": {...}}` | Read lines until an **event** (any line that is not a `response`; events are written bare, as in pi) whose fields include every field given. |
 | `{"exit": true}` | The server process must exit with status 0 without further input. |
 
 The server is started with `--mock <name>.script.json --memory --cwd <temp dir>`.

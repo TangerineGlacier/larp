@@ -11,14 +11,14 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/sreevatsansridhar/larp/core/agent"
-	"github.com/sreevatsansridhar/larp/core/compaction"
-	"github.com/sreevatsansridhar/larp/core/contract"
-	"github.com/sreevatsansridhar/larp/core/execenv"
-	"github.com/sreevatsansridhar/larp/core/prompt"
-	"github.com/sreevatsansridhar/larp/core/session"
-	"github.com/sreevatsansridhar/larp/core/tool"
-	"github.com/sreevatsansridhar/larp/core/tool/builtin"
+	"github.com/TangerineGlacier/larp/core/agent"
+	"github.com/TangerineGlacier/larp/core/compaction"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/execenv"
+	"github.com/TangerineGlacier/larp/core/prompt"
+	"github.com/TangerineGlacier/larp/core/session"
+	"github.com/TangerineGlacier/larp/core/tool"
+	"github.com/TangerineGlacier/larp/core/tool/builtin"
 )
 
 // maxLine bounds one command line (prompts may carry images).
@@ -38,9 +38,15 @@ type Options struct {
 	Tools []contract.Tool
 	// System is a fixed system prompt. When nil, the prompt is built (prompt.Cache) from
 	// the base instructions, the tools, the AGENTS.md files and the environment.
-	System []contract.SystemPart
+	System []contract.Section
+	// Models are the models get_available_models lists and cycle_model cycles through, each
+	// openable with contract.OpenProvider. Empty means only the current model.
+	Models []contract.ModelInfo
 	// GlobalDir holds the global AGENTS.md (normally $LARP_HOME); "" means none.
 	GlobalDir string
+	// Thinking is the thinking level of new sessions, clamped to the model; resumed sessions keep
+	// their own. Empty means the engine default (off).
+	Thinking contract.ThinkingLevel
 	// MaxTurns caps each run; 0 means the agent default.
 	MaxTurns int
 	// Extensions are set up for every agent the server creates (one per session switch).
@@ -56,8 +62,18 @@ type Options struct {
 // capabilities lists the commands this server implements.
 var capabilities = []string{
 	contract.RPCPrompt, contract.RPCSteer, contract.RPCFollowUp, contract.RPCAbort, contract.RPCGetState,
-	contract.RPCGetMessages, contract.RPCNewSession, contract.RPCResumeSession, contract.RPCListSessions,
+	contract.RPCGetMessages, contract.RPCNewSession, contract.RPCSwitchSession, contract.RPCListSessions,
 	contract.RPCBranch, contract.RPCFork, contract.RPCCompact, contract.RPCSetModel, contract.RPCShutdown,
+	contract.RPCGetAvailableModels, contract.RPCCycleModel, contract.RPCSetThinkingLevel, contract.RPCCycleThinkingLevel,
+	contract.RPCGetAvailableThinkingLevels, contract.RPCGetSessionStats, contract.RPCClone, contract.RPCGetForkMessages,
+	contract.RPCGetEntries, contract.RPCGetTree, contract.RPCGetLastAssistantText, contract.RPCSetSessionName, contract.RPCGetCommands,
+	contract.RPCClearQueue, contract.RPCSetSteeringMode, contract.RPCSetFollowUpMode, contract.RPCSetAutoCompaction, contract.RPCSetAutoRetry,
+	contract.RPCAbortRetry, contract.RPCBash, contract.RPCAbortBash,
+}
+
+// fileOpener is implemented by stores that keep sessions in files (session.JSONL).
+type fileOpener interface {
+	OpenFile(ctx context.Context, path string) (contract.Session, error)
 }
 
 type server struct {
@@ -74,10 +90,19 @@ type server struct {
 
 	prompts *prompt.Cache // shared by the agents of this server
 
-	mu      sync.Mutex // guards the fields below
-	agent   *agent.Agent
-	session contract.Session
-	fwdDone chan struct{}
+	// Bash commands run on goroutines so that abort_bash can reach them.
+	bashMu      sync.Mutex
+	bashSeq     int
+	bashCancels map[int]context.CancelFunc
+	bashWG      sync.WaitGroup
+
+	mu    sync.Mutex // guards the fields below
+	agent *agent.Agent
+	// Settings that outlive the agent, which the server replaces on every session switch.
+	steeringMode, followUpMode contract.QueueMode
+	autoCompaction, autoRetry  *bool
+	session                    contract.Session
+	fwdDone                    chan struct{}
 }
 
 // Serve runs the JSON-lines protocol (docs/rpc.md) until the input ends, a shutdown
@@ -108,6 +133,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, opts Options) error
 		return err
 	}
 	defer s.stop(false)
+	defer s.stopBash() // runs first: running commands end before the agent closes
 	s.write(contract.RPCReady{Type: contract.RPCLineReady, ContractVersion: contract.ContractVersion, Capabilities: capabilities})
 
 	lines := make(chan []byte)
@@ -156,14 +182,13 @@ func (s *server) handle(line []byte) (stop bool) {
 	defer s.gate.Unlock()
 	var cmd contract.RPCCommand
 	if err := json.Unmarshal(line, &cmd); err != nil {
-		s.fail("", "", contract.RPCErrParse, "invalid JSON: "+err.Error())
-		return false
-	}
-	if cmd.ID == "" {
-		s.fail("", cmd.Type, contract.RPCErrInvalidParams, `every command needs an "id"`)
+		s.fail("", contract.RPCCommandParse, contract.RPCErrParse, "Failed to parse command: "+err.Error())
 		return false
 	}
 	data, err := s.run(cmd)
+	if _, later := data.(responseLater); later {
+		return false // the command answers itself when it finishes (bash)
+	}
 	if err != nil {
 		var re *rpcErr
 		if !errors.As(err, &re) {
@@ -176,6 +201,9 @@ func (s *server) handle(line []byte) (stop bool) {
 	return cmd.Type == contract.RPCShutdown
 }
 
+// responseLater is returned by a command that sends its own response after it has finished.
+type responseLater struct{}
+
 type rpcErr struct{ code, msg string }
 
 func (e *rpcErr) Error() string { return e.msg }
@@ -184,43 +212,33 @@ func errf(code, format string, args ...any) error {
 	return &rpcErr{code: code, msg: fmt.Sprintf(format, args...)}
 }
 
+// disposition is the data of prompt, steer and follow_up responses: pi's disposition, and
+// the run the input started or joined (a larp extra).
+func disposition(d string, r *agent.Run) map[string]string {
+	out := map[string]string{"disposition": d}
+	if r != nil {
+		out["runId"] = r.ID
+	}
+	return out
+}
+
 func (s *server) run(cmd contract.RPCCommand) (any, error) {
 	switch cmd.Type {
 	case contract.RPCPrompt:
-		blocks, err := cmd.ContentBlocks()
-		if err != nil {
-			return nil, errf(contract.RPCErrInvalidParams, "%v", err)
-		}
-		r, err := s.current().Prompt(s.ctx, blocks)
-		if errors.Is(err, agent.ErrBusy) {
-			return nil, errf(contract.RPCErrBusy, "a run is active; use steer or follow_up, or abort it first")
-		}
-		if err != nil {
-			return nil, err
-		}
-		return map[string]string{"runId": r.ID}, nil
+		return s.prompt(cmd)
 	case contract.RPCSteer, contract.RPCFollowUp:
 		blocks, err := cmd.ContentBlocks()
 		if err != nil {
 			return nil, errf(contract.RPCErrInvalidParams, "%v", err)
 		}
-		a := s.current()
-		enqueue := a.Steer
-		if cmd.Type == contract.RPCFollowUp {
-			enqueue = a.FollowUp
-		}
-		r, started, err := enqueue(s.ctx, blocks)
-		if err != nil {
+		if blocks, err = s.expandSkill(blocks); err != nil {
 			return nil, err
 		}
-		if started {
-			return map[string]string{"disposition": "started", "runId": r.ID}, nil
-		}
-		return map[string]string{"disposition": "queued", "runId": r.ID}, nil
+		return s.queue(blocks, cmd.Type == contract.RPCFollowUp)
 	case contract.RPCAbort:
 		return map[string]bool{"aborted": s.current().Abort()}, nil
 	case contract.RPCGetState:
-		return s.current().State(), nil
+		return s.state(), nil
 	case contract.RPCGetMessages:
 		return map[string]contract.Messages{"messages": s.current().Messages()}, nil
 	case contract.RPCListSessions:
@@ -231,24 +249,28 @@ func (s *server) run(cmd contract.RPCCommand) (any, error) {
 		return map[string][]contract.SessionSummary{"sessions": list}, nil
 	case contract.RPCNewSession:
 		return s.whenIdle(func() (any, error) {
-			if err := s.newSession(s.provider()); err != nil {
+			sess, err := s.opts.Store.Create(s.ctx, contract.CreateOptions{CWD: s.env.CWD(), ParentSession: cmd.ParentSession})
+			if err != nil {
+				return nil, fmt.Errorf("new session: %w", err)
+			}
+			if err := s.attach(sess, s.provider(), false); err != nil {
 				return nil, err
 			}
-			return map[string]string{"sessionId": s.currentSession().Header().ID}, nil
+			return map[string]any{"cancelled": false, "sessionId": sess.Header().ID}, nil
 		})
-	case contract.RPCResumeSession:
-		if cmd.SessionID == "" {
-			return nil, errf(contract.RPCErrInvalidParams, "sessionId is required")
+	case contract.RPCSwitchSession:
+		if cmd.SessionPath == "" {
+			return nil, errf(contract.RPCErrInvalidParams, "sessionPath is required")
 		}
 		return s.whenIdle(func() (any, error) {
-			sess, err := s.opts.Store.Open(s.ctx, cmd.SessionID)
+			sess, err := s.open(cmd.SessionPath)
 			if err != nil {
 				return nil, notFound(err)
 			}
 			if err := s.switchTo(sess); err != nil {
 				return nil, err
 			}
-			return map[string]any{"sessionId": cmd.SessionID, "messageCount": len(s.current().Messages())}, nil
+			return map[string]any{"cancelled": false, "sessionId": sess.Header().ID, "messageCount": len(s.current().Messages())}, nil
 		})
 	case contract.RPCBranch:
 		if cmd.EntryID == "" {
@@ -268,18 +290,9 @@ func (s *server) run(cmd contract.RPCCommand) (any, error) {
 		if cmd.EntryID == "" {
 			return nil, errf(contract.RPCErrInvalidParams, "entryId is required")
 		}
-		return s.whenIdle(func() (any, error) {
-			forked, err := s.opts.Store.Fork(s.ctx, s.currentSession().Header().ID, cmd.EntryID)
-			if err != nil {
-				return nil, notFound(err)
-			}
-			if err := s.switchTo(forked); err != nil {
-				return nil, err
-			}
-			return map[string]string{"sessionId": forked.Header().ID}, nil
-		})
+		return s.whenIdle(func() (any, error) { return s.fork(cmd.EntryID) })
 	case contract.RPCCompact:
-		r, err := s.current().Compact(s.ctx)
+		r, err := s.current().CompactWith(s.ctx, cmd.CustomInstructions)
 		if errors.Is(err, agent.ErrBusy) {
 			return nil, errf(contract.RPCErrBusy, "a run is active; abort it or wait for it to finish")
 		}
@@ -288,24 +301,174 @@ func (s *server) run(cmd contract.RPCCommand) (any, error) {
 		}
 		return map[string]string{"runId": r.ID}, nil
 	case contract.RPCSetModel:
-		provider, model, ok := strings.Cut(cmd.Model, "/")
-		if !ok || provider == "" || model == "" {
-			return nil, errf(contract.RPCErrInvalidParams, `model must be "provider/model"`)
+		if cmd.Provider == "" || cmd.ModelID == "" {
+			return nil, errf(contract.RPCErrInvalidParams, "provider and modelId are required")
 		}
 		return s.whenIdle(func() (any, error) {
-			p, err := contract.OpenProvider(provider, model)
+			p, err := contract.OpenProvider(cmd.Provider, cmd.ModelID)
 			if err != nil {
-				return nil, errf(contract.RPCErrUnsupported, "%v", err)
+				return nil, errf(contract.RPCErrUnsupported, "Model not found: %s/%s (%v)", cmd.Provider, cmd.ModelID, err)
 			}
-			if err := s.current().SetProvider(p); err != nil {
+			a := s.current()
+			if err := a.SetProvider(p); err != nil {
 				return nil, err
 			}
-			return map[string]contract.ModelInfo{"model": p.Info()}, nil
+			if _, err := a.SetThinking(a.Thinking()); err != nil { // clamp to the new model
+				return nil, err
+			}
+			return p.Info(), nil
 		})
 	case contract.RPCShutdown:
 		return map[string]string{}, nil
 	}
-	return nil, errf(contract.RPCErrUnknownCommand, "unknown command %q", cmd.Type)
+	if data, handled, err := s.runPi(cmd); handled {
+		return data, err
+	}
+	return nil, errf(contract.RPCErrUnknownCommand, "Unknown command: %s", cmd.Type)
+}
+
+// prompt starts a run. While one is active it queues the prompt when the command says how
+// (streamingBehavior) and fails with the busy code otherwise.
+func (s *server) prompt(cmd contract.RPCCommand) (any, error) {
+	blocks, err := cmd.ContentBlocks()
+	if err != nil {
+		return nil, errf(contract.RPCErrInvalidParams, "%v", err)
+	}
+	switch cmd.StreamingBehavior {
+	case "", contract.StreamingSteer, contract.StreamingFollowUp:
+	default:
+		return nil, errf(contract.RPCErrInvalidParams, `streamingBehavior must be "steer" or "followUp"`)
+	}
+	if blocks, err = s.expandSkill(blocks); err != nil {
+		return nil, err
+	}
+	r, err := s.current().Prompt(s.ctx, blocks)
+	if errors.Is(err, agent.ErrBusy) {
+		if cmd.StreamingBehavior == "" {
+			return nil, errf(contract.RPCErrBusy, "Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.")
+		}
+		return s.queue(blocks, cmd.StreamingBehavior == contract.StreamingFollowUp)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return disposition(contract.DispositionStarted, r), nil
+}
+
+// skills discovers the skills for this server's working directory and home (CORE-086).
+func (s *server) skills() []prompt.Skill {
+	pc := contract.PromptContext{Env: s.env, CWD: s.env.CWD(), GlobalDir: s.opts.GlobalDir}
+	return prompt.DiscoverSkills(s.ctx, pc, func(msg string) { s.log.Warn(msg) })
+}
+
+// expandSkill replaces a message that starts with "/skill:<name>" by the skill's instructions and
+// the rest of the text, as pi does; other messages, and unknown skills, pass through.
+func (s *server) expandSkill(blocks contract.Blocks) (contract.Blocks, error) {
+	if len(blocks) == 0 {
+		return blocks, nil
+	}
+	tb, ok := blocks[0].(*contract.TextBlock)
+	if !ok || !strings.HasPrefix(tb.Text, prompt.SkillCommandPrefix) {
+		return blocks, nil
+	}
+	text, expanded, err := prompt.ExpandSkillCommand(s.ctx, tb.Text, s.skills(), s.env)
+	if err != nil {
+		return nil, errf(contract.RPCErrInvalidParams, "%v", err)
+	}
+	if !expanded {
+		return blocks, nil
+	}
+	out := append(contract.Blocks{&contract.TextBlock{Text: text}}, blocks[1:]...)
+	return out, nil
+}
+
+// queue adds a steering or follow-up message; when no run is active it starts one.
+func (s *server) queue(blocks contract.Blocks, followUp bool) (any, error) {
+	a := s.current()
+	enqueue := a.Steer
+	if followUp {
+		enqueue = a.FollowUp
+	}
+	r, started, err := enqueue(s.ctx, blocks)
+	if err != nil {
+		return nil, err
+	}
+	if started {
+		return disposition(contract.DispositionStarted, r), nil
+	}
+	return disposition(contract.DispositionQueued, r), nil
+}
+
+// state is pi's session state: the agent's snapshot plus what only the session knows.
+func (s *server) state() contract.AgentState {
+	st := s.current().State()
+	sess := s.currentSession()
+	st.SessionFile = session.Path(sess)
+	for _, e := range sess.Entries() {
+		if info, ok := e.(*contract.SessionInfoEntry); ok {
+			st.SessionName = strings.TrimSpace(info.Name) // the latest wins; an empty name clears it
+		}
+	}
+	return st
+}
+
+// open finds a session by file path or, for stores without files, by ID.
+func (s *server) open(ref string) (contract.Session, error) {
+	if fo, ok := s.opts.Store.(fileOpener); ok && (strings.ContainsAny(ref, `/\`) || strings.HasSuffix(ref, ".jsonl")) {
+		return fo.OpenFile(s.ctx, ref)
+	}
+	return s.opts.Store.Open(s.ctx, ref)
+}
+
+// parentRef names a session the way a child session's header records it: the file path, or
+// the ID when it has none.
+func parentRef(sess contract.Session) string {
+	if p := session.Path(sess); p != "" {
+		return p
+	}
+	return sess.Header().ID
+}
+
+// fork is pi's fork: the new session holds the conversation before the user message at
+// entryID, and the response carries that message's text so the client can edit and resend it.
+func (s *server) fork(entryID string) (any, error) {
+	cur := s.currentSession()
+	var target contract.SessionEntry
+	for _, e := range cur.Entries() {
+		if e.Base().ID == entryID {
+			target = e
+			break
+		}
+	}
+	if target == nil {
+		return nil, errf(contract.RPCErrNotFound, "entry %s not found", entryID)
+	}
+	me, ok := target.(*contract.MessageEntry)
+	var user *contract.UserMessage
+	if ok {
+		user, ok = me.Message.(*contract.UserMessage)
+	}
+	if !ok {
+		return nil, errf(contract.RPCErrInvalidParams, "Invalid entry ID for forking: it must be a user message")
+	}
+	var forked contract.Session
+	if parent := target.Base().ParentID; parent == nil || *parent == "" {
+		sess, err := s.opts.Store.Create(s.ctx, contract.CreateOptions{CWD: s.env.CWD(), ParentSession: parentRef(cur)})
+		if err != nil {
+			return nil, fmt.Errorf("fork: %w", err)
+		}
+		forked = sess
+	} else {
+		sess, err := s.opts.Store.Fork(s.ctx, cur.Header().ID, *parent)
+		if err != nil {
+			return nil, notFound(err)
+		}
+		forked = sess
+	}
+	if err := s.switchTo(forked); err != nil {
+		return nil, err
+	}
+	return map[string]any{"text": user.Content.Text(), "cancelled": false, "sessionId": forked.Header().ID}, nil
 }
 
 func notFound(err error) error {
@@ -367,7 +530,7 @@ func (s *server) attach(sess contract.Session, p contract.Provider, resume bool)
 		Compactor: s.opts.Compactor, Compaction: s.opts.Compaction, Extensions: s.opts.Extensions,
 	}
 	if opts.System == nil {
-		opts.SystemBuilder = func(ctx context.Context, pc contract.PromptContext) ([]contract.SystemPart, error) {
+		opts.SystemBuilder = func(ctx context.Context, pc contract.PromptContext) ([]contract.Section, error) {
 			pc.GlobalDir = s.opts.GlobalDir
 			return s.prompts.Build(ctx, pc)
 		}
@@ -376,6 +539,9 @@ func (s *server) attach(sess contract.Session, p contract.Provider, resume bool)
 		opts.SeqStart = prev.LastSeq() // keep seq increasing on this connection
 	}
 	var a *agent.Agent
+	if !resume && s.opts.Thinking != "" {
+		opts.Thinking = contract.ClampThinkingLevel(p.Info(), s.opts.Thinking)
+	}
 	if resume {
 		a, err = agent.FromSession(s.ctx, sess, opts)
 	} else {
@@ -384,6 +550,7 @@ func (s *server) attach(sess contract.Session, p contract.Provider, resume bool)
 	if err != nil {
 		return err
 	}
+	s.applySettings(a)
 	s.stop(true) // the previous agent is idle (whenIdle); close it and its event forwarder
 	done := make(chan struct{})
 	ch := a.Chan(context.Background()) // closed when the agent closes
@@ -391,7 +558,7 @@ func (s *server) attach(sess contract.Session, p contract.Provider, resume bool)
 		defer close(done)
 		for e := range ch {
 			s.gate.RLock() // waits while a command is in progress
-			s.write(contract.RPCEventLine{Type: contract.RPCLineEvent, Event: e})
+			s.write(e)
 			s.gate.RUnlock()
 		}
 	}()
@@ -420,20 +587,24 @@ func (s *server) stop(holdingGate bool) {
 	<-done
 }
 
+// nullData is the data of a response that is a JSON null, as opposed to no data at all
+// (cycle_model answers null when there is nothing to cycle to).
+var nullData = json.RawMessage("null")
+
 func (s *server) ok(id, command string, data any) {
-	raw, err := json.Marshal(data)
-	if err != nil {
-		s.fail(id, command, contract.RPCErrInternal, "encode response: "+err.Error())
-		return
+	var raw json.RawMessage
+	if data != nil {
+		var err error
+		if raw, err = json.Marshal(data); err != nil {
+			s.fail(id, command, contract.RPCErrInternal, "encode response: "+err.Error())
+			return
+		}
 	}
-	s.write(contract.RPCResponse{Type: contract.RPCLineResponse, ID: id, Command: command, OK: true, Data: raw})
+	s.write(contract.RPCResponse{Type: contract.RPCLineResponse, ID: id, Command: command, Success: true, Data: raw})
 }
 
 func (s *server) fail(id, command, code, msg string) {
-	s.write(contract.RPCResponse{
-		Type: contract.RPCLineResponse, ID: id, Command: command, OK: false,
-		Error: &contract.RPCError{Code: code, Message: msg},
-	})
+	s.write(contract.RPCResponse{Type: contract.RPCLineResponse, ID: id, Command: command, Error: msg, Code: code})
 }
 
 func (s *server) write(v any) {

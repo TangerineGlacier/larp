@@ -37,7 +37,7 @@ rpc.Serve(ctx, stdin, stdout, rpc.Options{..., Extensions: exts})
   must be unique and not empty.
 - Register everything inside `Setup`. Registrations made after `Setup` returns are ignored.
 - `Setup` runs once per agent. The RPC server creates a new agent on every session switch (`new_session`,
-  `resume_session`, `branch`, `fork`), so `Setup` can run many times in one process. Keep per-agent state inside the
+  `switch_session`, `branch`, `fork`), so `Setup` can run many times in one process. Keep per-agent state inside the
   closures you register, not in package variables.
 
 ## What `Setup` gets
@@ -51,6 +51,10 @@ rpc.Serve(ctx, stdin, stdout, rpc.Options{..., Extensions: exts})
 | `AfterToolCall(hook)` | Change tool results |
 | `TransformContext(hook)` | Rewrite the request sent to the provider |
 | `SystemPrompt(contributor)` | Add system-prompt parts |
+| `PrepareRequest(hook)` | Change the model, thinking level, tools and messages of the next request |
+| `FinishTurn(hook)` | After a turn: continue, end the run, or switch the model |
+| `BeforeCompact(hook)` | Adjust or cancel a compaction |
+| `SessionEnd(hook)` | Run once when the agent closes |
 
 ## Hooks
 
@@ -94,8 +98,8 @@ can run at the same time** for different calls. Protect any shared state.
 type TransformContextHook func(ctx context.Context, req *Request, info TurnInfo) (*Request, error)
 ```
 
-It runs before every provider request. It gets a **deep copy** of the full request (system parts, messages, tools),
-so it can change anything: the change reaches the provider but never the agent's messages or the session file.
+It runs before every provider request. It gets a **deep copy** of the full request (messages, including the system
+messages that carry the sections and tools), so it can change anything: the change reaches the provider but never the agent's messages or the session file.
 Return the request (modified in place or new). Hooks chain: each one gets a fresh copy of the previous hook's output.
 `agent.Options.TransformContext`, if set, runs after all extension hooks.
 
@@ -104,13 +108,87 @@ The prompt-caching workstream uses this hook to place `CacheHint` values (see `c
 ### SystemPrompt
 
 ```go
-type PromptContributor func(ctx context.Context, pc PromptContext) ([]SystemPart, error)
+type PromptContributor func(ctx context.Context, pc PromptContext) ([]Section, error)
 ```
 
-It runs before every request. Its parts are appended after the rest of the system prompt (see ARCHITECTURE §3.9).
-IDs should start with `ext:`. Other IDs are prefixed with `ext:<extension name>:`. Contributors should be cheap and
-return the same parts for the same input: if a part changes between requests, the provider cannot reuse its prompt
-cache.
+It runs before every turn. Its sections are appended after the rest of the system prompt (see ARCHITECTURE §3.9).
+Names should start with `ext:`. Other names are prefixed with `ext:<extension name>:`. Contributors should be cheap and
+return the same sections for the same input: when a section's text changes, the engine appends a system message that
+replaces it (the earlier part of the request, and its cache, stay as they were), but a changing section still costs
+tokens every time.
+
+## Hooks for the decision layer
+
+These four are the seams PLAN.md §3 builds routing, tool selection, memory and context management on (D-062). They
+are additive: an agent with none of them behaves exactly as before, and the engine skips the work they need (the
+copies of the messages) when none is registered.
+
+### PrepareRequest
+
+```go
+type PrepareRequestHook func(ctx context.Context, state *RequestState) error
+```
+
+Runs before every provider request, **before** `TransformContext`, in registration order (each hook sees the
+previous one's result). Edit `state` in place:
+
+| Field | Effect |
+|---|---|
+| `Route` | Send this request to another model (`provider`, `model`), opened with `contract.OpenProvider`. One request only; the agent's model does not change. A model that cannot be opened is a failure and the request goes to the agent's model. |
+| `Thinking` | The thinking level for this request, clamped to what the model supports. |
+| `ActiveTools` | The names of the tools declared to the model. It starts as the tools already declared plus every registered tool whose `Exposure` is active. Adding the name of a **deferred** tool activates it (it stays declared afterwards); removing a name hides the tool. Every name must be registered. |
+| `Messages` | The request's messages (system messages included) as a deep copy you may edit or replace. When you change nothing the request is byte-identical to what it would have been. |
+
+A different `ActiveTools` set is written to the transcript as a `toolsAdded` / `toolsRemoved` system patch, so it
+moves the cached prompt prefix from that point on. A hook that swaps the set on every step pays for it in cache hits:
+add tools rather than replace them, and keep the set stable when you can.
+
+A tool is deferred by setting `ToolSpec.Exposure = contract.ExposureDeferred`. It is registered and can run, but the
+model is not told about it (and the `tools` prompt section does not list it) until a hook activates it.
+
+### FinishTurn
+
+```go
+type FinishTurnHook func(ctx context.Context, outcome *TurnOutcome) (TurnDecision, error)
+```
+
+Runs after every turn that ended normally, once its tool calls have finished (not after an error or an abort).
+`outcome` has the assistant message, the tool results, `WouldEnd` (the model made no tool calls and nothing is queued)
+and a copy of the conversation.
+
+| `TurnDecision` | Effect |
+|---|---|
+| zero value | Nothing changes. |
+| `End: true, Reason` | The run ends after this turn with the end reason `hook`; `Reason` is reported as an `error` event with `source: "hook"` that is not fatal. The first hook that ends the run wins. |
+| `Continue: true` | Run another turn although the run would end. Without `Inject` the model sees the same request again, so a verifier normally injects. |
+| `Inject` | Content added to the conversation before the next turn, as a user message with the origin `extension`. It is used only when a next turn runs. |
+| `SwitchModel` | Switch the agent to this model for this and every later request. **Sticky**: nothing switches back unless a hook asks, which protects the prompt cache. The switch is written to the session as a `model_change`. |
+
+Decisions of several hooks combine: any `Continue` counts, injects are joined in order, the last `SwitchModel` wins.
+`max_turns` still applies, so a hook that always continues stops at the limit.
+
+### BeforeCompact
+
+```go
+type BeforeCompactHook func(ctx context.Context, prep *CompactionPrep) error
+```
+
+Runs before a compactor is asked to compact (threshold, overflow and manual compaction). `prep` has the reason, a
+copy of the conversation the compactor will see (read-only until the per-message compaction plan, CORE-070), and the
+compactor's `Instructions` and `TargetTokens`, which a hook may change. `Skip: true` cancels the compaction with a
+`compaction_skipped` error event (and `SkipReason`); `compaction_end` still follows `compaction_start`. An overflow
+that cannot be compacted then ends the run with the provider's error.
+
+### SessionEnd
+
+```go
+type SessionEndHook func(ctx context.Context, info *SessionEndInfo) error
+```
+
+Runs once when the agent is closed (`Agent.Close`, including when RPC replaces the agent on a session switch), after
+its last run has ended and before the event streams close. `info` has the session ID, the working directory, a copy
+of the conversation and the usage. It is cancelled after `Options.SessionEndTimeout` (30 s by default). **A failure
+is logged, not reported as an event**, because events belong to runs and none is active.
 
 ## Failures are safe
 
@@ -123,6 +201,10 @@ A hook that returns an error or panics never crashes the run. The engine does th
 | `AfterToolCall` | The result stays as it was before this hook | `after_tool_call` |
 | `TransformContext` | This hook's change is skipped; the chain continues | `transform_context` |
 | `SystemPrompt` | This contributor's parts are left out | `system_prompt` |
+| `PrepareRequest` | This hook's changes are dropped; the chain continues | `prepare_request` |
+| `FinishTurn` | This hook's decision is ignored | `finish_turn` |
+| `BeforeCompact` | This hook's changes are dropped | `before_compact` |
+| `SessionEnd` | Logged only; the other hooks run and the agent closes | none |
 
 ## Examples
 
@@ -132,7 +214,7 @@ Both live in `core/examples/extensions/` and have tests.
   raw devices, …) with a `BeforeToolCall` hook and tells the model why. It matches text, so it is a guard rail
   against mistakes, not a security boundary. Use a sandboxed `ExecEnv` for untrusted work. `Guard.Rules` replaces the
   default rules.
-- **`cachebreak`** marks prompt-cache breakpoints on the last system part and the last tool definition, and
+- **`cachebreak`** marks prompt-cache breakpoints on the last section and the last tool definition of the leading system message, and
   optionally on the newest message, with a `TransformContext` hook. Its test checks that the provider receives the
   hints and that neither the agent's messages nor the session file contain them.
 
