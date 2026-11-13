@@ -1,7 +1,7 @@
 # L.A.R.P. core engine: architecture
 
-Status: **Implemented** (Sprints 0–7; release candidate `core/v1.0.0-rc.1`) · Module: `github.com/sreevatsansridhar/larp/core` (placeholder path, see D-002) ·
-Language: **Go 1.26+** · Terminal stack: **Charm** (charm.sh) · Contract version: `1.0.0` (release candidate; `0.1.0` was frozen at the end of Sprint 0)
+Status: **Implemented** (Sprints 0–7, then pi parity in Sprints 8–10; release candidate `core/v1.0.0-rc.1` on contract 2.0.0) · Module: `github.com/TangerineGlacier/larp/core` (D-067) ·
+Language: **Go 1.27.4+** · Terminal stack: **Charm** (charm.sh) · Contract version: `2.0.0` (pi-shaped messages, sessions and RPC; `0.1.0` was frozen at the end of Sprint 0, `1.0.0` was never tagged)
 
 L.A.R.P. is a minimal, extensible coding-agent harness, written in Go on the Charm ecosystem. This document covers
 `core/`, the engine that every other part plugs into. The TUI (Bubble Tea), the model selector/provider layer, prompt
@@ -49,8 +49,8 @@ larp/
 ├── CONTRACTS_CHANGELOG.md
 ├── .github/workflows/ci.yml      lint, vet, test -race on ubuntu, macos, windows
 ├── docs/                         ARCHITECTURE, SPRINT_PLAN, contracts, events, rpc, extensions, tickets/
-└── core/                         module github.com/sreevatsansridhar/larp/core
-    ├── go.mod                    go 1.26.10
+└── core/                         module github.com/TangerineGlacier/larp/core
+    ├── go.mod                    go 1.27.4
     ├── contract/                 TYPES + JSON codecs ONLY (stdlib imports only). Teammates import this.
     │   ├── message.go            Message, content blocks, Usage, StopReason, CacheHint
     │   ├── provider.go           Provider, ModelInfo, Request, ProviderEvent, ProviderError
@@ -78,6 +78,7 @@ larp/
     ├── rpc/                      JSON-lines server (stdin/stdout)
     ├── teabridge/                Bubble Tea adapter (the ONLY core package importing bubbletea)
     ├── larptest/                 MockProvider, script builders, fixture streams, AssertConsistent, goleak helpers
+    ├── cmd/larp/                 the CLI: print and JSON modes (Fang + Cobra)
     ├── cmd/larp-rpc/             RPC binary (Fang + Cobra)
     ├── examples/minimal/         engine + MockProvider; prints events with Lip Gloss (not the TUI)
     └── examples/extensions/      bashguard, cachebreak (see docs/extensions.md)
@@ -89,15 +90,15 @@ A package may import only core packages in a strictly lower layer:
 | Layer | Packages |
 |---|---|
 | 0 | `contract` |
-| 1 | `event`, `execenv`, `larptest`, `internal/...` helpers |
-| 2 | `tool`, `execenv/docker` |
+| 1 | `event`, `execenv`, `larptest`, `catalog` (pi's models, embedded), `internal/...` helpers |
+| 2 | `tool`, `execenv/docker`, `bifrostx` (the only importer of Bifrost, D-061) |
 | 3 | `tool/builtin`, `prompt`, `compaction`, `extension`, `session` |
 | 4 | `agent` |
 | 5 | `headless`, `teabridge` |
 | 6 | `rpc`, `examples/extensions/...` (example extension libraries) |
 | 7 | `cmd/...`, other `examples/...`, `internal/archtest`, `internal/cmd/...` |
 
-Teammates import `contract`, plus `larptest` for MockProvider and `teabridge` for the TUI.
+Binaries blank-import `bifrostx` to register the real providers (`anthropic`, `openai`, `google`, …). Teammates import `contract`, plus `larptest` for MockProvider and `teabridge` for the TUI.
 
 - `contract` imports only the standard library.
 - `tool/...` must not import `os`, `os/exec`, or `syscall`. Only `execenv` and `session` touch the OS.
@@ -144,28 +145,33 @@ type ToolCallBlock struct {
     Cache     *CacheHint
 }
 
-type StopReason string // "end_turn" | "tool_use" | "max_tokens" | "aborted" | "error"
+type StopReason string // "stop" | "toolUse" | "length" | "aborted" | "error" (plus pi's "pending", "deferred")
 
 type Cost  struct { Input, Output, CacheRead, CacheWrite, Total float64 }  // USD
 type Usage struct {
     InputTokens, OutputTokens, CacheReadTokens, CacheWriteTokens int64
+    TotalTokens     int64  // a field since contract 2.0 (pi's `totalTokens`)
     ReasoningTokens *int64 // subset of OutputTokens, when reported
     Cost            *Cost  // computed by core from ModelInfo.Pricing if the provider omits it
 }
 
-// Message is *UserMessage, *AssistantMessage, or *ToolResultMessage.
+// Message is the role union of pi's coding agent: *UserMessage, *AssistantMessage, *ToolResultMessage and
+// *SystemMessage (below) go to the provider; *CompactionSummaryMessage, *BranchSummaryMessage,
+// *BashExecutionMessage and *CustomMessage are converted to user messages on the way (contract.LLMMessage).
 type Message interface{ isMessage(); Role() Role; MessageID() string }
 
 type UserMessage struct {
     ID        string; Timestamp int64 // unix ms
     Content   Blocks                  // TextBlock | ImageBlock
-    Origin    Origin                  // "prompt" | "steer" | "follow_up" | "compaction_summary" | "extension"
+    Origin    Origin                  // "prompt" | "steer" | "follow_up" | "extension"
     Cache     *CacheHint
+    Pinned    bool                    // compaction never summarizes or drops it (larp extra)
 }
 type AssistantMessage struct {
     ID string; Timestamp int64
     Content      Blocks // TextBlock | ThinkingBlock | ToolCallBlock
-    Provider, Model string
+    API, Provider, Model string // pi's "api", copied from ModelInfo.API
+    Pinned       bool
     StopReason   StopReason
     ErrorMessage string
     Usage        *Usage
@@ -178,30 +184,43 @@ type ToolResultMessage struct {
     IsError bool
     Details json.RawMessage // for UIs (diffs, exit codes); never sent to the model
     Cache   *CacheHint
+    Pinned  bool
 }
 ```
 
-There is no `system` role. The system prompt travels separately as `[]SystemPart`, so caching can put hints on stable
-prefix parts (D-005).
+The system prompt and the tool set are **system messages in the transcript** (D-054, contract 2.0), as in pi:
+
+```go
+type Section struct { Name, Text string; Remove bool; Cache *CacheHint } // "base", "tools", "agents:<path>", "env", "ext:<name>"
+type SystemMessage struct {
+    ID string; Timestamp int64
+    Content      Blocks          // text only; usually empty
+    Sections     []Section       // ordered; a later message replaces a section by name or removes it
+    ToolsAdded   []ToolSpec      // a definition under an existing name replaces the earlier one
+    ToolsRemoved []ToolReference
+    Cache        *CacheHint
+}
+```
+
+The leading system message declares the prompt and tools; the engine appends a patch whenever either changes (`syncSystem`,
+at the start of a turn) and nothing otherwise, so the start of every request stays byte-identical and the cached prefix
+survives. Replaying all system messages (`CurrentSystemMessage`, `CurrentTools`) gives what the model has now.
 
 ### 3.2 `Provider` (model-selector teammate)
 
 ```go
 type ModelPricing struct { InputPerMTok, OutputPerMTok, CacheReadPerMTok, CacheWritePerMTok float64 }
-type ModelInfo struct {
-    ID, Provider, DisplayName string
+type ModelInfo struct { // JSON is pi's Model (name, api, provider, input, cost, reasoning, contextWindow, maxTokens)
+    ID, Provider, DisplayName, API string
     ContextWindow, MaxOutputTokens int
     SupportsImages, SupportsThinking bool
     Pricing *ModelPricing
 }
-type ToolSpec   struct { Name, Description string; InputSchema json.RawMessage; Cache *CacheHint }
-type SystemPart struct { ID, Text string; Cache *CacheHint } // ID e.g. "base", "tools", "agents:/repo/AGENTS.md"
-type ThinkingLevel string // "off" | "low" | "medium" | "high"
+type ToolSpec   struct { Name, Description string; InputSchema json.RawMessage /* "parameters" */; Cache *CacheHint; Exposure ToolExposure }
+type ThinkingLevel string // "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
 
 type Request struct {
-    System          []SystemPart
-    Messages        Messages
-    Tools           []ToolSpec
+    Messages        Messages // includes the system messages; req.SystemPrompt() and req.Tools() replay them
     MaxOutputTokens int
     Thinking        ThinkingLevel
     Metadata        json.RawMessage // pass-through (session id, run id, …)
@@ -244,7 +263,7 @@ type Event interface{ isEvent(); Type() EventType; Meta() EventMeta }
 // One struct per event type (fields abbreviated):
 AgentStart{ContractVersion string; Model ModelInfo; SessionID string}
 TurnStart{Turn int}
-MessageStart{Message Message}                          // user, assistant (empty content), tool_result
+MessageStart{Message Message}                          // user, assistant (empty content), toolResult
 TextDelta{MessageID string; Index int; Delta string}
 ThinkingDelta{MessageID string; Index int; Delta string}
 ToolCallStart{MessageID string; Index int; ToolCallID, ToolName string}
@@ -410,7 +429,13 @@ type ToolCallInfo struct { ToolCallID, ToolName string; Args json.RawMessage; Tu
 type BeforeToolCallHook   func(ctx context.Context, call ToolCallInfo) (BeforeDecision, error)
 type AfterToolCallHook    func(ctx context.Context, call ToolCallInfo, res ToolResult) (*ResultOverride, error)
 type TransformContextHook func(ctx context.Context, req *Request, info TurnInfo) (*Request, error)
-type PromptContributor    func(ctx context.Context, pc PromptContext) ([]SystemPart, error)
+type PromptContributor    func(ctx context.Context, pc PromptContext) ([]Section, error)
+
+// The decision layer's hooks (D-062): see docs/extensions.md.
+type PrepareRequestHook func(ctx context.Context, state *RequestState) error // model, thinking, tools, messages of one request
+type FinishTurnHook     func(ctx context.Context, outcome *TurnOutcome) (TurnDecision, error) // continue, end, switch model
+type BeforeCompactHook  func(ctx context.Context, prep *CompactionPrep) error
+type SessionEndHook     func(ctx context.Context, info *SessionEndInfo) error
 
 type ExtensionAPI interface {
     Tools() ToolRegistry
@@ -421,33 +446,43 @@ type ExtensionAPI interface {
     AfterToolCall(AfterToolCallHook)
     TransformContext(TransformContextHook)
     SystemPrompt(PromptContributor)
+    PrepareRequest(PrepareRequestHook)
+    FinishTurn(FinishTurnHook)
+    BeforeCompact(BeforeCompactHook)
+    SessionEnd(SessionEndHook)
 }
 type Extension interface { Name() string; Setup(api ExtensionAPI) error }
 ```
 
 - **Order**: hooks run in registration order. `BeforeToolCall` stops at the first `Block`. `ModifyArgs` results
-  chain. `AfterToolCall` overrides merge field by field. `TransformContext` hooks chain.
-- **Isolation**: `TransformContext` receives a deep copy of the full `Request` (system parts, messages, tools), so
+  chain. `AfterToolCall` overrides merge field by field. `TransformContext` hooks chain. `PrepareRequest` runs before
+  `TransformContext`; `FinishTurn` decisions combine (the first `End` wins).
+- **Isolation**: `TransformContext` receives a deep copy of the full `Request` (messages, including the system
+  messages with their sections and tools), so
   hints never leak into agent state or the session file.
 - **Fail-safe**: a hook that returns an error or panics fails safe. A failing `BeforeToolCall` blocks the call with an
   `IsError` result. A failing `AfterToolCall` keeps the original result. A failing `TransformContext` sends the
-  untransformed request. Every case emits `ErrorEvent{Source: hook}`.
+  untransformed request. A failing `PrepareRequest`, `FinishTurn` or `BeforeCompact` is skipped. Every case emits
+  `ErrorEvent{Source: hook}`; `SessionEnd` failures are only logged, because no run is active.
 - **Early access for caching**: `agent.Options.TransformContext` (a single function) exists from Sprint 1.
 
 ### 3.7 Sessions
 
 ```go
+// Pi's session format v3 (D-053). Timestamps are EntryTime: milliseconds in Go, ISO 8601 strings in the file.
 type SessionHeader struct {
     Type string // "session"
-    Version int // 1
-    ID, CWD string; CreatedAt int64
-    ParentSessionID, ForkedFromEntryID string
+    Version int // 3
+    ID, CWD string; Timestamp EntryTime
+    ParentSession string // the parent's file path, on a fork
+    ForkedFromEntryID string // larp extra
 }
 
-// SessionEntry is one of: *MessageEntry, *ModelChangeEntry, *CompactionEntry, *BranchEntry, *MetadataEntry,
-// *CustomEntry, or *UnknownEntry (preserved verbatim for forward compatibility).
+// SessionEntry is one of pi's: *MessageEntry, *ModelChangeEntry, *ThinkingLevelChangeEntry, *UsageEntry,
+// *CompactionEntry, *BranchSummaryEntry, *CustomEntry, *CustomMessageEntry, *ContextEditEntry, *LabelEntry,
+// *SessionInfoEntry; larp's *BranchEntry; or *UnknownEntry (preserved verbatim for forward compatibility).
 type SessionEntry interface{ isEntry(); Base() EntryBase }
-type EntryBase struct { ID string; ParentID *string; Timestamp int64 }
+type EntryBase struct { ID string; ParentID *string; Timestamp EntryTime }
 
 type Session interface {
     Header() SessionHeader
@@ -456,7 +491,8 @@ type Session interface {
     Append(ctx context.Context, e SessionEntry) (SessionEntry, error) // assigns ID, ParentID = leaf, Timestamp
     BranchFrom(ctx context.Context, entryID string) error             // move leaf within this file
     PathTo(entryID string) ([]SessionEntry, error)                    // root → entry ("" = leaf)
-    BuildContext() (Messages, *ModelRef, error)                       // applies compaction
+    BuildContext() (Messages, *ModelRef, error)                       // applies compaction and context edits
+    Context() (*SessionContext, error)                                // the same, plus the thinking level
 }
 type SessionStore interface {
     Create(ctx context.Context, opts CreateOptions) (Session, error)
@@ -469,8 +505,9 @@ type SessionStore interface {
 - **File**: `$LARP_HOME/sessions/<cwd-slug>/<rfc3339>_<id>.jsonl` (default `LARP_HOME=~/.larp`). Line 1 is the
   header, then one entry per line. Each append is a single `Write` of one full line.
 - **Crash tolerance**: the reader skips a torn final line and returns it as a warning. It never fails.
-- **Projection**: walk root → leaf. A `compaction` entry on the path makes the context `[summary, kept…]`. All entries
-  stay on disk.
+- **Projection** (pi's): walk root → leaf. The latest `compaction` entry on the path makes the context
+  `[system snapshot, summary, kept…]`; `context_edit` entries then replace or remove single entries (a larp-only
+  `summary` makes the replacement a compaction summary). All entries stay on disk.
 - **In-memory**: `session.Memory` implements the same interface for tests and in-memory `RunTask`.
 
 ### 3.8 Compaction
@@ -478,9 +515,10 @@ type SessionStore interface {
 ```go
 type CompactionInput struct {
     Messages Messages; Model ModelInfo; Provider Provider
-    EstimatedTokens, TargetTokens int; Reason string // threshold | overflow | manual
+    EstimatedTokens, TargetTokens int; Reason CompactionReason // threshold | overflow | manual
+    Instructions string // extra guidance for the summary (RPC compact's customInstructions)
 }
-type CompactionResult struct { Summary *UserMessage; KeepFromIndex int; Details json.RawMessage }
+type CompactionResult struct { Plan []Disposition; Summaries []*CompactionSummaryMessage; Details json.RawMessage; Usage *Usage; Warning string } // a per-message plan (D-060)
 type Compactor interface {
     Name() string
     Compact(ctx context.Context, in CompactionInput) (*CompactionResult, error)   // nil result = skip
@@ -491,7 +529,10 @@ type Compactor interface {
   messages, and 1600 tokens per image. It compacts when the estimate exceeds
   `ContextWindow − max(MaxOutputTokens, 16k)`. A `context_overflow` provider error compacts and retries once, as a
   new turn (D-045).
-- **Cut points** never separate a tool call from its result.
+- **Plans**: each message is kept, summarized or dropped; each run of summarized messages becomes one summary in place.
+  The engine repairs a plan by keeping more (a tool call and its results share a disposition, the last message and
+  pinned messages are kept) and falls back to the digest when it cannot (D-060, `compaction.Resolve`). It is stored as a
+  pi `compaction` entry for the leading cut plus `context_edit` entries.
 - **Defaults**: `compaction.Digest` is deterministic and must-have. `compaction.Summary` uses the LLM and falls back
   to the digest (should-have).
 
@@ -499,10 +540,10 @@ type Compactor interface {
 
 ```go
 type PromptContext struct { CWD string; Tools []ToolSpec; Model ModelInfo; Env ExecEnv; GlobalDir string }
-func prompt.Build(ctx context.Context, pc PromptContext, opts prompt.Options) ([]contract.SystemPart, error)
+func prompt.Build(ctx context.Context, pc PromptContext, opts prompt.Options) ([]contract.Section, error)
 ```
 
-The parts come in a stable order so prompt caching works:
+The sections come in a stable order so prompt caching works:
 
 1. `base`
 2. `tools`: a usage guide per tool
@@ -513,7 +554,7 @@ The parts come in a stable order so prompt caching works:
 5. `ext:<name>` contributions
 
 The prompt is rebuilt only when the tools or context files change (`prompt.Cache`, keyed on the tool specs, the
-model, the context files' size and modification time, and the date). `Options.Base` replaces the base part.
+model, the context files' size and modification time, and the date). `Options.Base` replaces the base section.
 `Options.Builder` replaces the whole builder. The agent takes it as `agent.Options.SystemBuilder` and calls it before
 every request; a failure keeps the previous prompt and emits a non-fatal `system_prompt` error. Context files over
 64 KB are truncated with a note. See D-048.
@@ -548,17 +589,17 @@ func headless.RunTask(ctx context.Context, opts TaskOptions) TaskResult   // no 
 ```
 
 **JSON-lines RPC** (`rpc.Serve(ctx, in io.Reader, out io.Writer, opts)`; binary `larp-rpc`): one JSON object per line
-in each direction. The web UI can use any language for its client. Full protocol in `docs/rpc.md`.
+in each direction, in pi's command and response shape (events are written bare). The web UI can use any language for its client. Full protocol in `docs/rpc.md`.
 
 ```
-→ {"id":"1","type":"prompt","content":"fix the test"}
-← {"type":"ready","contractVersion":"1.0.0","capabilities":[…]}
-← {"type":"response","id":"1","ok":true,"data":{"runId":"r_…"}}
-← {"type":"event","event":{"type":"agent_start","seq":1,…}}
+→ {"id":"1","type":"prompt","message":"fix the test"}
+← {"type":"ready","contractVersion":"2.0.0","capabilities":[…]}
+← {"type":"response","id":"1","command":"prompt","success":true,"data":{"disposition":"started","runId":"r_…"}}
+← {"type":"agent_start","seq":1,…}
 ```
 
-**Commands**: `prompt`, `steer`, `follow_up`, `abort`, `get_state`, `get_messages`, `new_session`, `resume_session`,
-`list_sessions`, `branch`, `fork`, `compact`, `set_model`, `shutdown`.
+**Commands**: `prompt`, `steer`, `follow_up`, `abort`, `get_state`, `get_messages`, `new_session`, `switch_session`,
+`list_sessions`, `branch`, `fork`, `compact`, `set_model`, `shutdown`, and pi's session, model, queue, bash and toggle commands (the full list is in `docs/rpc.md`).
 
 **Providers for the binary**: Go has no dynamic imports. `contract.RegisterProvider(name, factory)` works like
 `database/sql` drivers. The model-selector teammate's package registers its providers in `init()`. `larp-rpc` ships
@@ -617,7 +658,7 @@ A **turn** is one provider call plus the tool calls it requested. A run ends in 
 - **`aborted`**: the run's context was cancelled.
 - **`error`**: a non-retryable provider error, or the provider gave up retrying.
 
-On `max_tokens`, an incomplete tool call gets an `IsError` result explaining that the output was truncated.
+On `length`, an incomplete tool call gets an `IsError` result explaining that the output was truncated.
 
 ### 5.2 Parallel tool calls
 
@@ -680,9 +721,19 @@ Each run gets a `context.WithCancelCause` derived from the caller's ctx. `Agent.
 | `write` | `path, content` | Creates parent directories and writes atomically. Refused if the file is stale, or if it exists but was never read (configurable). Returns bytes and lines written. `Details` holds a diff when a file is overwritten. |
 | `edit` | `path, edits[{oldText,newText,replaceAll?}]` | Every edit matches against the original file. Overlapping edits are rejected. All edits apply or none do. BOM, CRLF/LF and the trailing newline are preserved. A miss returns a hint (whitespace, unicode or nearest-window) and is never applied. Multiple matches report the count and line numbers. `Details` holds a unified diff (`go-udiff`). |
 | `bash` | `command, timeoutSec?` | Timeout defaults to 120 s, max 600 s. Output streams as `output` updates (at most 20 per second). Abort or timeout kills the whole process tree. Large output keeps the first 200 and last 1800 lines (50 KB), and the full output goes to a temp file. The exit code is returned. |
-| `grep` | `pattern, path?, glob?, ignoreCase?, literal?, context?, limit?` | Uses `rg --json` when installed, otherwise a Go walker with `.gitignore` support and RE2. Capped at 100 matches by default. |
-| `find` | `pattern, path?, limit?` | Uses `rg --files --glob` when installed, otherwise the Go walker with `doublestar`. Respects `.gitignore`. Capped at 1000 by default. |
+| `grep` | `pattern, path?, glob?, ignoreCase?, literal?, context?, limit?` | pi's ripgrep call: `rg --no-config --json --line-number --color=never --hidden` (plus `--no-require-git`, `--sort path` and `--glob !.git`), run inside the search directory so the `glob` is relative to it; hidden files are searched, `.git` is not. A glob overrides ignore files for the paths it matches, as in ripgrep. Output is `path:line: text` (`path-line- text` for context), capped at 100 matches (the last one keeps its trailing context; the limit notice appears only when another match proves it) and 50 KB, long lines cut at 500 chars, with pi's notices in brackets. Without ripgrep a Go walker follows the same rules and gives the same output. Paths are shown relative to the working directory (pi shows them relative to the search path). |
+| `find` | `pattern, path?, limit?` | pi's fd call: `fd --color=never --hidden --exclude .git --glob --max-results limit+1`, plus `--no-require-git` outside git repositories and `--full-path` for a pattern with a `/` (a leading `./` is dropped and a relative path pattern gets `**/`; on Windows `\` becomes `/`). Files and directories (shown with a trailing `/`) are found; hidden files are found, `.git` is not; the match is smart-case (all lowercase means case-insensitive). Capped at 1000 results (notice `N results limit reached. Use limit=2N for more, or refine pattern`, shown only when one more result proves it) and 50 KB; `No files found matching pattern` when empty. Without fd a Go walker gives the same results (including the parent directories' ignore files, also outside a repository). Paths are shown relative to the working directory (pi: relative to the search path). |
 | `ls` | `path?, all?` | Lists type and size. Directories first. Capped at 500 entries. |
+
+**ripgrep and fd** (D-059). `grep` and `find` use the binary that the *environment* has on its `PATH` (`rg`; `fd` or Debian's `fdfind`).
+A **Docker** environment therefore uses the binaries inside its container: install them in the image (for example
+`apt-get install ripgrep fd-find`) or put them on the container's `PATH`; nothing is downloaded from the host for a remote
+environment. On the **local machine**, when none is installed, the pinned release (ripgrep 15.2.0, fd 10.5.2: macOS, Linux (static musl) and
+Windows, each on x64 and arm64) is downloaded into `$LARP_HOME/bin` (default `~/.larp/bin`). The SHA-256 of every release asset is pinned
+in `internal/toolbin`; an asset that does not match is refused and deleted, the binary is run with `--version` before it is installed, and the
+archive is unpacked by the standard library, with no path from the archive used. `LARP_NO_DOWNLOAD=1` turns downloads off (tests set it). On any
+failure the tool uses the Go backend and reports it once per process as a progress update of the tool call; set `LARP_TEST_NETWORK=1` to run
+the test that downloads the real assets for this platform.
 
 **Stale writes**: `FileTracker` records mtime, size and SHA-256 of each file read. If mtime or size changes, the file is
 re-hashed. When the content differs, the write fails with *"x changed on disk since you last read it; read it
@@ -702,7 +753,7 @@ again"*. **Writes outside CWD** are refused by default (D-012). Reads are allowe
 | Integration | Multi-turn read → edit → bash in a temp repo. Checks the final bytes and the full event sequence. |
 | RPC | Builds `larp-rpc` and drives it over stdio with `os/exec`. |
 | TUI bridge | `teabridge` tested with `teatest` (x/exp/teatest) or a minimal model |
-| CI | ubuntu, macOS and Windows on Go 1.26 and stable. Every test runs with `-race`. Coverage must be at least 90% for `tool/...`, `internal/textedit`, `agent` and `event`, and 80% overall (`covercheck`). |
+| CI | ubuntu, macOS and Windows on Go 1.27.4 (the minimum) and stable. Every test runs with `-race`. Coverage must be at least 90% for `tool/...`, `internal/textedit`, `agent` and `event`, and 80% overall (`covercheck`). |
 
 ---
 
@@ -718,7 +769,7 @@ again"*. **Writes outside CWD** are refused by default (D-012). Reads are allowe
 | `golang.org/x/text` | `internal/textedit` | NFKC normalization for edit hints |
 | `charm.land/bubbletea/v2` | `teabridge` only | The TUI integration point |
 | `charm.land/lipgloss/v2`, `charm.land/log/v2` | `examples`, `cmd` | Styled output and logging (`log` is a `slog.Handler`; engine packages take `*slog.Logger`) |
-| `charm.land/fang/v2` (+ `spf13/cobra`) | `cmd/larp-rpc` | The CLI |
+| `charm.land/fang/v2` (+ `spf13/cobra`) | `cmd/larp`, `cmd/larp-rpc` | The CLIs |
 | test: `github.com/google/go-cmp`, `go.uber.org/goleak` | tests | Readable diffs, goroutine leak checks |
 
 ---
@@ -731,9 +782,9 @@ again"*. **Writes outside CWD** are refused by default (D-012). Reads are allowe
 | Abort | `AbortSignal` | `context.Context` with cause | Idiomatic Go |
 | Provider stream | async iterable; provider builds partial message | `<-chan ProviderEvent`; core assembles | Cancel via `select`; thinner provider contract |
 | Event shape | `message_update` wraps full partial message | Flat deltas with ids | Smaller socket payloads |
-| System prompt | System messages in the transcript | `[]SystemPart` beside messages | Cacheable prefix parts |
+| System prompt | System messages in the transcript | The same since contract 2.0 (was `[]SystemPart` beside messages) | Pi-shaped; patches keep the cached prefix (D-054) |
 | Execution backend | Per-tool `*Operations` | One `ExecEnv` | Single seam for Docker/VM |
-| Edit misses | Applies fuzzy match | Fails with a hint | No silent corruption |
+| Edit misses | Applies fuzzy match | Applies pi's fuzzy match (since D-058), fails with a hint when even that misses | Pi parity; the diff shows what changed |
 | Stale writes | Not enforced | `FileTracker` | Spec requirement |
 | Concurrency | parallel/sequential | shared/keyed/exclusive | Parallel edits to different files |
 | Extensions | TS modules loaded at runtime | Compiled-in Go values | Go has no safe dynamic loading |

@@ -24,10 +24,14 @@ Go equivalents:
 
 `docs/plan.md` stays as background reading. It does not bind this plan. Its Bifrost and decision-layer ideas belong to
 other workstreams.
+**Partly superseded 2026-11-12:** Go and Charm stand, but Bifrost and the decision layer's hooks are now in core
+(D-061, D-062), following `Builders-Lodge/PLAN.md`.
 
 ### D-002 Module path `github.com/sreevatsansridhar/larp/core` (placeholder) **[contract]**
-There is no remote yet. This path is a placeholder and **must be confirmed before the first tag (`core/v1.0.0-rc.1`)**, because
+There was no remote when this was decided (it is now `TangerineGlacier/larp`). This path is a placeholder and **must be confirmed before the first tag (`core/v1.0.0-rc.1`)**, because
 teammates import it. Changing it after the tag is a breaking change.
+**Update 2026-11-12 (D-057):** kept unchanged for now; the remote is `TangerineGlacier/larp`.
+**Superseded by D-067 (2026-11-13):** the module is `github.com/TangerineGlacier/larp/core`.
 
 ### D-003 Flat events instead of Pi's `message_update` wrapper **[contract]**
 Pi resends the full partial message on every token. We emit flat deltas with `MessageID` + `Index`. The final message
@@ -39,6 +43,7 @@ The web UI needs ordering and de-duplication across reconnects. The clock is inj
 ### D-005 System prompt as `[]SystemPart`, not transcript messages **[contract]**
 Stable, cacheable prefix units with `CacheHint`, and simpler provider adapters. Mid-conversation tool changes are not
 announced to the model in the transcript (that would be an additive change later).
+**Superseded by D-054 (2026-11-12).**
 
 ### D-006 Core assembles the assistant message; providers stream a channel **[contract]**
 `Stream(ctx, req) <-chan ProviderEvent`. A channel, not `iter.Seq`, so the assembler can `select` on `ctx.Done()`
@@ -52,6 +57,7 @@ A single seam for Docker/VM backends, enforced by depguard (`tool/...` cannot im
 
 ### D-009 Edit misses fail with a hint; fuzzy matches are never applied
 A wrong fuzzy apply is silent corruption. An extra turn costs little.
+**Superseded by D-058 (2026-11-12).**
 
 ### D-010 Edit params: `edits[]` with per-edit `replaceAll`
 Every edit matches against the original file, and overlapping edits are rejected. There is a single schema for the
@@ -81,6 +87,7 @@ it is bash/zsh/sh, else `/bin/sh`. Windows: Git Bash if found, else `cmd.exe`. T
 ### D-017 Session format is L.A.R.P.-native v1 **[contract]**
 The message shape differs from Pi (D-005), so the format can't be byte-compatible. We keep Pi's ideas: append-only,
 ID/ParentID tree, compaction entries, tolerant reader, and unknown entries preserved.
+**Superseded by D-053 (2026-11-12).**
 
 ### D-018 Branch within a file; fork into a new file
 `BranchFrom` records a `BranchEntry` so resume lands on the right leaf. `Fork` copies the path into a new file.
@@ -88,13 +95,16 @@ ID/ParentID tree, compaction entries, tolerant reader, and unknown entries prese
 ### D-019 Extensions are compiled-in Go values **[contract]**
 Pi loads TS extensions at runtime. Go's `plugin` package is fragile (exact toolchain match, no Windows). Extensions are
 passed to `agent.New`. Out-of-process extensions can come later over RPC.
+**Extended by D-062 (2026-11-12).**
 
 ### D-020 Providers for binaries via a registry, like `database/sql` drivers **[contract]**
 Go can't import a provider module named on the command line. `contract.RegisterProvider` in the teammate's `init()`,
 plus a blank import in the integrator's `main`. `larp-rpc` itself ships with `--mock` only.
+**Update 2026-11-13 (CORE-085):** `larp-rpc` and `larp` now blank-import `bifrostx`, so they offer the real providers.
 
 ### D-021 Default compactor is deterministic (`compaction.Digest`)
 Testable, no model call, can't fail on provider errors. The LLM summary is should-have and falls back to the digest.
+**Amended by D-060 (2026-11-12):** the digest stays as the fallback for decision-model compaction plans.
 
 ### D-022 Plain JSON Schema (`json.RawMessage`) validated with jsonschema/v6 **[contract]**
 Schemas cross process and language boundaries (RPC, web UI, MCP later). There is no coercion and no silent defaults.
@@ -112,6 +122,11 @@ only in `examples/` and `cmd/`. A headless benchmark build pulls in no UI code. 
 `charm.land/bubbletea/v2` requires Go 1.26. `go.mod` says `go 1.26.10` (raised from 1.26.0 at the release candidate:
 govulncheck found standard-library vulnerabilities in `net/url` and `os` that 1.26.0 has and our code reaches), with
 `GOTOOLCHAIN=auto` for older local Go. CI tests that minimum and stable, and runs govulncheck.
+**Amended by D-061 (CORE-079, 2026-11-13):** the minimum is Go 1.27.3, which Bifrost requires; `core/go.mod` and `go.work` say
+`go 1.27.3`, and the docker test image is `golang:1.27.3`.
+**Amended 2026-11-13 (CORE-072):** raised to Go 1.27.4, and Bifrost's `andybalholm/brotli` to v1.2.7 and
+`klauspost/compress` to v1.20.2: govulncheck found GO-2026-6859 (`net/http`, fixed in 1.27.4), GO-2026-6888 and
+GO-2026-6865 reachable from our code through Bifrost. `make vulncheck` reports none affecting the code again.
 
 ## Sprint 0
 
@@ -218,6 +233,7 @@ Other rules:
   All three are kept as regression inputs in `testdata/fuzz/`.
 
 ### D-042 Not-found hints show the actual text, never apply it (CORE-030)
+**Amended by D-058 (2026-11-12):** pi's fuzzy match is now applied; these hints are shown only when even that fails.
 The hints are, in order:
 1. a whitespace-insensitive match, naming the indentation, trailing-space or inner-spacing difference
 2. a typographic-character match (NFKC, curly quotes, dashes, NBSP), naming the differing character
@@ -227,6 +243,8 @@ Every hint shows the exact current text, numbered like `read`, so the model can 
 the whitespace hint. Measured cost: about 30 ms for a 10k-line file.
 
 ### D-043 grep: ripgrep defaults, one semantics for both backends (CORE-032)
+**Superseded by D-059 (2026-11-12)** for hidden files, glob handling and how `rg` is obtained; "one semantics for
+both backends" still holds.
 Both backends behave alike:
 - **Ignore files:** `.gitignore`, `.ignore` (which wins) and `.git/info/exclude` are honoured, also outside git
   repositories (`--no-require-git`). Ignore files in parent directories up to the repository root apply.
@@ -375,6 +393,240 @@ ticket's ±25%, so the constant is unchanged.
 - **Caveat:** neither encoding is a Claude tokenizer. If real counts show a larger gap, switch to about 3.3
   bytes per token for JSON-like text rather than changing the anchor logic.
 
+## Phase 2: pi alignment (2026-11-12)
+
+Reference: pi cloned at `Builders-Lodge/pi`, commit `ab74d4624` (2026-11-12). Plan: `docs/SPRINT_PLAN.md`,
+Sprints 8–13. Goals: `Builders-Lodge/PLAN.md`.
+
+### D-053 Pi's message and session shapes, with larp extras as optional fields **[contract]**
+Messages, content blocks, usage, stop reasons and session files (v3 header and pi's entry types) follow pi's types,
+with pi's field names. larp-only data (message `id`, `origin`, `cacheHint`, the `branch` entry) stays as optional
+fields or extra entry types that pi ignores. The goal is "pi-shaped": pi can open larp sessions and larp loads pi's,
+tested in CI (CORE-065). It is not a strict round-trip, because some larp views (for example decision-model
+compaction) have no exact pi equivalent. larp's v1 session format is dropped with no converter; nothing had shipped.
+Replaces D-017.
+
+### D-054 The system prompt lives in the transcript as pi's `SystemMessage` **[contract]**
+A leading system message carries the base prompt, named `sections` and `toolsAdded`. Later changes are appended as
+update messages (section replace or remove, `toolsAdded`/`toolsRemoved`) instead of rewriting the start of the
+request. This keeps the cached prefix intact when tools change mid-conversation, which the tool shortlist (PLAN D3)
+does every step. It also records in the session what the model was shown. Section IDs reuse the old part IDs;
+per-section cache hints are a larp extra. Replaces D-005.
+
+### D-055 Keep larp's event stream; RPC adopts pi's commands **[contract]**
+D-003 stands: flat deltas with `seq`, not pi's `message_update`. RPC adopts pi's command names, parameters and
+response shape, writes event lines bare as pi does, and keeps larp's `ready` line, error codes, `list_sessions`,
+`branch` and `shutdown` as extras. Consequence: pi's own RPC clients don't fully work against larp, because the event
+shapes differ.
+
+### D-056 Contract 2.0.0 as one cut-over, without a deprecation window **[contract]**
+The reshape touches every message, so old and new shapes can't coexist. Every teammate approved the breaking change
+offline on 2026-11-12. The engine moves in one merge (CORE-058/059), with a migration table in
+`CONTRACTS_CHANGELOG.md`. `core/v1.0.0-rc.1` was never tagged, so the module stays on its v1 path and the first RC is
+cut on contract 2.0.0 (CORE-072).
+
+### D-057 Module path unchanged for now
+D-002's placeholder `github.com/sreevatsansridhar/larp/core` stays until the project owner says otherwise. CORE-072
+must confirm it with them before tagging.
+**Superseded by D-067 (2026-11-13).**
+
+### D-058 `edit` applies pi's fuzzy matches; larp's hints remain for total misses
+Exact match first. Otherwise match in pi's normalized space (NFKC, trailing whitespace, curly quotes, dashes, special
+spaces) and apply. Lines the edit doesn't touch are copied byte-for-byte, including line endings, BOM and trailing
+newline. Accepted risk: the touched lines can change in ways the model didn't ask for (for example a curly quote in a
+string literal becomes ASCII). UIs see a fuzzy flag in `Details`. When even the fuzzy match fails, the error carries
+larp's hints (D-042). Replaces D-009; risk R1 updated.
+
+### D-059 `grep`/`find` use ripgrep and fd like pi, with verified downloads and the Go backend as fallback
+Arguments follow pi (`--hidden`, `--no-config`, `--no-require-git` outside git), so hidden files such as `.github/`
+are searched (`.git/` excluded). Missing binaries are downloaded like pi's `tools-manager.ts`, but at pinned versions
+with SHA-256 checksums in source, into `$LARP_HOME/bin`. When a download isn't possible (offline, containers,
+`LARP_NO_DOWNLOAD=1`), the Go backend runs with the same rules. Supersedes parts of D-043.
+
+### D-060 Compaction becomes a per-message plan decided by the decision model **[contract]**
+Prefix-only compaction (larp's `KeepFromIndex`, pi's `findCutPoint`) can't keep an old message verbatim. A
+`CompactionResult` becomes a plan: keep, summarize or drop per message, with each summarized run replaced by one
+summary in place. The engine keeps tool calls with their results, keeps the recent tail and keeps pinned messages.
+Stored as a pi `compaction` entry for the leading cut plus `context_edit` entries. The contract lands in CORE-070; the
+decision-model compactor comes with PLAN D0/D2 and runs in shadow mode first. The digest stays as the fallback.
+
+**As built (CORE-070, 2026-11-12).** `CompactionResult{Plan []Disposition, Summaries}` replaces `Summary` and
+`KeepFromIndex`. `compaction.Resolve` repairs a plan by keeping more, never less: tool calls and their results share the
+least destructive disposition, the **last message** (with its tool call or results) is kept, pinned messages are kept, and
+an earlier compaction's summary is dropped only with a leading summary. (The recent tail is the last message and not "the last
+user message on", which would stop a long single-prompt tool loop from ever being compacted; a compactor keeps more by
+itself, as the digest does with its token budget.) An unusable plan falls back to the digest. A `context_edit`
+replacement may carry a larp-only `summary` so that a resume rebuilds the same context; pi ignores it and shows the
+summary text as the message's content. A summarized run that follows the leading cut is stored by editing its first
+message; if the leading region holds only drops they are edits too, because a `compaction` entry needs a summary.
+**Amended 2026-11-13 (review fix):** the kept tail starts at the last message the provider is sent
+(`compaction.Sendable`), not at the last message. After a `context_overflow` the last message is the failed assistant
+reply, which is never sent; keeping only it let a plan summarize away the request that overflowed, so the retry had
+nothing to answer.
+
+### D-061 Bifrost in core, as one `bifrostx` package; Go 1.27.3
+(The Go minimum is now 1.27.4; see D-025.)
+Matches PLAN.md: one adapter, the only package that imports Bifrost, registered through the provider registry
+(D-020). The model-selector teammate builds routing on top. Bifrost requires Go 1.27.3, so the whole workspace moves
+(CORE-079). Spike findings (binary size, build time, pinned version) go here after CORE-078.
+
+**Spike findings (CORE-078, 2026-11-13; `spikes/bifrost-m0`).** Pinned `github.com/maximhq/bifrost/core v1.15.2`
+(2026-11-10). Verified against a fake of Anthropic's streaming Messages API that also checks what Bifrost sends; the
+same program calls the real API when `ANTHROPIC_API_KEY` is set, which **has not been run yet**.
+- **All four behaviours work through the chat streaming API** (`ChatCompletionStreamRequest`): thinking arrives as
+  `delta.reasoning_details` with the text and a separate `signature`; tool calls as OpenAI-style `tool_calls` deltas
+  (ID and name first, then argument fragments); replaying `reasoning_details{type: "reasoning.text", text, signature}` on
+  the assistant message sends Anthropic a `thinking` block with the signature intact; cancelling the context closes the
+  channel within one chunk and the HTTP request is dropped (the server sees the disconnect).
+- **The adapter must translate:** finish reasons are OpenAI's (`tool_calls`, `stop`, `length`), not Anthropic's. A
+  cancelled stream ends with no error chunk and **no usage**, so the adapter reports `aborted` itself. Usage is
+  `prompt_tokens`/`completion_tokens` with cache reads and writes in `prompt_tokens_details`.
+- **Context overflow is not classified by Bifrost** (its `FailureClass` has no overflow class), so the adapter maps it
+  from status and message, as pi's `utils/overflow.ts` does.
+- **Logging:** Bifrost logs JSON lines to stdout by default; the adapter passes its own `schemas.Logger` backed by
+  `slog`, or RPC's stdout would be corrupted.
+- **`replace` directive:** Bifrost's go.mod replaces `github.com/mark3labs/mcp-go` with
+  `github.com/maximhq/mcp-go v0.0.0-20261102181017-b7da3bc145a1`. Replace directives do not apply to importers, so
+  `core/go.mod` must carry the same line, and it must be updated with every Bifrost bump (the build fails otherwise:
+  `undefined: client.WithRequestClientCapabilities`).
+- **Cost:** the spike binary is 37.3 MiB (26.0 MiB stripped) against 14.6 MiB for `larp-rpc` today; the build list grows
+  from 57 to 137 modules. Cold build 7 s, warm 1 s on an Apple M4. Acceptable for a CLI; it is why only `bifrostx`
+  (and the binaries that blank-import it) may import Bifrost, so `headless` benchmarks without it stay small.
+
+**As built (CORE-080, 2026-11-13).** `core/bifrostx` registers `anthropic`, `openai`, `google`, `openrouter`, `groq`,
+`mistral`, `xai`, `deepseek` and `cerebras` (pi's names) with keys from their usual environment variables, read per
+request. `New(Config)` builds a client with its own keys, endpoints, logger, retries and model descriptions;
+`SetDefault` swaps the one behind the registered names.
+- **System messages are folded** into one leading system message and the current tool set, as pi does for providers
+  without mid-conversation system messages (`supportsMidConvoSystemMessages: false`, pi's Anthropic default). Each
+  section is its own text block, so a section's cache hint lands on that block.
+- **Thinking** is replayed as `reasoning_details` only to the model that produced it, as pi does; redacted reasoning
+  goes back as `reasoning.encrypted`. The thinking level becomes Bifrost's `reasoning.effort` (`xhigh`/`max` send
+  `high`); Bifrost picks the budget or adaptive mode per model.
+- **Stream:** blocks are numbered in order of appearance; text and thinking blocks close when anything else starts; tool
+  calls stay open until the end, and on `length` the last one stays open so the engine reports it as truncated (D-037).
+  A stream that closes without a finish reason is a retryable `network` error, not a silent success.
+- **Errors:** pi's overflow patterns plus HTTP 413 give `context_overflow`; **a 429 is never an overflow**, whatever its
+  text ("Too many tokens, please wait"), so a rate limit is not answered by compacting.
+- **Leaks:** each request's `BifrostContext` is cancelled when its stream ends; Bifrost watches the parent context in a
+  goroutine that otherwise lives as long as that context. fasthttp's per-host idle cleaner (exits about 10 s after the
+  last request) is the only goroutine the tests' leak check ignores.
+- **Layering:** rank 2 (contract and `catalog`, since CORE-082); archtest rule `bifrost-only-in-bifrostx` and a matching depguard rule.
+
+**Retries (CORE-081, 2026-11-13).** Bifrost's own retries are switched off (`MaxRetries: 0`) and `bifrostx` retries
+instead, because Bifrost offers no per-request way to observe a retry (its retry log is global and its tracer spans carry
+neither the error nor the delay), and D-007 wants every retry reported. A request that fails before its first chunk
+(including an error delivered as the stream's first event) is retried when the error is retryable (408, 409, 429, 5xx,
+529, no response), up to `Config.MaxRetries` (the registered default: 2), each preceded by a `StreamRetry` with the
+attempt, delay and error. The delay is pi's: 0.5 s doubling, at most 8 s, with up to 25% jitter; `Retry-After` is not
+honoured because Bifrost does not expose response headers. A failure after output has started is never retried. The
+provider implements `contract.RetryController`: `set_auto_retry false` fails at once, `abort_retry` ends a backoff with
+the error it would have retried.
+
+### D-062 Hooks for the decision layer **[contract]**
+Adds `PrepareRequest` (model, thinking level, active tools and messages for one request), `FinishTurn` (continue or
+end, sticky model switch), `BeforeCompact` and `SessionEnd`, plus a tool `exposure` (`active`, `deferred`). These are
+the seams in PLAN.md §3. Same fail-safe rules as the existing hooks (D-049). Extends D-019.
+**Amended 2026-11-13 (review fix):** an active tool that a `PrepareRequest` hook leaves out of `ActiveTools` stays out of
+later declarations until a hook adds it back (remembered per agent, not in the session). Before, each turn's system sync
+declared it again and the hook removed it again: two system patches per turn and a request that changed every turn,
+which defeats D-054. After a resume the first request may declare it once more, until the hook runs.
+
+### D-063 Queue modes default to pi's one-at-a-time; retries stay the provider's job; user bash runs outside the run **[contract]**
+(CORE-068, 2026-11-12.) The agent takes one queued steering message, or one follow-up, per delivery point, as pi does; `all`
+takes every queued message at once (it was larp's only behaviour before). `set_steering_mode` and `set_follow_up_mode`
+change it at any time. `set_auto_compaction` overrides `Options.Compaction.Enabled` at run time and only affects threshold
+compaction (overflow and manual compaction stay on). **Retries are not an engine feature** (this keeps D-020): `set_auto_retry`
+and `abort_retry` go to a provider that implements `contract.RetryController` (Bifrost will, CORE-080/081) and are
+accepted and remembered otherwise. The user's `bash` command runs on its own goroutine, so `abort_bash` can stop it, and is
+recorded as a `bashExecution` message; during a run it is held back until the run ends so it cannot split a tool call from its
+result, as in pi. The RPC response arrives when the command ends.
+
+### D-064 Tools aligned with pi's current tools; the differences kept on purpose (CORE-077, 2026-11-12)
+**Adopted:** `edit` fuzzy matching and normalized-space uniqueness (D-058); `grep` and `find` with pi's ripgrep and fd calls, hidden files, notices and limits (CORE-075/076, D-059);
+`ls` as pi lists it (alphabetical and case-insensitive with files and directories mixed, `/` after directories, dotfiles included, a `limit` parameter, pi's notices, `(empty directory)`; the `all` parameter and the sizes are gone);
+`read`'s continuation notices and its out-of-range message; `bash` accepts pi's `timeout` as well as `timeoutSec`; descriptions and parameter wording for grep, find and ls.
+**Kept, with the reason:**
+- `read` numbers its lines (`<n><tab><text>`): the model can quote a line for a follow-up `read offset=`, and edits still match the text. Pi prints the raw text. Revisit if a model benchmark shows the numbers hurt edits.
+- `read` refuses to let a file be overwritten or edited unseen or stale (`FileTracker`, D-011/D-012), and `write` refuses to overwrite a file that was never read: protection against losing work, which pi does not have.
+- `bash` has a default timeout (120 s, at most 600 s) and keeps the first 200 and last 1800 lines of long output; pi has no default timeout and keeps the last 2000 lines. A hung command must not hang the agent, and the start of a build log is usually what explains its end.
+- `grep` and `find` show paths relative to the working directory, not to the search path: the next call (`read`, `edit`) needs them that way. Results are sorted (`--sort path`; `find` sorts what fd returns).
+- `read` does not take BMP images (the image formats are the ones providers accept: PNG, JPEG, GIF, WebP).
+- Go backends exist for `grep` and `find` where pi has none, and produce the same output.
+
+### D-065 Routed requests are recorded, and a session resumes on the model of its last request **[contract]**
+(2026-11-13, review fix.) A `PrepareRequest` route applies to one request in memory, but its assistant message names the
+routed model, and the session's model is the later of the last `model_change` and the last assistant message (pi's
+rule). So a resume already landed on the routed model, without any entry saying why. PLAN D1 asks for each route to be
+recorded. The engine now writes a `model_change` before every request whose model differs from the session's current
+one: the route, and the return to the agent's model on the next unrouted request. A session whose last request was
+routed resumes on the routed model; that carry-over is intended. The agent tracks the session's model itself after
+reading it once, so the check costs nothing per turn.
+
+### D-066 The model catalog comes from a pinned pi-ai release, read as data (CORE-082, 2026-11-13)
+pi builds its catalog at build time from live sources (models.dev, OpenRouter, Vercel's gateway), so the pinned pi
+checkout holds no catalog data, and running pi's generator would give a different catalog every day. The published
+`@earendil-works/pi-ai` package ships the generated data, so `scripts/export-pi-catalog.ts` downloads a pinned
+release (1.5.2, the release just before pi `ab74d4624`), checks its npm sha512, extracts only
+`dist/providers/data/*.json`, checks each file against the release's SHA-256 manifest, and keeps the chat models as
+pi's `flattenChatModelCatalog` does. **Nothing from the package is executed**; it is read as JSON (importing the
+package's JavaScript was refused by this machine's safety check, and reading data is all that is needed).
+`core/catalog` embeds the result (1,643 chat models, 42 providers, about 830 KB as indented JSON so refreshes diff
+well) and looks models up by provider and ID; `contract.ModelInfo`'s pi-JSON decoder reads it unchanged. `bifrostx`'s
+default client uses it for `Provider.Info`, so the engine knows each model's window, limits, reasoning support and
+prices, and computes cost from the prices when the provider reports none. `ModelInfo.API` is pi's (for example
+`anthropic-messages`), which keeps pi's same-model rule for replaying thinking.
+
+### D-067 Module path `github.com/TangerineGlacier/larp/core` **[contract]**
+(2026-11-13.) The project owner chose to match the Git remote (`git@github.com:TangerineGlacier/larp.git`) before the
+first tag, so `go get github.com/TangerineGlacier/larp/core@core/v1.0.0-rc.1` resolves. Changed in every `go.mod`
+(`core`, `tools`, `spikes/bifrost-m0`), every import, the archtest `Module` constant, the linter's local prefix and the
+coverage gates. Go module paths are case-sensitive: importers must write `TangerineGlacier` with that capitalisation.
+Teammates replace `github.com/sreevatsansridhar/larp/core` with the new path in their imports (one `sed`); nothing else
+changes. Replaces D-002 and D-057.
+
+### D-068 Settings and model resolution follow pi, for both binaries (CORE-085, 2026-11-13)
+`core/settings` (layer 4) reads `$LARP_HOME/settings.json` with pi's field names (`defaultProvider`, `defaultModel`,
+`defaultThinkingLevel`, `compaction.{enabled,reserveTokens,keepRecentTokens}`); other pi settings in the file are
+ignored. Only the global file is read: pi's project-level `.pi/settings.json` has no larp equivalent yet. API keys are
+not settings; providers read their environment variables.
+**Resolution** is a port of pi's `model-resolver.ts`: `provider/id` (case-insensitive; IDs may contain `/`), a bare ID
+on any provider, a `:level` thinking suffix, and part of an ID or name, which picks the newest alias over dated IDs.
+Which providers have a key only breaks ties, as in pi. An ID the catalog lacks on a named provider resolves with that
+provider's limits and a warning (pi's fallback model, so a new model works before the catalog is refreshed), **unless
+it is within two edits of a known model**: then it is a "did you mean" error. Without a model, the settings' default
+is used when its provider has a key, else pi's default model of the first provider with a key (`DefaultModels`).
+The thinking level is the suffix, else the settings' default, else pi's `medium`; `rpc.Options.Thinking` applies it to
+new sessions (resumed ones keep theirs).
+
+### D-069 `larp`: pi's print and JSON modes; no interactive mode yet (CORE-084, 2026-11-13)
+`core/cmd/larp` is the PLAN M4 harness, built with Fang/Cobra like `larp-rpc` and with the same agent setup (built-in
+tools, local env, file tracker, the cached system prompt with `AGENTS.md`, settings' compaction). As in pi's
+`print-mode.ts`, each message (arguments, with piped stdin appended to the first) is sent in turn; `--mode text`
+prints the last assistant message's text, `--mode json` writes the session header and then every event as one JSON
+line, the same event JSON as RPC. A run that ends in an error or abort writes the reason to stderr (text mode) and
+exits 1, or 130 after an interrupt. `-c` continues the newest session for the working directory, `-r` resumes one by
+ID or `.jsonl` path; a resumed session keeps its model and thinking level unless `--model`/`--thinking` say otherwise.
+`-p` is required: the interactive TUI belongs to the M7 teammate, and running without `-p` says so instead of
+guessing. `--mock` replays a script, for tests and demos.
+
+### D-070 Skills as in pi, from `.agents/skills` and `$LARP_HOME/skills` (CORE-086, 2026-11-13)
+A port of pi's `skills.ts` in `core/prompt`. Skills are found in `$LARP_HOME/skills` (read from the local disk) and in
+`.agents/skills` in each directory from the repository root down to the working directory (read through the
+`ExecEnv`, like `AGENTS.md`, D-048); pi looks in `<cwd>/.pi/skills` only. A directory with a `SKILL.md` is one skill
+and is not searched further; loose `.md` files count at the top of a skills directory; hidden entries and
+`node_modules` are skipped; the first skill with a name wins (user skills before project ones, as in pi), others are
+warned about. A file without a `description` is not a skill; name and length problems are warnings, as in pi.
+Two deliberate differences: pi also honours `.gitignore`-style files inside skill directories (not ported), and a loose
+file without a `name` is named after itself, where pi names it after its directory (every loose file would be called
+`skills`). Front matter is read by a small parser for top-level scalars (plain, quoted, `|` and `>` blocks), which is
+all a skill uses, instead of adding a YAML dependency.
+The system prompt gets one `skills` section (pi's Agent Skills XML: name, description, location; skills with
+`disable-model-invocation: true` left out) between the context files and `env`, and the skill files are part of the
+prompt cache key, so adding or editing a skill rebuilds the prompt and nothing else does. The model loads a skill with
+`read`. `/skill:<name> args` expands to the skill's body as pi does, in RPC `prompt`/`steer`/`follow_up` and in
+`larp` messages; RPC `get_commands` lists `skill:<name>`. `prompt.Options.NoSkills` turns discovery off.
+
 ## Dependencies
 
 | Module | Used in | Justification |
@@ -384,10 +636,11 @@ ticket's ±25%, so the constant is unchanged.
 | `github.com/bmatcuk/doublestar/v4` | `tool/builtin` | `**` globs. No dependencies. |
 | `github.com/bmatcuk/doublestar/v4` (as the engine of `internal/ignore`) | `internal/ignore` | gitignore matching is our own ~150-line package on top of doublestar, tested against real `git check-ignore`. The existing Go gitignore libraries either lack nesting/negation or pull in all of go-git (CORE-032 spike). |
 | `golang.org/x/sys` | `execenv` | Windows Job Objects |
-| `golang.org/x/text` | `internal/textedit` | NFKC for edit hints |
+| `golang.org/x/text` | `internal/textedit` | NFKC for fuzzy edit matching (D-058) and edit hints |
 | `charm.land/bubbletea/v2` | `teabridge` | TUI integration point |
 | `charm.land/lipgloss/v2` | `examples`, `cmd` | Styled output |
 | `charm.land/log/v2` | `examples`, `cmd` | `slog.Handler` for the binaries |
-| `charm.land/fang/v2`, `github.com/spf13/cobra` | `cmd/larp-rpc` | CLI with Charm styling |
+| `charm.land/fang/v2`, `github.com/spf13/cobra` | `cmd/larp`, `cmd/larp-rpc` | CLI with Charm styling |
+| `github.com/maximhq/bifrost/core` | `bifrostx` only (enforced by archtest and depguard) | Model providers (D-061). Its `go.mod` replaces `github.com/mark3labs/mcp-go` with a fork, which `core/go.mod` must copy (`go mod edit -replace`) and update with every Bifrost bump. Brings `andybalholm/brotli` and `klauspost/compress`, raised to fixed versions (D-025). |
 | `github.com/google/go-cmp`, `go.uber.org/goleak` | tests, `larptest` | Diffs, goroutine leak detection (`larptest.VerifyNoLeaks`) |
 | `github.com/golangci/golangci-lint/v2` | `tools/` only | Pinned linter (D-027), never a dependency of `core` |

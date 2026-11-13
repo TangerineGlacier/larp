@@ -3,7 +3,40 @@
 Changes to the L.A.R.P. core engine (`core/`). Contract changes (the `contract` package, events, RPC, session
 format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md).
 
-## core/v1.0.0-rc.1 (2026-10-23)
+## core/v1.0.0-rc.1 (not yet tagged; contract 2.0.0)
+
+The release candidate on the pi-shaped contract. The section below it describes the engine as it was at the end of Sprint 7: that candidate was never tagged, so this one replaces it.
+Contract version `2.0.0` (a breaking change from `1.0.0`; see [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md) for the migration table).
+
+### Pi parity (Sprints 8 to 10)
+
+- **Messages and sessions:** pi's message JSON (`toolCall`, `toolResult`, `stop`/`toolUse`/`length`, `usage` with `totalTokens`), the system prompt and tools as system messages in the transcript, pi's model JSON, pi's coding-agent roles
+  (compaction and branch summaries, bash executions, custom messages), pi's session format v3 with its projection rules (`compaction`, `context_edit`, model and thinking level on the path), and a loader that reads sessions written by pi.
+- **RPC:** pi's command and response shape (`message`, `success`, bare event lines), `fork`/`clone`/`switch_session`, the model, thinking-level, queue, bash, retry and auto-compaction commands, session stats, entries and the tree.
+- **Engine:** queue modes (pi's one-at-a-time default), user `bash` commands recorded as `bashExecution` messages, runtime thinking level, a per-message compaction plan (keep, summarize or drop, repaired by the engine and rebuilt exactly on resume), and the decision layer's hooks
+  (`PrepareRequest`, `FinishTurn`, `BeforeCompact`, `SessionEnd`, deferred tools).
+- **CI and quality:** the Windows exec and abort tests, a Go-version-dependent decode test and the docker job were fixed (CORE-057).
+
+### Real models, CLI and skills (Sprints 11 to 13)
+
+- **`larp` CLI** (CORE-084): `larp -p` with text and JSON output, model and thinking flags, `-c`/`-r` sessions, piped stdin.
+- **Settings and model references** (CORE-085): `$LARP_HOME/settings.json` with pi's fields; `--model provider/id:level`, bare IDs and partial names, with "did you mean" on typos; `larp-rpc` now offers the real providers.
+- **Providers through Bifrost** (CORE-080): `core/bifrostx` registers `anthropic`, `openai`, `google` and six more; streaming text, signed thinking, tool calls and usage, with error classification and reported retries that `set_auto_retry`/`abort_retry` control (CORE-081). Binaries blank-import it.
+- **Model catalog** (CORE-082): pi's 1,643 chat models embedded in `core/catalog` (window, limits, reasoning, prices), used by `bifrostx` for model info and cost; refreshed with `scripts/export-pi-catalog.ts`.
+- **Skills** (CORE-086): Agent Skills from `$LARP_HOME/skills` and `.agents/skills`, listed in the system prompt, invoked with `/skill:<name>`, and listed by RPC `get_commands`.
+- **Tools (Sprint 11):** `edit` applies pi's fuzzy matches and keeps larp's hints for total misses (D-058); `grep` and `find` call ripgrep and fd as pi does, with pinned, checksum-verified downloads and the Go backend as fallback (D-059); `ls`, `read` and `bash` aligned with pi where it fits (D-064).
+- **Module path** is `github.com/TangerineGlacier/larp/core`, matching the Git remote (D-067). Importers update their import paths.
+- **Go 1.27.4** is the minimum (CORE-079 set 1.27.3 for Bifrost; 1.27.4 and two dependency bumps fix vulnerabilities govulncheck found reachable through it); the Bifrost spike's findings are in D-061 (CORE-078).
+- **Review fixes (2026-11-13):** a tool hidden by a `PrepareRequest` hook stays hidden instead of being re-declared every turn; compaction after a context overflow keeps the request that overflowed; routed requests are recorded as `model_change` entries and a session resumes on its last request's model (D-065).
+- **Quality:** `make check`, `go test -race ./...` and `make vulncheck` are green locally; `make cover` passes every gate except `tool/builtin` (85.1% of 90%) on a machine without `rg`.
+
+### Not in this candidate
+
+- Anything that needs a real API key: the spike's real-API run (CORE-078), conformance tests on recorded real streams (CORE-081, CORE-083) and the end-to-end real task (CORE-087).
+- The interactive TUI (M7, a teammate's workstream).
+- The decision layer itself (PLAN D0 to D4); its hooks are in this candidate.
+
+## core/v1.0.0-rc.1 (2026-10-23, never tagged)
 
 The first release candidate. Contract version `1.0.0`.
 
@@ -30,7 +63,7 @@ The first release candidate. Contract version `1.0.0`.
 
 ### Quality
 
-- Tests run with `-race` on Linux and macOS (Windows in CI once it runs); coverage is 91.5% overall with per-package gates, and every
+- Tests run with `-race` on Linux and macOS (Windows in CI); coverage is 91.5% overall with per-package gates, and every
   un-gated package has a written reason. Architecture rules (layering, no `any` in exported APIs, skips need a
   reason) are tests.
 - Performance budgets are measured and enforced (docs/perf.md).
@@ -38,7 +71,8 @@ The first release candidate. Contract version `1.0.0`.
 
 ### Known limitations
 
-- Windows support is built and vetted but its tests run only in CI, which has not run yet (no remote).
+- Windows tests run only in CI. The first runs (2026-10-23, 2026-10-26) found failures in the Windows exec tests, a
+  Go-version-dependent decode test and the optional docker job; the fixes are in CORE-057 and await a green CI run.
 - The token estimate (four bytes per token) undercounts by 5–22% against OpenAI's tiktoken tokenizers, within
   the ±25% target; it has not been checked against Claude's tokenizer (D-052).
 - The module path `github.com/sreevatsansridhar/larp/core` is a placeholder until confirmed (D-002).
