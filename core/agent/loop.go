@@ -1,16 +1,19 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"runtime/debug"
+	"slices"
 	"strings"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
-	"github.com/sreevatsansridhar/larp/core/extension"
-	"github.com/sreevatsansridhar/larp/core/tool"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/extension"
+	"github.com/TangerineGlacier/larp/core/tool"
 )
 
 // runState is the per-run bookkeeping of runLoop.
@@ -26,6 +29,8 @@ type runState struct {
 	// thresholdFailedAt is the context estimate at which a threshold compaction last
 	// changed nothing (0 if none). It is retried only once the context has grown.
 	thresholdFailedAt int
+	// inject holds messages a FinishTurn hook added for the next turn.
+	inject []*contract.UserMessage
 }
 
 func (a *Agent) emit(r *Run, e contract.Event) { a.bus.Emit(r.ID, e) }
@@ -46,6 +51,7 @@ func (a *Agent) runLoop(ctx context.Context, r *Run, input []*contract.UserMessa
 		a.mu.Lock()
 		r.finishing = true // queued input from now on waits for the next run
 		a.mu.Unlock()
+		a.flushBash(r) // user bash commands run during the run join the conversation after it
 		r.emits.Wait() // in-flight QueueUpdate emits land before agent_end
 		a.emit(r, &contract.AgentEnd{Reason: reason, Turns: st.turns, Usage: st.usage, FinalMessage: st.final})
 		a.mu.Lock()
@@ -87,12 +93,19 @@ func (a *Agent) runLoop(ctx context.Context, r *Run, input []*contract.UserMessa
 			return
 		}
 		st.turns++
+		a.mu.Lock()
+		provider = a.provider // a FinishTurn hook may have switched the model
+		a.mu.Unlock()
 		next, end := a.turn(ctx, st, provider, pending)
 		if end != "" {
 			reason = end
 			return
 		}
 		pending = a.drainQueue(r, !next)
+		if len(st.inject) > 0 {
+			pending = append(st.inject, pending...)
+			st.inject = nil
+		}
 		if len(pending) > 0 {
 			a.emitQueue(r)
 		} else if !next {
@@ -140,6 +153,7 @@ func (a *Agent) turn(ctx context.Context, st *runState, provider contract.Provid
 		a.emit(r, &contract.TurnEnd{Turn: st.turns, Message: turnMsg, ToolResults: emptyIfNil(results)})
 	}()
 
+	a.syncSystem(ctx, r, provider) // before the turn's input, so the patch precedes it
 	for _, m := range input {
 		a.appendMessage(r, m)
 	}
@@ -151,11 +165,17 @@ func (a *Agent) turn(ctx context.Context, st *runState, provider contract.Provid
 		return false, contract.EndAborted
 	}
 
-	req, err := a.buildRequest(ctx, r, st.turns, provider)
+	req, provider, err := a.buildRequest(ctx, r, st.turns, provider)
 	if err != nil {
 		st.err = err
 		a.emit(r, &contract.ErrorEvent{Message: err.Error(), Source: contract.SourceEngine, Fatal: true})
 		return false, contract.EndError
+	}
+	if a.opts.Session != nil && r.persistErr == nil {
+		// The request's model, routed or not, becomes the session's model (D-065).
+		if err := a.recordModelInfo(context.Background(), provider.Info()); err != nil {
+			a.failSessionWrite(r, err)
+		}
 	}
 	if ctx.Err() != nil {
 		return false, contract.EndAborted
@@ -165,13 +185,13 @@ func (a *Agent) turn(ctx context.Context, st *runState, provider contract.Provid
 	ts := a.clock().UnixMilli()
 	info := provider.Info()
 	a.emit(r, &contract.MessageStart{Message: &contract.AssistantMessage{
-		ID: msgID, Timestamp: ts, Provider: info.Provider, Model: info.ID, Content: contract.Blocks{},
+		ID: msgID, Timestamp: ts, API: info.API, Provider: info.Provider, Model: info.ID, Content: contract.Blocks{},
 	}})
 	ch, panicMsg := safeStream(ctx, provider, req)
 	var res assembled
 	if panicMsg != "" {
 		res = assembled{msg: &contract.AssistantMessage{
-			ID: msgID, Timestamp: ts, Provider: info.Provider, Model: info.ID,
+			ID: msgID, Timestamp: ts, API: info.API, Provider: info.Provider, Model: info.ID,
 			Content: contract.Blocks{}, StopReason: contract.StopError,
 		}}
 		res.err = &contract.ProviderError{Message: "provider protocol violation: Stream panicked: " + panicMsg, Code: contract.ErrUnknown}
@@ -221,14 +241,75 @@ func (a *Agent) turn(ctx context.Context, st *runState, provider contract.Provid
 
 	st.overflowed = false
 	calls := msg.ToolCalls()
-	if len(calls) == 0 {
-		return false, ""
+	next = len(calls) > 0
+	if next {
+		results = a.executeTools(ctx, r, st.turns, calls)
+		if ctx.Err() != nil {
+			return false, contract.EndAborted
+		}
 	}
-	results = a.executeTools(ctx, r, st.turns, calls)
+	if a.ext.HasFinishTurn() {
+		return a.finishTurn(ctx, st, provider, msg, results, next)
+	}
+	return next, ""
+}
+
+// finishTurn runs the FinishTurn hooks after a turn that ended normally and applies their
+// decision: end the run, run another turn (with injected messages) or switch the model.
+func (a *Agent) finishTurn(ctx context.Context, st *runState, provider contract.Provider, msg *contract.AssistantMessage, results []*contract.ToolResultMessage, next bool) (bool, contract.EndReason) {
+	r := st.run
+	a.mu.Lock()
+	queued := len(a.steering)+len(a.followUp) > 0
+	msgs := cloneMessages(contract.ConversationMessages(a.messages))
+	a.mu.Unlock()
+	out := &contract.TurnOutcome{
+		TurnInfo: contract.TurnInfo{Turn: st.turns, RunID: r.ID, Model: provider.Info()},
+		Message:  msg, ToolResults: results, WouldEnd: !next && !queued, Messages: msgs,
+	}
+	dec, failures := a.ext.FinishTurn(ctx, out)
+	a.reportHooks(ctx, r, failures, "finish_turn")
 	if ctx.Err() != nil {
 		return false, contract.EndAborted
 	}
-	return true, ""
+	if dec.SwitchModel != nil {
+		if p, err := contract.OpenProvider(dec.SwitchModel.Provider, dec.SwitchModel.Model); err != nil {
+			a.emit(r, &contract.ErrorEvent{
+				Message: fmt.Sprintf("FinishTurn: cannot switch to %s/%s (%v); the model is unchanged", dec.SwitchModel.Provider, dec.SwitchModel.Model, err),
+				Source:  contract.SourceHook, Code: "finish_turn",
+			})
+		} else if err := a.switchProvider(r, p); err != nil {
+			a.emit(r, &contract.ErrorEvent{Message: "FinishTurn: " + err.Error(), Source: contract.SourceHook, Code: "finish_turn"})
+		}
+	}
+	if dec.End {
+		if dec.Reason != "" {
+			a.emit(r, &contract.ErrorEvent{Message: "A FinishTurn hook ended the run: " + dec.Reason, Source: contract.SourceHook, Code: "finish_turn"})
+		}
+		return false, contract.EndHook
+	}
+	if dec.Continue {
+		next = true
+	}
+	if next && len(dec.Inject) > 0 {
+		st.inject = append(st.inject, a.userMessage(dec.Inject, contract.OriginExtension))
+	}
+	return next, ""
+}
+
+// switchProvider changes the model in the middle of a run (a sticky switch by a FinishTurn
+// hook) and records it in the session.
+func (a *Agent) switchProvider(r *Run, p contract.Provider) error {
+	a.mu.Lock()
+	prev := a.provider
+	a.provider = p
+	err := a.recordModel(context.Background())
+	if err != nil {
+		a.provider = prev
+	} else {
+		r.model = p.Info()
+	}
+	a.mu.Unlock()
+	return err
 }
 
 func emptyIfNil(rs []*contract.ToolResultMessage) []*contract.ToolResultMessage {
@@ -270,33 +351,50 @@ func (a *Agent) persist(r *Run, m contract.Message) {
 	}
 	// Background context: an aborted run must still record its final messages.
 	if _, err := a.opts.Session.Append(context.Background(), &contract.MessageEntry{Message: m}); err != nil {
-		r.persistErr = err
-		a.emit(r, &contract.ErrorEvent{
-			Message: fmt.Sprintf("Writing the session failed (%v); the session file is missing this message and any later ones. The run was stopped.", err),
-			Source:  contract.SourceSession, Code: "session_write", Fatal: true,
-		})
-		r.cancel(errSessionWrite)
+		a.failSessionWrite(r, err)
 	}
+}
+
+// failSessionWrite stops the run after a failed session write.
+func (a *Agent) failSessionWrite(r *Run, err error) {
+	r.persistErr = err
+	a.emit(r, &contract.ErrorEvent{
+		Message: fmt.Sprintf("Writing the session failed (%v); the session file is missing this message and any later ones. The run was stopped.", err),
+		Source:  contract.SourceSession, Code: "session_write", Fatal: true,
+	})
+	r.cancel(errSessionWrite)
 }
 
 // errSessionWrite is the cancellation cause after a failed session write.
 var errSessionWrite = errors.New("session write failed")
 
-// buildRequest assembles the provider request and applies TransformContext.
-func (a *Agent) buildRequest(ctx context.Context, r *Run, turn int, provider contract.Provider) (*contract.Request, error) {
+// buildRequest assembles the provider request, applies PrepareRequest and then
+// TransformContext. It returns the provider the request is for, which a PrepareRequest hook
+// may have routed elsewhere.
+func (a *Agent) buildRequest(ctx context.Context, r *Run, turn int, provider contract.Provider) (*contract.Request, contract.Provider, error) {
 	a.mu.Lock()
 	msgs := append(contract.Messages(nil), a.messages...)
 	a.mu.Unlock()
 	meta, _ := json.Marshal(map[string]string{"runId": r.ID}) // cannot fail
-	system := a.buildSystem(ctx, r, provider)
+	a.mu.Lock()
+	thinking := a.opts.Thinking // "" when never set; left out of the request then
+	a.mu.Unlock()
+	view := providerView(msgs)
+	if a.ext.HasPrepareRequest() {
+		provider, view, thinking = a.prepareRequest(ctx, r, turn, provider, view, thinking)
+	}
 	req := &contract.Request{
-		System:          append([]contract.SystemPart(nil), system...),
-		Messages:        providerView(msgs),
-		Tools:           a.opts.Tools.Specs(),
+		Messages:        view,
 		MaxOutputTokens: a.opts.MaxOutputTokens,
-		Thinking:        a.opts.Thinking,
+		Thinking:        thinking,
 		Metadata:        meta,
 	}
+	req, err := a.transformRequest(ctx, r, turn, provider, req)
+	return req, provider, err
+}
+
+// transformRequest runs the TransformContext hooks.
+func (a *Agent) transformRequest(ctx context.Context, r *Run, turn int, provider contract.Provider, req *contract.Request) (*contract.Request, error) {
 	info := contract.TurnInfo{Turn: turn, RunID: r.ID, Model: provider.Info()}
 	req, failures := a.ext.TransformContext(ctx, req, info)
 	a.reportHooks(ctx, r, failures, "transform_context")
@@ -321,10 +419,80 @@ func (a *Agent) buildRequest(ctx context.Context, r *Run, turn int, provider con
 	return out, nil
 }
 
-// buildSystem returns the system prompt for the next request: System or the
-// SystemBuilder's output, followed by extension contributions.
-func (a *Agent) buildSystem(ctx context.Context, r *Run, provider contract.Provider) []contract.SystemPart {
-	pc := contract.PromptContext{CWD: a.opts.CWD, Tools: a.opts.Tools.Specs(), Model: provider.Info(), Env: a.opts.Env}
+// syncSystem declares the system prompt and the tools to the model. It compares the
+// sections and tools the transcript's system messages replay to (what the model has) with
+// the ones now wanted (what the engine can run) and, if they differ, appends one system
+// message with the patch: changed or new sections, removed sections, added and removed
+// tools. The first call appends the leading message with everything. Nothing is appended
+// when nothing changed, so the start of every request stays byte-identical and the cached
+// prefix survives.
+//
+// The patch is written to the session but is not a message event: it is not conversation.
+func (a *Agent) syncSystem(ctx context.Context, r *Run, provider contract.Provider) {
+	a.mu.Lock()
+	msgs := append(contract.Messages(nil), a.messages...)
+	a.mu.Unlock()
+	desired := contract.DedupeSections(a.buildSystem(ctx, r, provider, msgs))
+	tools := a.declaredTools(msgs)
+	var have []contract.Section
+	if cur := contract.CurrentSystemMessage(msgs); cur != nil {
+		have = cur.Sections
+	}
+	patch := contract.SectionPatch(have, desired)
+	added, removed := contract.ToolChanges(contract.CurrentTools(msgs), tools)
+	if len(patch) == 0 && len(added) == 0 && len(removed) == 0 {
+		return
+	}
+	sm := &contract.SystemMessage{
+		Timestamp: a.clock().UnixMilli(), Sections: patch, ToolsAdded: added, ToolsRemoved: removed,
+	}
+	a.persist(r, sm)
+	a.mu.Lock()
+	if !hasSystem(a.messages) {
+		a.messages = append(contract.Messages{sm}, a.messages...) // the first one leads
+	} else {
+		a.messages = append(a.messages, sm)
+	}
+	a.mu.Unlock()
+}
+
+func hasSystem(msgs contract.Messages) bool {
+	for _, m := range msgs {
+		if _, ok := m.(*contract.SystemMessage); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// declaredTools are the tools the model is told about by default: those registered with active
+// exposure, plus any deferred tool the transcript already declares (once activated it stays
+// declared until a PrepareRequest hook drops it). An active tool a PrepareRequest hook dropped stays
+// out until a hook adds it back; otherwise every turn would declare it again and the hook would drop
+// it again, two system patches per turn.
+func (a *Agent) declaredTools(msgs contract.Messages) []contract.ToolSpec {
+	have := map[string]bool{}
+	for _, t := range contract.CurrentTools(msgs) {
+		have[t.Name] = true
+	}
+	a.mu.Lock()
+	hidden := maps.Clone(a.hiddenTools)
+	a.mu.Unlock()
+	var out []contract.ToolSpec
+	for _, spec := range a.opts.Tools.Specs() {
+		if !have[spec.Name] && (spec.Exposure == contract.ExposureDeferred || hidden[spec.Name]) {
+			continue
+		}
+		spec.Exposure = ""
+		out = append(out, spec)
+	}
+	return out
+}
+
+// buildSystem returns the system prompt sections wanted for the next request: System or
+// the SystemBuilder's output, followed by extension contributions.
+func (a *Agent) buildSystem(ctx context.Context, r *Run, provider contract.Provider, msgs contract.Messages) []contract.Section {
+	pc := contract.PromptContext{CWD: a.opts.CWD, Tools: a.declaredTools(msgs), Model: provider.Info(), Env: a.opts.Env}
 	a.mu.Lock()
 	base := a.baseSystem
 	a.mu.Unlock()
@@ -347,7 +515,7 @@ func (a *Agent) buildSystem(ctx context.Context, r *Run, provider contract.Provi
 	system := base
 	if extra, failures := a.ext.SystemPrompt(ctx, pc); len(extra) > 0 || len(failures) > 0 {
 		a.reportHooks(ctx, r, failures, "system_prompt")
-		system = append(append([]contract.SystemPart(nil), base...), extra...)
+		system = append(append([]contract.Section(nil), base...), extra...)
 	}
 	a.mu.Lock()
 	a.baseSystem, a.system = base, system
@@ -367,7 +535,7 @@ func (a *Agent) reportHooks(ctx context.Context, r *Run, failures []extension.Fa
 	}
 }
 
-func callBuilder(ctx context.Context, fn contract.PromptContributor, pc contract.PromptContext) (parts []contract.SystemPart, err error) {
+func callBuilder(ctx context.Context, fn contract.PromptContributor, pc contract.PromptContext) (parts []contract.Section, err error) {
 	defer func() {
 		if v := recover(); v != nil {
 			parts, err = nil, fmt.Errorf("panic: %v", v)
@@ -460,4 +628,125 @@ func safeExecute(ctx context.Context, t contract.Tool, c *contract.ToolCallBlock
 		out.Details = nil // invalid details would break every JSON consumer
 	}
 	return out
+}
+
+// prepareRequest runs the PrepareRequest hooks on the request about to be sent and applies what
+// they decided: the model (for this request), the thinking level, the declared tools (recorded as a
+// system patch when they change) and the messages.
+func (a *Agent) prepareRequest(ctx context.Context, r *Run, turn int, provider contract.Provider, view contract.Messages, thinking contract.ThinkingLevel) (contract.Provider, contract.Messages, contract.ThinkingLevel) {
+	a.mu.Lock()
+	msgs := append(contract.Messages(nil), a.messages...)
+	a.mu.Unlock()
+	declared := a.declaredTools(msgs)
+	names := make([]string, len(declared))
+	for i, t := range declared {
+		names[i] = t.Name
+	}
+	startLevel := thinking
+	if startLevel == "" {
+		startLevel = contract.ThinkingOff
+	}
+	state := &contract.RequestState{
+		Turn: turn, RunID: r.ID, Model: provider.Info(), Thinking: startLevel, ActiveTools: names,
+		Messages: cloneMessages(view),
+	}
+	out, failures := a.ext.PrepareRequest(ctx, state)
+	a.reportHooks(ctx, r, failures, "prepare_request")
+	if out == state { // every hook failed (or none ran): nothing to apply
+		return provider, view, thinking
+	}
+	fail := func(format string, args ...any) {
+		if ctx.Err() == nil {
+			a.emit(r, &contract.ErrorEvent{Message: "PrepareRequest: " + fmt.Sprintf(format, args...), Source: contract.SourceHook, Code: "prepare_request"})
+		}
+	}
+
+	if out.Route != nil && (out.Route.Provider != provider.Info().Provider || out.Route.Model != provider.Info().ID) {
+		if p, err := contract.OpenProvider(out.Route.Provider, out.Route.Model); err != nil {
+			fail("cannot route to %s/%s (%v); the request goes to %s", out.Route.Provider, out.Route.Model, err, provider.Info().ID)
+		} else {
+			provider = p
+		}
+	}
+	if out.Thinking != startLevel {
+		if !contract.ValidThinkingLevel(out.Thinking) {
+			fail("unknown thinking level %q ignored", out.Thinking)
+		} else {
+			thinking = out.Thinking
+		}
+	}
+	if thinking != "" {
+		thinking = contract.ClampThinkingLevel(provider.Info(), thinking)
+	}
+
+	// The messages: keep the originals (and so a byte-identical request) unless a hook changed them.
+	before, _ := json.Marshal(state.Messages)
+	after, _ := json.Marshal(out.Messages)
+	if !bytes.Equal(before, after) {
+		view = out.Messages
+	}
+
+	// The tools: a different set is declared with a patch, which also goes into this request.
+	if !slices.Equal(out.ActiveTools, names) {
+		if specs, err := a.toolSet(out.ActiveTools); err != nil {
+			fail("%v; the tool set is unchanged", err)
+		} else {
+			a.rememberHidden(out.ActiveTools)
+			if patch := a.declareTools(r, msgs, specs); patch != nil {
+				view = append(append(contract.Messages(nil), view...), patch)
+			}
+		}
+	}
+	return provider, view, thinking
+}
+
+// rememberHidden records which tools with active exposure a PrepareRequest hook left out of active
+// (they stay out of later declarations) and which it put back.
+func (a *Agent) rememberHidden(active []string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, spec := range a.opts.Tools.Specs() {
+		if spec.Exposure == contract.ExposureDeferred {
+			continue
+		}
+		if slices.Contains(active, spec.Name) {
+			delete(a.hiddenTools, spec.Name)
+		} else {
+			a.hiddenTools[spec.Name] = true
+		}
+	}
+}
+
+// toolSet resolves tool names to the registered declarations, in registry order.
+func (a *Agent) toolSet(names []string) ([]contract.ToolSpec, error) {
+	want := make(map[string]bool, len(names))
+	for _, n := range names {
+		if _, ok := a.opts.Tools.Get(n); !ok {
+			return nil, fmt.Errorf("unknown tool %q", n)
+		}
+		want[n] = true
+	}
+	var out []contract.ToolSpec
+	for _, spec := range a.opts.Tools.Specs() {
+		if want[spec.Name] {
+			spec.Exposure = ""
+			out = append(out, spec)
+		}
+	}
+	return out, nil
+}
+
+// declareTools appends a system message that makes specs the declared tools, when they differ
+// from what the transcript declares, and returns it (nil when nothing changed).
+func (a *Agent) declareTools(r *Run, msgs contract.Messages, specs []contract.ToolSpec) *contract.SystemMessage {
+	added, removed := contract.ToolChanges(contract.CurrentTools(msgs), specs)
+	if len(added) == 0 && len(removed) == 0 {
+		return nil
+	}
+	sm := &contract.SystemMessage{Timestamp: a.clock().UnixMilli(), ToolsAdded: added, ToolsRemoved: removed}
+	a.persist(r, sm)
+	a.mu.Lock()
+	a.messages = append(a.messages, sm)
+	a.mu.Unlock()
+	return sm
 }

@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
-	"github.com/sreevatsansridhar/larp/core/larptest"
-	"github.com/sreevatsansridhar/larp/core/tool"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/tool"
 )
 
 func TestAbortCauses(t *testing.T) {
@@ -124,11 +124,11 @@ func TestPromptAfterAbortSendsConsistentContext(t *testing.T) {
 		t.Fatalf("second run %+v", res)
 	}
 	req := m.Requests()[1]
-	larptest.AssertConsistent(t, req.Messages)
-	if n := len(req.Messages); n != 5 { // user, aborted assistant, 2 synthetic results, user
+	larptest.AssertConsistent(t, conv(req))
+	if n := len(conv(req)); n != 5 { // user, aborted assistant, 2 synthetic results, user
 		t.Errorf("second request has %d messages", n)
 	}
-	aborted := req.Messages[1].(*contract.AssistantMessage)
+	aborted := conv(req)[1].(*contract.AssistantMessage)
 	if aborted.StopReason != contract.StopAborted || len(aborted.ToolCalls()) != 2 {
 		t.Errorf("aborted assistant message = %+v", aborted)
 	}

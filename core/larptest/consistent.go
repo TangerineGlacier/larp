@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 // CheckConsistent verifies the conversation invariant the engine keeps even across aborts:

@@ -9,13 +9,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 // DefaultModel is the ModelInfo a MockProvider reports unless configured otherwise.
 var DefaultModel = contract.ModelInfo{
 	ID:               "mock-1",
 	Provider:         "mock",
+	API:              "mock",
 	DisplayName:      "Mock Model",
 	ContextWindow:    200_000,
 	MaxOutputTokens:  8_192,
@@ -47,6 +48,10 @@ type MockProvider struct {
 	requests []*contract.Request
 	counts   map[string]int // events sent so far, by StreamEventType
 	pauses   []*Pause
+	// Retry control, as a provider that retries on its own would offer (contract.RetryController).
+	retrySet     bool
+	retryOn      bool
+	retryAborted int
 }
 
 // NewMockProvider replays turns in order, one per Stream call.
@@ -68,6 +73,34 @@ func NewMockProviderFunc(fn func(req *contract.Request, call int) TurnScript) *M
 func (m *MockProvider) WithInfo(info contract.ModelInfo) *MockProvider {
 	m.info = info
 	return m
+}
+
+// SetAutoRetry implements contract.RetryController by recording the setting.
+func (m *MockProvider) SetAutoRetry(enabled bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.retrySet, m.retryOn = true, enabled
+}
+
+// AbortRetry implements contract.RetryController by counting the calls.
+func (m *MockProvider) AbortRetry() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.retryAborted++
+}
+
+// AutoRetry returns the last SetAutoRetry value, and whether it was ever called.
+func (m *MockProvider) AutoRetry() (enabled, set bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.retryOn, m.retrySet
+}
+
+// RetryAborts returns how many times AbortRetry was called.
+func (m *MockProvider) RetryAborts() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.retryAborted
 }
 
 // Info implements contract.Provider.
@@ -393,8 +426,8 @@ func utf8Start(b byte) bool { return b&0xC0 != 0x80 }
 //	 "turns": [
 //	   {"thinking": "…", "text": "…",
 //	    "toolCalls": [{"name": "read", "args": {"path": "a.go"}}],
-//	    "usage": {"inputTokens": 100, "outputTokens": 20},
-//	    "stop": "max_tokens",                    // optional; inferred otherwise
+//	    "usage": {"input": 100, "output": 20},
+//	    "stop": "length",                        // optional; inferred otherwise
 //	    "error": {"code": "overloaded", "message": "busy"},
 //	    "chunk": 8, "delayMs": 20},
 //	   {"events": [{"type": "start"}, …]}         // raw provider events
@@ -491,7 +524,7 @@ func (t ScriptTurn) build() (TurnScript, error) {
 	case contract.StopMaxTokens:
 		b.MaxTokens()
 	default:
-		return TurnScript{}, fmt.Errorf("stop must be end_turn, tool_use, or max_tokens, not %q", t.Stop)
+		return TurnScript{}, fmt.Errorf("stop must be stop, toolUse, or length, not %q", t.Stop)
 	}
 	if t.Error != nil {
 		b.Error(t.Error.Code, t.Error.Message)

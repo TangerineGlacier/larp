@@ -23,17 +23,17 @@ import (
 	"charm.land/lipgloss/v2"
 	"charm.land/log/v2"
 
-	"github.com/sreevatsansridhar/larp/core/agent"
-	"github.com/sreevatsansridhar/larp/core/compaction"
-	"github.com/sreevatsansridhar/larp/core/contract"
-	"github.com/sreevatsansridhar/larp/core/examples/extensions/bashguard"
-	"github.com/sreevatsansridhar/larp/core/examples/extensions/cachebreak"
-	"github.com/sreevatsansridhar/larp/core/execenv"
-	"github.com/sreevatsansridhar/larp/core/larptest"
-	"github.com/sreevatsansridhar/larp/core/prompt"
-	"github.com/sreevatsansridhar/larp/core/session"
-	"github.com/sreevatsansridhar/larp/core/tool"
-	"github.com/sreevatsansridhar/larp/core/tool/builtin"
+	"github.com/TangerineGlacier/larp/core/agent"
+	"github.com/TangerineGlacier/larp/core/compaction"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/examples/extensions/bashguard"
+	"github.com/TangerineGlacier/larp/core/examples/extensions/cachebreak"
+	"github.com/TangerineGlacier/larp/core/execenv"
+	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/prompt"
+	"github.com/TangerineGlacier/larp/core/session"
+	"github.com/TangerineGlacier/larp/core/tool"
+	"github.com/TangerineGlacier/larp/core/tool/builtin"
 )
 
 func main() {
@@ -206,21 +206,23 @@ func init() {
 			m := p.(*larptest.MockProvider)
 			last := m.Requests()[len(m.Requests())-1]
 			var ids []string
-			for _, part := range last.System {
-				id := part.ID
-				if strings.HasPrefix(id, "agents:") {
-					id = "agents:" + filepath.Base(id)
+			if sm := contract.CurrentSystemMessage(last.Messages); sm != nil {
+				for _, sec := range sm.Sections {
+					id := sec.Name
+					if strings.HasPrefix(id, "agents:") {
+						id = "agents:" + filepath.Base(id)
+					}
+					ids = append(ids, id)
 				}
-				ids = append(ids, id)
 			}
 			s := a.State()
 			stored := 0
 			for _, e := range longSession.Entries() {
-				if _, ok := e.(*contract.MessageEntry); ok {
-					stored++
+				if me, ok := e.(*contract.MessageEntry); ok && me.Message.Role() != contract.RoleSystem {
+					stored++ // conversation messages; the system messages are stored too
 				}
 			}
-			_, err := fmt.Fprintf(w, "\nsystem prompt parts: %s\nin context: %d messages (the first is the summary); in the session file: %d messages\n",
+			_, err := fmt.Fprintf(w, "\nsystem prompt sections: %s\nin context: %d messages (the first is the summary); in the session file: %d messages\n",
 				strings.Join(ids, ", "), s.MessageCount, stored)
 			return err
 		},
@@ -237,18 +239,24 @@ func init() {
 			return p, builtin.All(builtin.Options{}), nil
 		},
 		configure: func(_ string, o *agent.Options) error {
-			o.System = []contract.SystemPart{{ID: "base", Text: prompt.Base}}
+			o.System = []contract.Section{{Name: "base", Text: prompt.Base}}
 			o.Extensions = []contract.Extension{bashguard.New(), &cachebreak.Breakpoints{TTL: "1h"}}
 			return nil
 		},
 		report: func(w io.Writer, _ *agent.Agent, p contract.Provider) error {
 			req := p.(*larptest.MockProvider).Requests()[0]
 			marked := []string{}
-			if c := req.System[len(req.System)-1].Cache; c != nil && c.Breakpoint {
-				marked = append(marked, "system:"+req.System[len(req.System)-1].ID)
-			}
-			if c := req.Tools[len(req.Tools)-1].Cache; c != nil && c.Breakpoint {
-				marked = append(marked, "tool:"+req.Tools[len(req.Tools)-1].Name)
+			if sm := contract.InitialSystemMessage(req.Messages); sm != nil {
+				if n := len(sm.Sections); n > 0 {
+					if c := sm.Sections[n-1].Cache; c != nil && c.Breakpoint {
+						marked = append(marked, "system:"+sm.Sections[n-1].Name)
+					}
+				}
+				if n := len(sm.ToolsAdded); n > 0 {
+					if c := sm.ToolsAdded[n-1].Cache; c != nil && c.Breakpoint {
+						marked = append(marked, "tool:"+sm.ToolsAdded[n-1].Name)
+					}
+				}
 			}
 			_, err := fmt.Fprintf(w, "\ncache breakpoints the provider received: %s\n", strings.Join(marked, ", "))
 			return err
@@ -451,7 +459,7 @@ func describeMessage(m contract.Message) string {
 	case *contract.AssistantMessage:
 		return fmt.Sprintf("assistant (%s): %q", m.StopReason, preview(m.Content.Text()))
 	case *contract.ToolResultMessage:
-		return fmt.Sprintf("tool_result for %s", m.ToolCallID)
+		return fmt.Sprintf("toolResult for %s", m.ToolCallID)
 	default:
 		return fmt.Sprintf("%s: %q", m.Role(), preview(m.(*contract.UserMessage).Content.Text()))
 	}

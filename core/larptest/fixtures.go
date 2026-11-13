@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 //go:embed testdata/streams/*.jsonl

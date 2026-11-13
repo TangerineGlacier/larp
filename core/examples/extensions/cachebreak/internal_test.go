@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 func TestMarksTheLastBlockOfAnyKind(t *testing.T) {

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sreevatsansridhar/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/larptest"
 )
 
 func TestScenariosRunToCompletion(t *testing.T) {
@@ -32,7 +32,7 @@ func TestSprint6Demos(t *testing.T) {
 	if err := run(context.Background(), []string{"-scenario", "long-session"}, &out, &errOut); err != nil {
 		t.Fatalf("long-session: %v\n%s", err, errOut.String())
 	}
-	for _, want := range []string{"compaction_start      threshold", "system prompt parts: base, tools, agents:AGENTS.md, env", "in the session file: 18 messages"} {
+	for _, want := range []string{"compaction_start      threshold", "system prompt sections: base, tools, agents:AGENTS.md, env", "in the session file: 18 messages"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("long-session output lacks %q", want)
 		}

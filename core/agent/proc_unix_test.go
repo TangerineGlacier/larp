@@ -22,3 +22,7 @@ func processExists(pid int) bool {
 	i := bytes.LastIndexByte(b, ')')
 	return i < 0 || i+2 >= len(b) || b[i+2] != 'Z'
 }
+
+// osPID turns a shell PID variable ("$!") into an expression that yields the operating
+// system's PID for it. On Unix they are the same.
+func osPID(v string) string { return v }

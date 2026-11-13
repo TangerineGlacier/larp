@@ -15,7 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 // DefaultHome returns the L.A.R.P. home directory: $LARP_HOME, else ~/.larp.
@@ -194,8 +194,9 @@ func (j *JSONL) load(path string) (*jsonlSession, error) {
 	if err := json.Unmarshal(lines[0], &h); err != nil || h.Type != "session" {
 		return nil, fmt.Errorf("session: %s does not start with a session header", path)
 	}
-	if h.Version > contract.SessionFormatVersion {
-		return nil, fmt.Errorf("session: %s uses format version %d; this build reads up to %d", path, h.Version, contract.SessionFormatVersion)
+	if h.Version != contract.SessionFormatVersion {
+		return nil, fmt.Errorf("session: %s uses format version %d; this build reads only version %d (pi's v3), and older formats are not converted",
+			path, h.Version, contract.SessionFormatVersion)
 	}
 	s := &jsonlSession{path: path}
 	s.sess = newSess(h, j.opts, j.appender(path))
@@ -234,7 +235,7 @@ func (j *JSONL) Fork(ctx context.Context, sessionID, entryID string) (contract.S
 	if err != nil {
 		return nil, err
 	}
-	h := newHeader(j.opts, contract.CreateOptions{CWD: src.Header().CWD, ParentSessionID: sessionID, ForkedFromEntryID: entryID})
+	h := newHeader(j.opts, contract.CreateOptions{CWD: src.Header().CWD, ParentSession: Path(src), ForkedFromEntryID: entryID})
 	return j.create(h, path)
 }
 
@@ -278,9 +279,9 @@ func (j *JSONL) List(ctx context.Context, f contract.ListFilter) ([]contract.Ses
 }
 
 var (
-	messagePrefix  = []byte(`{"type":"message"`)
-	metadataPrefix = []byte(`{"type":"metadata"`)
-	userRole       = []byte(`"role":"user"`)
+	messagePrefix     = []byte(`{"type":"message"`)
+	sessionInfoPrefix = []byte(`{"type":"session_info"`)
+	userRole          = []byte(`"role":"user"`)
 )
 
 func quickSummary(path string) (contract.SessionSummary, bool) {
@@ -298,7 +299,7 @@ func quickSummary(path string) (contract.SessionSummary, bool) {
 	if json.Unmarshal(sc.Bytes(), &h) != nil || h.Type != "session" {
 		return contract.SessionSummary{}, false
 	}
-	sum := contract.SessionSummary{ID: h.ID, Path: path, CWD: h.CWD, CreatedAt: h.CreatedAt, UpdatedAt: h.CreatedAt, ParentSessionID: h.ParentSessionID}
+	sum := contract.SessionSummary{ID: h.ID, Path: path, CWD: h.CWD, CreatedAt: h.Timestamp.Millis(), UpdatedAt: h.Timestamp.Millis(), ParentSession: h.ParentSession}
 	for sc.Scan() {
 		line := sc.Bytes()
 		switch {
@@ -311,13 +312,10 @@ func quickSummary(path string) (contract.SessionSummary, bool) {
 					}
 				}
 			}
-		case bytes.HasPrefix(line, metadataPrefix):
+		case bytes.HasPrefix(line, sessionInfoPrefix):
 			if e, err := contract.UnmarshalEntry(line); err == nil {
-				if m := e.(*contract.MetadataEntry); m.Key == "name" {
-					var name string
-					if jsonString(m.Value, &name) {
-						sum.Name = name
-					}
+				if info, ok := e.(*contract.SessionInfoEntry); ok {
+					sum.Name = strings.TrimSpace(info.Name) // the latest wins; an empty name clears it, as in pi
 				}
 			}
 		}
@@ -352,5 +350,3 @@ func firstLineOf(s string) string {
 	}
 	return line
 }
-
-func jsonString(raw json.RawMessage, out *string) bool { return json.Unmarshal(raw, out) == nil }

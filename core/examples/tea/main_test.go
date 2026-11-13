@@ -7,8 +7,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/sreevatsansridhar/larp/core/agent"
-	"github.com/sreevatsansridhar/larp/core/teabridge"
+	"github.com/TangerineGlacier/larp/core/agent"
+	"github.com/TangerineGlacier/larp/core/teabridge"
 )
 
 // TestModelRendersRun drives the model's Elm loop by hand (no terminal) through a full

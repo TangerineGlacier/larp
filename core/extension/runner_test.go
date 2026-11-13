@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 type ext struct {
@@ -75,7 +76,7 @@ func TestSetupOrderHostAndLateRegistration(t *testing.T) {
 	saved.TransformContext(func(_ context.Context, req *contract.Request, _ contract.TurnInfo) (*contract.Request, error) {
 		return req, nil
 	})
-	saved.SystemPrompt(func(context.Context, contract.PromptContext) ([]contract.SystemPart, error) { return nil, nil })
+	saved.SystemPrompt(func(context.Context, contract.PromptContext) ([]contract.Section, error) { return nil, nil })
 	if !r.Empty() {
 		t.Error("hooks registered after Setup were kept")
 	}
@@ -193,7 +194,7 @@ func TestAfterToolCall(t *testing.T) {
 func TestTransformContext(t *testing.T) {
 	r := runner(t, func(api contract.ExtensionAPI) {
 		api.TransformContext(func(_ context.Context, req *contract.Request, _ contract.TurnInfo) (*contract.Request, error) {
-			req.System[0].Text += " +a"
+			sysSection(req).Text += " +a"
 			return req, nil
 		})
 		api.TransformContext(func(context.Context, *contract.Request, contract.TurnInfo) (*contract.Request, error) {
@@ -206,14 +207,14 @@ func TestTransformContext(t *testing.T) {
 			panic("p")
 		})
 		api.TransformContext(func(_ context.Context, req *contract.Request, _ contract.TurnInfo) (*contract.Request, error) {
-			req.System[0].Text += " +b"
+			sysSection(req).Text += " +b"
 			return req, nil
 		})
 	})
-	in := &contract.Request{System: []contract.SystemPart{{ID: "base", Text: "s"}}, Messages: contract.Messages{}, Tools: []contract.ToolSpec{}}
+	in := &contract.Request{Messages: contract.Messages{&contract.SystemMessage{Sections: []contract.Section{{Name: "base", Text: "s"}}}}}
 	out, failures := r.TransformContext(context.Background(), in, contract.TurnInfo{})
-	if out.System[0].Text != "s +a +b" || in.System[0].Text != "s" || len(failures) != 3 {
-		t.Errorf("out %q in %q failures %d", out.System[0].Text, in.System[0].Text, len(failures))
+	if sysSection(out).Text != "s +a +b" || sysSection(in).Text != "s" || len(failures) != 3 {
+		t.Errorf("out %q in %q failures %d", sysSection(out).Text, sysSection(in).Text, len(failures))
 	}
 	if !strings.Contains(failures[0].Message(), "its transformation was skipped") {
 		t.Error(failures[0].Message())
@@ -230,16 +231,16 @@ func TestTransformContext(t *testing.T) {
 
 func TestSystemPrompt(t *testing.T) {
 	r := runner(t, func(api contract.ExtensionAPI) {
-		api.SystemPrompt(func(context.Context, contract.PromptContext) ([]contract.SystemPart, error) {
-			return []contract.SystemPart{{ID: "ext:x", Text: "a"}, {ID: "rules", Text: "b"}}, nil
+		api.SystemPrompt(func(context.Context, contract.PromptContext) ([]contract.Section, error) {
+			return []contract.Section{{Name: "ext:x", Text: "a"}, {Name: "rules", Text: "b"}}, nil
 		})
-		api.SystemPrompt(func(context.Context, contract.PromptContext) ([]contract.SystemPart, error) {
+		api.SystemPrompt(func(context.Context, contract.PromptContext) ([]contract.Section, error) {
 			return nil, errors.New("e")
 		})
-		api.SystemPrompt(func(context.Context, contract.PromptContext) ([]contract.SystemPart, error) { panic("p") })
+		api.SystemPrompt(func(context.Context, contract.PromptContext) ([]contract.Section, error) { panic("p") })
 	})
 	parts, failures := r.SystemPrompt(context.Background(), contract.PromptContext{})
-	if len(parts) != 2 || parts[0].ID != "ext:x" || parts[1].ID != "ext:x:rules" || len(failures) != 2 {
+	if len(parts) != 2 || parts[0].Name != "ext:x" || parts[1].Name != "ext:x:rules" || len(failures) != 2 {
 		t.Errorf("parts %+v failures %+v", parts, failures)
 	}
 	if !strings.Contains(failures[0].Message(), "its contribution was skipped") {
@@ -248,5 +249,114 @@ func TestSystemPrompt(t *testing.T) {
 	var nilRunner *Runner
 	if p, f := nilRunner.SystemPrompt(context.Background(), contract.PromptContext{}); p != nil || f != nil {
 		t.Error("nil runner contributed")
+	}
+}
+
+// sysSection returns the first section of the request's leading system message.
+func sysSection(req *contract.Request) *contract.Section {
+	return &req.Messages[0].(*contract.SystemMessage).Sections[0]
+}
+
+func TestDecisionHooksRegistrationAndOrder(t *testing.T) {
+	var order []string
+	var late contract.ExtensionAPI
+	mk := func(name string) contract.Extension {
+		return ext{name, func(api contract.ExtensionAPI) error {
+			late = api
+			api.PrepareRequest(func(_ context.Context, st *contract.RequestState) error {
+				order = append(order, name+":prepare")
+				st.Thinking += "!"
+				return nil
+			})
+			api.FinishTurn(func(context.Context, *contract.TurnOutcome) (contract.TurnDecision, error) {
+				order = append(order, name+":finish")
+				return contract.TurnDecision{}, nil
+			})
+			api.BeforeCompact(func(_ context.Context, p *contract.CompactionPrep) error {
+				order = append(order, name+":compact")
+				p.Instructions += name
+				return nil
+			})
+			api.SessionEnd(func(context.Context, *contract.SessionEndInfo) error { order = append(order, name+":end"); return nil })
+			return nil
+		}}
+	}
+	r, err := Setup([]contract.Extension{mk("a"), mk("b")}, Host{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Empty() || !r.HasPrepareRequest() || !r.HasFinishTurn() || !r.HasBeforeCompact() || !r.HasSessionEnd() {
+		t.Error("registered hooks not reported")
+	}
+	ctx := context.Background()
+	st, fails := r.PrepareRequest(ctx, &contract.RequestState{Thinking: "x"})
+	if len(fails) != 0 || st.Thinking != "x!!" {
+		t.Errorf("prepare: %+v %v", st, fails)
+	}
+	if _, fails := r.FinishTurn(ctx, &contract.TurnOutcome{}); len(fails) != 0 {
+		t.Error(fails)
+	}
+	prep := &contract.CompactionPrep{}
+	if fails := r.BeforeCompact(ctx, prep); len(fails) != 0 || prep.Instructions != "ab" {
+		t.Errorf("compact: %+v %v", prep, fails)
+	}
+	if fails := r.SessionEnd(ctx, &contract.SessionEndInfo{}); len(fails) != 0 {
+		t.Error(fails)
+	}
+	if got := strings.Join(order, " "); got != "a:prepare b:prepare a:finish b:finish a:compact b:compact a:end b:end" {
+		t.Errorf("order %s", got)
+	}
+	// Registrations after Setup returned are ignored.
+	before := len(order)
+	late.PrepareRequest(func(context.Context, *contract.RequestState) error { order = append(order, "late"); return nil })
+	late.FinishTurn(func(context.Context, *contract.TurnOutcome) (contract.TurnDecision, error) {
+		return contract.TurnDecision{End: true}, nil
+	})
+	r.PrepareRequest(ctx, &contract.RequestState{})
+	if dec, _ := r.FinishTurn(ctx, &contract.TurnOutcome{}); dec.End || slices.Contains(order, "late") || len(order) != before+4 { // a and b ran twice, "late" never
+		t.Errorf("a late registration took effect: %v", order[before:])
+	}
+	// A nil runner does nothing.
+	var none *Runner
+	if none.HasPrepareRequest() || none.HasFinishTurn() || none.HasBeforeCompact() || none.HasSessionEnd() {
+		t.Error("nil runner has hooks")
+	}
+	if st, f := none.PrepareRequest(ctx, &contract.RequestState{Thinking: "k"}); st.Thinking != "k" || f != nil {
+		t.Error("nil runner changed the state")
+	}
+	if d, f := none.FinishTurn(ctx, nil); d.End || f != nil || none.BeforeCompact(ctx, nil) != nil || none.SessionEnd(ctx, nil) != nil {
+		t.Error("nil runner acted")
+	}
+}
+
+func TestDecisionHookFailureMessages(t *testing.T) {
+	want := map[string]string{
+		"PrepareRequest": "its changes to the request were dropped",
+		"FinishTurn":     "its decision was ignored",
+		"BeforeCompact":  "its changes to the compaction were dropped",
+		"SessionEnd":     "the session closed anyway",
+	}
+	for hook, effect := range want {
+		msg := Failure{Extension: "x", Hook: hook, Err: errors.New("boom")}.Message()
+		if !strings.Contains(msg, effect) || !strings.Contains(msg, hook+" hook failed (boom)") {
+			t.Errorf("%s: %s", hook, msg)
+		}
+	}
+}
+
+func TestRequestStateCloneIsDeep(t *testing.T) {
+	st := &contract.RequestState{
+		ActiveTools: []string{"a"}, Route: &contract.ModelRef{Provider: "p", Model: "m"},
+		Messages: contract.Messages{&contract.UserMessage{Content: contract.Blocks{&contract.TextBlock{Text: "hi"}}}},
+	}
+	c, err := st.Clone()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.ActiveTools[0] = "b"
+	c.Route.Model = "other"
+	c.Messages[0].(*contract.UserMessage).Content[0].(*contract.TextBlock).Text = "changed"
+	if st.ActiveTools[0] != "a" || st.Route.Model != "m" || st.Messages[0].(*contract.UserMessage).Content.Text() != "hi" {
+		t.Error("the clone shares state with the original")
 	}
 }

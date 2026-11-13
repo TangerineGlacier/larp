@@ -4,9 +4,10 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 // Memory is a contract.SessionStore that keeps everything in memory, for tests and for
@@ -61,7 +62,7 @@ func (m *Memory) Fork(ctx context.Context, sessionID, entryID string) (contract.
 	if err != nil {
 		return nil, err
 	}
-	h := newHeader(m.opts, contract.CreateOptions{CWD: src.Header().CWD, ParentSessionID: sessionID, ForkedFromEntryID: entryID})
+	h := newHeader(m.opts, contract.CreateOptions{CWD: src.Header().CWD, ParentSession: sessionID, ForkedFromEntryID: entryID})
 	s := newSess(h, m.opts, nil)
 	for _, e := range path {
 		s.load(e)
@@ -100,7 +101,7 @@ func (m *Memory) List(ctx context.Context, f contract.ListFilter) ([]contract.Se
 func newHeader(opts Options, o contract.CreateOptions) contract.SessionHeader {
 	return contract.SessionHeader{
 		Type: "session", Version: contract.SessionFormatVersion, ID: opts.NewID(), CWD: o.CWD,
-		CreatedAt: opts.Clock().UnixMilli(), ParentSessionID: o.ParentSessionID, ForkedFromEntryID: o.ForkedFromEntryID,
+		Timestamp: contract.EntryTime(opts.Clock().UnixMilli()), ParentSession: o.ParentSession, ForkedFromEntryID: o.ForkedFromEntryID,
 	}
 }
 
@@ -122,22 +123,17 @@ func forkPath(src contract.Session, entryID string) ([]contract.SessionEntry, er
 // summarize builds a listing entry from a loaded session.
 func summarize(s *sess, path string) contract.SessionSummary {
 	h := s.Header()
-	sum := contract.SessionSummary{ID: h.ID, Path: path, CWD: h.CWD, CreatedAt: h.CreatedAt, UpdatedAt: h.CreatedAt, ParentSessionID: h.ParentSessionID}
+	sum := contract.SessionSummary{ID: h.ID, Path: path, CWD: h.CWD, CreatedAt: h.Timestamp.Millis(), UpdatedAt: h.Timestamp.Millis(), ParentSession: h.ParentSession}
 	for _, e := range s.Entries() {
-		sum.UpdatedAt = max(sum.UpdatedAt, e.Base().Timestamp)
+		sum.UpdatedAt = max(sum.UpdatedAt, e.Base().Timestamp.Millis())
 		switch e := e.(type) {
 		case *contract.MessageEntry:
 			sum.MessageCount++
 			if u, ok := e.Message.(*contract.UserMessage); ok && sum.FirstUserText == "" {
 				sum.FirstUserText = firstLineOf(u.Content.Text())
 			}
-		case *contract.MetadataEntry:
-			if e.Key == "name" {
-				var name string
-				if jsonString(e.Value, &name) {
-					sum.Name = name
-				}
-			}
+		case *contract.SessionInfoEntry:
+			sum.Name = strings.TrimSpace(e.Name) // the latest wins; an empty name clears it, as in pi
 		}
 	}
 	return sum

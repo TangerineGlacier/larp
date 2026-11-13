@@ -12,7 +12,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 func collect(t *testing.T, ch <-chan contract.ProviderEvent) []contract.ProviderEvent {
@@ -49,7 +49,7 @@ func TestBuildTextAndToolCalls(t *testing.T) {
 		t.Errorf("events:\n got %s\nwant %s", got, want)
 	}
 	if d := ts.Events[len(ts.Events)-1].(*contract.StreamDone); d.StopReason != contract.StopToolUse {
-		t.Errorf("stop = %s, want tool_use (inferred from tool call)", d.StopReason)
+		t.Errorf("stop = %s, want toolUse (inferred from tool call)", d.StopReason)
 	}
 	if be := ts.Events[3].(*contract.StreamBlockEnd); be.Signature != "sig" || be.Index != 0 {
 		t.Errorf("thinking block end = %+v", be)
@@ -273,15 +273,15 @@ func TestScriptFunc(t *testing.T) {
 
 func TestParseScript(t *testing.T) {
 	script := `{
-	  "model": {"id": "scripted", "provider": "mock", "contextWindow": 1000, "maxOutputTokens": 100,
-	            "supportsImages": false, "supportsThinking": false},
+	  "model": {"id": "scripted", "name": "Scripted", "api": "mock", "provider": "mock", "contextWindow": 1000, "maxTokens": 100,
+	            "input": ["text"], "reasoning": false, "cost": {"input": 1, "output": 2, "cacheRead": 0, "cacheWrite": 0}},
 	  "turns": [
 	    {"thinking": "plan", "text": "Reading.", "toolCalls": [{"name": "read", "args": {"path": "a.go"}}, {"id": "x1", "name": "ls"}],
-	     "usage": {"inputTokens": 5, "outputTokens": 1}, "chunk": 3, "delayMs": 1},
-	    {"text": "cut", "stop": "max_tokens"},
+	     "usage": {"input": 5, "output": 1}, "chunk": 3, "delayMs": 1},
+	    {"text": "cut", "stop": "length"},
 	    {"error": {"code": "overloaded", "message": "busy"}},
 	    {"events": [{"type": "start"}, {"type": "text_delta", "index": 0, "delta": "raw"}, {"type": "block_end", "index": 0},
-	                {"type": "done", "stopReason": "end_turn"}]}
+	                {"type": "done", "stopReason": "stop"}]}
 	  ]}`
 	m, err := ParseScript([]byte(script))
 	if err != nil {
@@ -320,7 +320,7 @@ func TestParseScript(t *testing.T) {
 func TestParseScriptErrors(t *testing.T) {
 	for script, want := range map[string]string{
 		`{"turns": [{"bogus": 1}]}`:                                      "unknown field",
-		`{"turns": [{"stop": "tool_use"}, {"stop": "error"}]}`:           "turn 2: stop must be",
+		`{"turns": [{"stop": "toolUse"}, {"stop": "error"}]}`:            "turn 2: stop must be",
 		`{"turns": [{"toolCalls": [{"args": {}}]}]}`:                     "tool call without a name",
 		`{"turns": [{"text": "x", "events": [{"type": "start"}]}]}`:      "cannot be combined",
 		`{"turns": [{"events": [{"type": "start"}, {"type": "warp"}]}]}`: "event 2",
@@ -334,7 +334,7 @@ func TestParseScriptErrors(t *testing.T) {
 
 func TestLoadScript(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "s.json")
-	if err := os.WriteFile(path, []byte(`{"turns":[{"text":"hi","stop":"end_turn"}]}`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"turns":[{"text":"hi","stop":"stop"}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	m, err := LoadScript(path)

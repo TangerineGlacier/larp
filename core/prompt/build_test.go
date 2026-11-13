@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
-	"github.com/sreevatsansridhar/larp/core/execenv"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/execenv"
 )
 
 var day = time.Date(2026, 10, 23, 15, 4, 5, 0, time.UTC)
@@ -53,10 +53,10 @@ func tree(t *testing.T) (pc contract.PromptContext, home, repo string) {
 	return contract.PromptContext{CWD: cwd, Tools: tools, Model: contract.ModelInfo{ID: "m"}, Env: env, GlobalDir: home}, home, repo
 }
 
-func ids(parts []contract.SystemPart) []string {
+func ids(parts []contract.Section) []string {
 	out := make([]string, len(parts))
 	for i, p := range parts {
-		out[i] = p.ID
+		out[i] = p.Name
 	}
 	return out
 }
@@ -125,7 +125,7 @@ func TestGitFileMarksRepositoryRoot(t *testing.T) {
 	}
 	env, _ := execenv.NewLocal(cwd)
 	parts, _ := Build(context.Background(), contract.PromptContext{CWD: cwd, Env: env}, Options{})
-	if len(parts) != 3 || parts[1].ID != "agents:"+filepath.Join(base, "wt", "AGENTS.md") {
+	if len(parts) != 3 || parts[1].Name != "agents:"+filepath.Join(base, "wt", "AGENTS.md") {
 		t.Errorf("parts %v", ids(parts))
 	}
 }
@@ -149,10 +149,10 @@ func TestLargeAndEmptyFiles(t *testing.T) {
 	parts, _ := Build(context.Background(), pc, Options{})
 	var text string
 	for _, p := range parts {
-		if p.ID == "agents:"+filepath.Join(repo, "AGENTS.md") {
+		if p.Name == "agents:"+filepath.Join(repo, "AGENTS.md") {
 			text = p.Text
 		}
-		if p.ID == "agents:"+filepath.Join(repo, "a", "AGENTS.md") {
+		if p.Name == "agents:"+filepath.Join(repo, "a", "AGENTS.md") {
 			t.Error("empty file included")
 		}
 	}
@@ -164,7 +164,7 @@ func TestLargeAndEmptyFiles(t *testing.T) {
 	}
 	parts, _ = Build(context.Background(), pc, Options{MaxFileBytes: 3})
 	for _, p := range parts {
-		if p.ID == "agents:"+filepath.Join(repo, "AGENTS.md") && !strings.Contains(p.Text, "\n\né\n\n[Truncated: this file is 80000 bytes; only the first 2 are included.]") {
+		if p.Name == "agents:"+filepath.Join(repo, "AGENTS.md") && !strings.Contains(p.Text, "\n\né\n\n[Truncated: this file is 80000 bytes; only the first 2 are included.]") {
 			t.Errorf("odd limit: %q", p.Text)
 		}
 	}
@@ -173,11 +173,11 @@ func TestLargeAndEmptyFiles(t *testing.T) {
 func TestBaseAndBuilderOptions(t *testing.T) {
 	pc, _, _ := tree(t)
 	parts, _ := Build(context.Background(), pc, Options{Base: "Custom."})
-	if parts[0].ID != "base" || parts[0].Text != "Custom." {
+	if parts[0].Name != "base" || parts[0].Text != "Custom." {
 		t.Errorf("base %+v", parts[0])
 	}
-	only := []contract.SystemPart{{ID: "mine", Text: "everything"}}
-	builder := func(_ context.Context, got contract.PromptContext) ([]contract.SystemPart, error) {
+	only := []contract.Section{{Name: "mine", Text: "everything"}}
+	builder := func(_ context.Context, got contract.PromptContext) ([]contract.Section, error) {
 		if got.CWD != pc.CWD {
 			t.Error("builder got a different context")
 		}
@@ -197,13 +197,13 @@ func TestContributions(t *testing.T) {
 	parts, err := Build(context.Background(), pc, Options{
 		Warn: func(m string) { warnings = append(warnings, m) },
 		Contributions: []Contribution{
-			{Name: "a", Fn: func(context.Context, contract.PromptContext) ([]contract.SystemPart, error) {
-				return []contract.SystemPart{{ID: "ext:a", Text: "from a"}, {ID: "plain", Text: "prefixed"}}, nil
+			{Name: "a", Fn: func(context.Context, contract.PromptContext) ([]contract.Section, error) {
+				return []contract.Section{{Name: "ext:a", Text: "from a"}, {Name: "plain", Text: "prefixed"}}, nil
 			}},
-			{Name: "broken", Fn: func(context.Context, contract.PromptContext) ([]contract.SystemPart, error) {
+			{Name: "broken", Fn: func(context.Context, contract.PromptContext) ([]contract.Section, error) {
 				return nil, errors.New("boom")
 			}},
-			{Name: "panics", Fn: func(context.Context, contract.PromptContext) ([]contract.SystemPart, error) { panic("bad") }},
+			{Name: "panics", Fn: func(context.Context, contract.PromptContext) ([]contract.Section, error) { panic("bad") }},
 		},
 	})
 	if err != nil {
@@ -269,7 +269,7 @@ func TestGlobalDirInsideRepositoryIsNotDuplicated(t *testing.T) {
 	parts, _ := Build(context.Background(), pc, Options{})
 	n := 0
 	for _, p := range parts {
-		if p.ID == "agents:"+filepath.Join(repo, "AGENTS.md") {
+		if p.Name == "agents:"+filepath.Join(repo, "AGENTS.md") {
 			n++
 		}
 	}
@@ -282,7 +282,7 @@ func TestCacheRebuildsOnlyOnChange(t *testing.T) {
 	pc, _, repo := tree(t)
 	now := day
 	c := NewCache(Options{Now: func() time.Time { return now }})
-	build := func() []contract.SystemPart {
+	build := func() []contract.Section {
 		t.Helper()
 		parts, err := c.Build(context.Background(), pc)
 		if err != nil {
@@ -322,7 +322,7 @@ func TestCacheRebuildsOnlyOnChange(t *testing.T) {
 	}
 }
 
-func texts(parts []contract.SystemPart) []string {
+func texts(parts []contract.Section) []string {
 	out := make([]string, len(parts))
 	for i, p := range parts {
 		out[i] = p.Text

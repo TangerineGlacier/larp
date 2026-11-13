@@ -1,6 +1,7 @@
 // Package cachebreak is an example extension that marks prompt-cache breakpoints. It sets
-// a CacheHint with Breakpoint on the last system part and the last tool definition (the
-// stable prefix of every request) and, optionally, on the newest message, so a provider
+// a CacheHint with Breakpoint on the last section and the last tool definition of the
+// leading system message (the stable prefix of every request; later system messages are
+// patches and come after it) and, optionally, on the newest message, so a provider
 // that supports prompt caching can reuse the prefix between turns.
 //
 // It works through a TransformContext hook, which receives a deep copy of the request:
@@ -12,7 +13,7 @@ package cachebreak
 import (
 	"context"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 // Breakpoints is the extension.
@@ -40,11 +41,13 @@ func (b *Breakpoints) hint() *contract.CacheHint {
 }
 
 func (b *Breakpoints) transform(_ context.Context, req *contract.Request, _ contract.TurnInfo) (*contract.Request, error) {
-	if n := len(req.System); n > 0 {
-		req.System[n-1].Cache = b.hint()
-	}
-	if n := len(req.Tools); n > 0 {
-		req.Tools[n-1].Cache = b.hint()
+	if sm := contract.InitialSystemMessage(req.Messages); sm != nil {
+		if n := len(sm.Sections); n > 0 {
+			sm.Sections[n-1].Cache = b.hint()
+		}
+		if n := len(sm.ToolsAdded); n > 0 {
+			sm.ToolsAdded[n-1].Cache = b.hint()
+		}
 	}
 	if b.Messages && len(req.Messages) > 0 {
 		var blocks contract.Blocks

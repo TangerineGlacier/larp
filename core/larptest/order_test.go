@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 // mutate returns a copy of the named fixture with f applied; f gets fresh decoded events.

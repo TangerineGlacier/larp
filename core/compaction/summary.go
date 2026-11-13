@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 // SummaryPrompt is the system prompt of the Summary compactor.
@@ -92,12 +92,17 @@ func (s *Summary) Compact(ctx context.Context, in contract.CompactionInput) (*co
 	}
 	inputBudget := max(window-maxOut-4000, 2000) // room for the prompt and framing
 	transcript := Transcript(in.Messages[:cut], inputBudget)
+	framing := "Summarize the transcript above as instructed."
+	if extra := strings.TrimSpace(in.Instructions); extra != "" {
+		framing += "\n\nAdditional instructions from the user for this summary:\n" + extra
+	}
 	req := &contract.Request{
-		System: []contract.SystemPart{{ID: "compaction", Text: SummaryPrompt}},
-		Messages: contract.Messages{&contract.UserMessage{Content: contract.Blocks{&contract.TextBlock{
-			Text: "<transcript>\n" + transcript + "\n</transcript>\n\nSummarize the transcript above as instructed.",
-		}}}},
-		Tools:           []contract.ToolSpec{},
+		Messages: contract.Messages{
+			&contract.SystemMessage{Sections: []contract.Section{{Name: "compaction", Text: SummaryPrompt}}},
+			&contract.UserMessage{Content: contract.Blocks{&contract.TextBlock{
+				Text: "<transcript>\n" + transcript + "\n</transcript>\n\n" + framing,
+			}}},
+		},
 		MaxOutputTokens: maxOut,
 	}
 	timeout := s.Timeout
@@ -123,13 +128,14 @@ func (s *Summary) Compact(ctx context.Context, in contract.CompactionInput) (*co
 	}
 	header := fmt.Sprintf("[Earlier conversation compacted: %d messages were replaced by this summary to save context. The full history is still in the session file.]\n\n", cut)
 	details, _ := json.Marshal(map[string]int{"compactedMessages": cut})
-	return &contract.CompactionResult{
-		Summary: &contract.UserMessage{
-			Timestamp: clock().UnixMilli(), Origin: contract.OriginCompactionSummary,
-			Content: contract.Blocks{&contract.TextBlock{Text: header + strings.TrimSpace(text)}},
-		},
-		KeepFromIndex: cut, Details: details, Usage: usage,
-	}, nil
+	res := contract.PrefixPlan(len(in.Messages), cut, &contract.CompactionSummaryMessage{
+		Timestamp: clock().UnixMilli(), Summary: header + strings.TrimSpace(text), TokensBefore: in.EstimatedTokens,
+	})
+	if res == nil {
+		return nil, nil
+	}
+	res.Details, res.Usage = details, usage
+	return res, nil
 }
 
 // collect runs one provider call and returns its text and usage (usage may be set even
@@ -216,12 +222,18 @@ func Transcript(msgs contract.Messages, budgetTokens int) string {
 	var parts []string
 	for _, m := range msgs {
 		switch m := m.(type) {
+		case *contract.CompactionSummaryMessage:
+			earlier = "## Summary of the conversation before this transcript\n" + m.Summary
 		case *contract.UserMessage:
-			if m.Origin == contract.OriginCompactionSummary {
-				earlier = "## Summary of the conversation before this transcript\n" + m.Content.Text()
-				continue
-			}
 			parts = append(parts, "## User\n"+blocksText(m.Content, 8000))
+		case *contract.CustomMessage:
+			parts = append(parts, "## User (injected by an extension)\n"+blocksText(m.Content, 8000))
+		case *contract.BranchSummaryMessage:
+			parts = append(parts, "## Summary of a branch the conversation came back from\n"+truncateText(m.Summary, 8000))
+		case *contract.BashExecutionMessage:
+			if !m.ExcludeFromContext {
+				parts = append(parts, "## User ran a command\n"+truncateText(m.Text(), 8000))
+			}
 		case *contract.AssistantMessage:
 			var sb strings.Builder
 			sb.WriteString("## Assistant\n")

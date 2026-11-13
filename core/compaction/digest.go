@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 // CutPoint returns the index of the first message to keep so that about keepTokens of
@@ -83,12 +83,16 @@ func (d *Digest) Compact(ctx context.Context, in contract.CompactionInput) (*con
 	if clock == nil {
 		clock = time.Now
 	}
-	summary := &contract.UserMessage{
-		Timestamp: clock().UnixMilli(), Origin: contract.OriginCompactionSummary,
-		Content: contract.Blocks{&contract.TextBlock{Text: text}},
+	summary := &contract.CompactionSummaryMessage{
+		Timestamp: clock().UnixMilli(), Summary: text, TokensBefore: in.EstimatedTokens,
 	}
 	details, _ := json.Marshal(map[string]int{"compactedMessages": cut})
-	return &contract.CompactionResult{Summary: summary, KeepFromIndex: cut, Details: details}, nil
+	res := contract.PrefixPlan(len(in.Messages), cut, summary)
+	if res == nil {
+		return nil, nil
+	}
+	res.Details = details
+	return res, nil
 }
 
 // DigestText summarizes messages within about budgetTokens.
@@ -104,13 +108,27 @@ func DigestText(msgs contract.Messages, budgetTokens int) string {
 	)
 	for _, m := range msgs {
 		switch m := m.(type) {
+		case *contract.CompactionSummaryMessage:
+			earlier = m.Summary // an earlier compaction: carried forward
 		case *contract.UserMessage:
-			if m.Origin == contract.OriginCompactionSummary {
-				earlier = m.Content.Text() // an earlier compaction: carried forward
-				continue
-			}
 			if t := firstLine(m.Content.Text(), 200); t != "" {
 				requests = append(requests, t)
+			}
+		case *contract.CustomMessage:
+			if t := firstLine(m.Content.Text(), 200); t != "" {
+				requests = append(requests, t)
+			}
+		case *contract.BranchSummaryMessage:
+			if t := firstLine(m.Summary, 200); t != "" {
+				requests = append(requests, "(branch) "+t)
+			}
+		case *contract.BashExecutionMessage: // a command the user ran
+			if !m.ExcludeFromContext {
+				cmd := firstLine(m.Command, 160)
+				if m.ExitCode != nil {
+					cmd += fmt.Sprintf(" → exit %d", *m.ExitCode)
+				}
+				commands = append(commands, cmd)
 			}
 		case *contract.AssistantMessage:
 			if t := strings.TrimSpace(m.Content.Text()); t != "" {

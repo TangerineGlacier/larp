@@ -8,10 +8,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
-	"github.com/sreevatsansridhar/larp/core/larptest"
-	"github.com/sreevatsansridhar/larp/core/session"
-	"github.com/sreevatsansridhar/larp/core/tool"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/session"
+	"github.com/TangerineGlacier/larp/core/tool"
 )
 
 func newSession(t *testing.T) contract.Session {
@@ -65,8 +65,13 @@ func TestSessionRecordsEverything(t *testing.T) {
 	if mc, ok := entries[0].(*contract.ModelChangeEntry); !ok || mc.Model != "mock-1" || mc.Provider != "mock" {
 		t.Errorf("first entry %T %+v", entries[0], entries[0])
 	}
-	msgs, ref, _ := s.BuildContext()
-	if len(msgs) != len(a.Messages()) || len(msgs) != 4 || ref == nil || ref.Model != "mock-1" {
+	built, ref, _ := s.BuildContext()
+	// The system message that declares the tools is persisted too, ahead of the conversation.
+	if len(built) == 0 || built[0].Role() != contract.RoleSystem {
+		t.Errorf("session context starts with %#v", built)
+	}
+	msgs := contract.ConversationMessages(built)
+	if len(msgs) != len(a.Messages()) || len(msgs) != 4 || len(built) != 5 || ref == nil || ref.Model != "mock-1" {
 		t.Errorf("session has %d messages, agent %d, model %+v", len(msgs), len(a.Messages()), ref)
 	}
 	for i, m := range a.Messages() {
@@ -85,7 +90,8 @@ func TestAbortedRunIsPersistedConsistently(t *testing.T) {
 	<-p.Reached()
 	a.Abort()
 	r.Wait()
-	msgs, _, _ := s.BuildContext()
+	built, _, _ := s.BuildContext()
+	msgs := contract.ConversationMessages(built)
 	larptest.AssertConsistent(t, msgs)
 	if len(msgs) != 4 { // user, aborted assistant, two synthetic results
 		t.Errorf("%d messages persisted", len(msgs))
@@ -225,5 +231,128 @@ func TestSessionWriteFailureStopsRun(t *testing.T) {
 	defer a3.Close()
 	if err := a3.SetProvider(larptest.NewMockProvider().WithInfo(contract.ModelInfo{ID: "x", Provider: "y"})); err == nil || a3.State().Model.ID != "mock-1" {
 		t.Errorf("SetProvider with a failing session: err %v model %s", err, a3.State().Model.ID)
+	}
+}
+
+func TestThinkingLevelIsRecordedAndRestored(t *testing.T) {
+	store := session.NewMemory(session.Options{})
+	s, _ := store.Create(context.Background(), contract.CreateOptions{CWD: "/r"})
+	reg, _ := tool.NewRegistry()
+	a, err := New(Options{Provider: larptest.NewMockProvider(larptest.Turn().Text("a").Build()), Tools: reg, Session: s, Thinking: contract.ThinkingHigh})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(t, a, "first")
+	a.Close()
+	var changes []string
+	for _, e := range s.Entries() {
+		if c, ok := e.(*contract.ThinkingLevelChangeEntry); ok {
+			changes = append(changes, c.ThinkingLevel)
+		}
+	}
+	if len(changes) != 1 || changes[0] != "high" {
+		t.Fatalf("recorded %v", changes)
+	}
+	// Resumed without a level: the session's comes back, and nothing new is recorded.
+	m2 := larptest.NewMockProvider(larptest.Turn().Text("b").Build())
+	b, err := FromSession(context.Background(), s, Options{Provider: m2, Tools: reg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(t, b, "second")
+	b.Close()
+	if got := m2.Requests()[0].Thinking; got != contract.ThinkingHigh {
+		t.Errorf("resumed thinking level %q", got)
+	}
+	// A caller's level wins and is recorded.
+	m3 := larptest.NewMockProvider(larptest.Turn().Text("c").Build())
+	c, _ := FromSession(context.Background(), s, Options{Provider: m3, Tools: reg, Thinking: contract.ThinkingLow})
+	run(t, c, "third")
+	c.Close()
+	if got := m3.Requests()[0].Thinking; got != contract.ThinkingLow {
+		t.Errorf("explicit thinking level %q", got)
+	}
+	if sc, _ := s.Context(); sc.ThinkingLevel != "low" {
+		t.Errorf("session level %q", sc.ThinkingLevel)
+	}
+	// A session that never set a level resumes without one.
+	s2, _ := store.Create(context.Background(), contract.CreateOptions{CWD: "/r"})
+	m4 := larptest.NewMockProvider(larptest.Turn().Text("d").Build())
+	d, _ := FromSession(context.Background(), s2, Options{Provider: m4, Tools: reg})
+	run(t, d, "fourth")
+	d.Close()
+	if got := m4.Requests()[0].Thinking; got != "" {
+		t.Errorf("thinking level %q for a session with none", got)
+	}
+}
+
+func TestSetThinkingRecordsAndClamps(t *testing.T) {
+	s := newSession(t)
+	think := larptest.NewMockProvider().WithInfo(contract.ModelInfo{ID: "t", Provider: "mock", SupportsThinking: true})
+	a := sessionAgent(t, think, s)
+	if a.Thinking() != contract.ThinkingOff {
+		t.Fatalf("default level %s", a.Thinking())
+	}
+	count := func() (n int) {
+		for _, e := range s.Entries() {
+			if _, ok := e.(*contract.ThinkingLevelChangeEntry); ok {
+				n++
+			}
+		}
+		return n
+	}
+	if got, err := a.SetThinking(contract.ThinkingOff); err != nil || got != contract.ThinkingOff || count() != 0 {
+		t.Errorf("no change: %s %v, %d entries", got, err, count())
+	}
+	if got, err := a.SetThinking(contract.ThinkingMax); err != nil || got != contract.ThinkingHigh || a.Thinking() != contract.ThinkingHigh {
+		t.Errorf("clamped: %s %v", got, err)
+	}
+	if sc, _ := s.Context(); sc.ThinkingLevel != "high" || count() != 1 {
+		t.Errorf("session level %q, %d entries", sc.ThinkingLevel, count())
+	}
+	if _, err := a.SetThinking("turbo"); err == nil || !strings.Contains(err.Error(), "unknown thinking level") {
+		t.Errorf("bad level: %v", err)
+	}
+	// Switching to a model that does not reason clamps to off and records it.
+	if err := a.SetProvider(larptest.NewMockProvider().WithInfo(contract.ModelInfo{ID: "p", Provider: "mock"})); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := a.SetThinking(a.Thinking()); got != contract.ThinkingOff || a.State().ThinkingLevel != contract.ThinkingOff {
+		t.Errorf("after the model switch: %s", got)
+	}
+}
+
+func TestSetThinkingDuringRunAndAfterClose(t *testing.T) {
+	m := larptest.NewMockProvider(larptest.Turn().Chunk(1).Text("slow").Build())
+	pause := m.PauseAt(contract.StreamTypeTextDelta, 2)
+	a := sessionAgent(t, m, newSession(t))
+	if _, err := a.PromptText(context.Background(), "go"); err != nil {
+		t.Fatal(err)
+	}
+	<-pause.Reached()
+	if _, err := a.SetThinking(contract.ThinkingLow); !errors.Is(err, ErrBusy) {
+		t.Errorf("during a run: %v", err)
+	}
+	pause.Resume()
+	a.Close()
+	if _, err := a.SetThinking(contract.ThinkingLow); !errors.Is(err, ErrClosed) {
+		t.Errorf("after close: %v", err)
+	}
+}
+
+func TestContextUsage(t *testing.T) {
+	m := larptest.NewMockProvider(larptest.Turn().Text("ok").Usage(500, 20).Build())
+	a := sessionAgent(t, m, newSession(t))
+	empty := a.ContextUsage()
+	if empty.ContextWindow != 200000 || empty.Percent < 0 {
+		t.Errorf("empty %+v", empty)
+	}
+	r, err := a.PromptText(context.Background(), strings.Repeat("word ", 400))
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-r.Done()
+	if u := a.ContextUsage(); u.Tokens <= empty.Tokens || u.Percent <= empty.Percent {
+		t.Errorf("usage did not grow: %+v then %+v", empty, u)
 	}
 }
