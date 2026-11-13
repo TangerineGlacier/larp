@@ -1,0 +1,179 @@
+package settings
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/TangerineGlacier/larp/core/compaction"
+	"github.com/TangerineGlacier/larp/core/contract"
+)
+
+func writeSettings(t *testing.T, body string) string {
+	t.Helper()
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, FileName), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return home
+}
+
+func TestLoad(t *testing.T) {
+	s, err := Load(t.TempDir())
+	if err != nil || s != (Settings{}) {
+		t.Fatalf("missing file: %+v %v", s, err)
+	}
+	home := writeSettings(t, `{"defaultProvider":"anthropic","defaultModel":"claude-sonnet-5-5","defaultThinkingLevel":"high",
+		"compaction":{"enabled":false,"keepRecentTokens":5000},"someOtherPiSetting":true}`)
+	s, err = Load(home)
+	if err != nil || s.DefaultProvider != "anthropic" || s.DefaultModel != "claude-sonnet-5-5" || s.DefaultThinkingLevel != contract.ThinkingHigh {
+		t.Fatalf("%+v %v", s, err)
+	}
+	cs := s.CompactionSettings()
+	if cs.Enabled || cs.KeepRecentTokens != 5000 || cs.ReserveTokens != compaction.DefaultSettings.ReserveTokens {
+		t.Errorf("compaction %+v", cs)
+	}
+	if got := (Settings{}).CompactionSettings(); got != compaction.DefaultSettings {
+		t.Errorf("defaults %+v", got)
+	}
+	for _, bad := range []string{`{`, `{"defaultThinkingLevel":"huge"}`, `{"compaction":{"reserveTokens":-1}}`} {
+		if _, err := Load(writeSettings(t, bad)); err == nil || !strings.Contains(err.Error(), FileName) {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, FileName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(dir); err == nil {
+		t.Error("an unreadable settings file was accepted")
+	}
+}
+
+func m(provider, id string) contract.ModelInfo {
+	return contract.ModelInfo{ID: id, Provider: provider, DisplayName: id, API: provider + "-api", ContextWindow: 100}
+}
+
+// A small catalog with the shapes that matter: a dated and an alias ID, the same ID on two
+// providers, and an ID containing a slash.
+func testResolver(usable ...string) Resolver {
+	r := Resolver{Models: []contract.ModelInfo{
+		m("anthropic", "claude-sonnet-5-5"), m("anthropic", "claude-sonnet-4-5"), m("anthropic", "claude-sonnet-4-5-20250929"),
+		m("anthropic", "claude-opus-5-5"),
+		m("groq", "gpt-oss-120b"), m("cerebras", "gpt-oss-120b"),
+		m("openrouter", "anthropic/claude-sonnet-5-5"),
+	}}
+	if len(usable) > 0 {
+		r.Usable = func(p string) bool {
+			for _, u := range usable {
+				if u == p {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	return r
+}
+
+func TestResolve(t *testing.T) {
+	r := testResolver()
+	cases := []struct{ ref, want string }{
+		{"anthropic/claude-sonnet-5-5", "anthropic/claude-sonnet-5-5"},
+		{"Anthropic/Claude-Sonnet-5-5", "anthropic/claude-sonnet-5-5"},
+		{"claude-opus-5-5", "anthropic/claude-opus-5-5"},
+		{"openrouter/anthropic/claude-sonnet-5-5", "openrouter/anthropic/claude-sonnet-5-5"},
+		{"sonnet-4-5", "anthropic/claude-sonnet-4-5"},       // the alias, not the dated version
+		{"anthropic/sonnet", "anthropic/claude-sonnet-5-5"}, // fuzzy within the named provider: the newest
+		{"groq/gpt-oss-120b", "groq/gpt-oss-120b"},
+	}
+	for _, tc := range cases {
+		c, err := r.Resolve(tc.ref)
+		if err != nil || c.Model.Provider+"/"+c.Model.ID != tc.want || c.Thinking != "" || c.Warning != "" {
+			t.Errorf("%q: %+v %v, want %s", tc.ref, c, err, tc.want)
+		}
+	}
+	c, err := r.Resolve("claude-sonnet-5-5:high")
+	if err != nil || c.Model.ID != "claude-sonnet-5-5" || c.Thinking != contract.ThinkingHigh {
+		t.Errorf("suffix: %+v %v", c, err)
+	}
+	c, err = r.Resolve("anthropic/claude-opus-5-5:warp")
+	if err != nil || c.Model.ID != "claude-opus-5-5" || c.Thinking != "" || !strings.Contains(c.Warning, "warp") {
+		t.Errorf("invalid suffix: %+v %v", c, err)
+	}
+}
+
+func TestResolveAmbiguityAndKeys(t *testing.T) {
+	var amb *AmbiguousError
+	if _, err := testResolver().Resolve("gpt-oss-120b"); !errors.As(err, &amb) || len(amb.Candidates) != 2 || !strings.Contains(err.Error(), "provider/id") {
+		t.Errorf("same id on two providers: %v", err)
+	}
+	// A key breaks the tie.
+	if c, err := testResolver("cerebras").Resolve("gpt-oss-120b"); err != nil || c.Model.Provider != "cerebras" {
+		t.Errorf("usable provider: %+v %v", c, err)
+	}
+	// A partial match on several providers prefers the usable ones.
+	if c, err := testResolver("openrouter").Resolve("sonnet-5-5"); err != nil || c.Model.Provider != "openrouter" {
+		t.Errorf("usable fuzzy: %+v %v", c, err)
+	}
+	if _, err := testResolver().Resolve("oss-120"); !errors.As(err, &amb) {
+		t.Errorf("fuzzy tie across providers: %v", err)
+	}
+}
+
+func TestResolveTyposAndUnknownIDs(t *testing.T) {
+	r := testResolver()
+	var nf *NotFoundError
+	_, err := r.Resolve("anthropic/claude-sonet-5-5")
+	if !errors.As(err, &nf) || len(nf.Suggestions) == 0 || nf.Suggestions[0] != "anthropic/claude-sonnet-5-5" || !strings.Contains(err.Error(), "did you mean") {
+		t.Errorf("typo: %v", err)
+	}
+	if _, err := r.Resolve("claude-sonet-5-5"); !errors.As(err, &nf) || len(nf.Suggestions) == 0 {
+		t.Errorf("bare typo: %v", err)
+	}
+	if _, err := r.Resolve("zzzzzzzz"); !errors.As(err, &nf) || len(nf.Suggestions) != 0 || strings.Contains(err.Error(), "did you mean") {
+		t.Errorf("nothing close: %v", err)
+	}
+	if _, err := r.Resolve("  "); !errors.As(err, &nf) {
+		t.Errorf("empty: %v", err)
+	}
+	// A new model on a known provider resolves with the provider's limits and a warning.
+	c, err := r.Resolve("anthropic/claude-mythos-9:low")
+	if err != nil || c.Model.ID != "claude-mythos-9" || c.Model.Provider != "anthropic" || c.Model.API != "anthropic-api" ||
+		c.Model.Pricing != nil || c.Thinking != contract.ThinkingLow || !strings.Contains(c.Warning, "not in the model catalog") {
+		t.Errorf("unknown id: %+v %v", c, err)
+	}
+}
+
+func TestPick(t *testing.T) {
+	r := NewResolver([]string{"anthropic", "openai", "groq"}, func(p string) bool { return p == "openai" })
+	c, err := r.Pick("", Settings{})
+	if err != nil || c.Model.Provider != "openai" || c.Model.ID != "gpt-6.1-sol" || c.Thinking != DefaultThinkingLevel {
+		t.Errorf("first usable default: %+v %v", c, err)
+	}
+	c, err = r.Pick("", Settings{DefaultProvider: "openai", DefaultModel: "gpt-6.1-sol", DefaultThinkingLevel: contract.ThinkingLow})
+	if err != nil || c.Model.ID != "gpt-6.1-sol" || c.Thinking != contract.ThinkingLow {
+		t.Errorf("settings default: %+v %v", c, err)
+	}
+	// A settings default whose provider has no key is skipped.
+	c, err = r.Pick("", Settings{DefaultProvider: "anthropic", DefaultModel: "claude-opus-5-5"})
+	if err != nil || c.Model.Provider != "openai" {
+		t.Errorf("unusable settings default: %+v %v", c, err)
+	}
+	c, err = r.Pick("anthropic/claude-sonnet-5-5:high", Settings{DefaultThinkingLevel: contract.ThinkingLow})
+	if err != nil || c.Model.ID != "claude-sonnet-5-5" || c.Thinking != contract.ThinkingHigh || c.Model.ContextWindow == 0 {
+		t.Errorf("explicit: %+v %v", c, err)
+	}
+	if _, err := r.Pick("", Settings{DefaultModel: "nonsense-model-x"}); err == nil || !strings.Contains(err.Error(), "defaultModel") {
+		t.Errorf("bad settings default: %v", err)
+	}
+	if _, err := r.Pick("anthropic/claude-sonet-5-5", Settings{}); err == nil {
+		t.Error("a typo was picked")
+	}
+	none := NewResolver([]string{"anthropic"}, func(string) bool { return false })
+	if _, err := none.Pick("", Settings{}); err == nil || !strings.Contains(err.Error(), "API key") {
+		t.Errorf("no keys: %v", err)
+	}
+}
