@@ -37,10 +37,10 @@ func FuzzEventRoundTrip(f *testing.F) {
 // FuzzRPCOutLine: clients decode server lines with UnmarshalRPCOutLine; it must never
 // panic and must yield exactly one kind of line when it succeeds.
 func FuzzRPCOutLine(f *testing.F) {
-	f.Add([]byte(`{"type":"ready","contractVersion":"1.0.0","capabilities":["prompt"]}`))
-	f.Add([]byte(`{"type":"response","id":"1","command":"prompt","ok":true,"data":{"runId":"r"}}`))
-	f.Add([]byte(`{"type":"event","event":{"type":"turn_start","turn":1}}`))
-	f.Add([]byte(`{"type":"response","id":"9","ok":false,"error":{"code":"busy","message":"x"}}`))
+	f.Add([]byte(`{"type":"ready","contractVersion":"2.0.0","capabilities":["prompt"]}`))
+	f.Add([]byte(`{"type":"response","id":"1","command":"prompt","success":true,"data":{"disposition":"started","runId":"r"}}`))
+	f.Add([]byte(`{"type":"turn_start","seq":1,"ts":1,"runId":"r","turn":1}`))
+	f.Add([]byte(`{"type":"response","id":"9","success":false,"error":"x","code":"busy"}`))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		line, err := UnmarshalRPCOutLine(data)
 		if err != nil {

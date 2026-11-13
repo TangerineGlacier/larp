@@ -1,0 +1,1 @@
+{"role":"user","content":[{"type":"text","text":"alright, read @packages/coding-agent/src/main.ts @packages/coding-agent/src/tui/tui-renderer.ts in full. i feel like this is one big mess and could be refactored to be nicer."}],"timestamp":1765233665292}

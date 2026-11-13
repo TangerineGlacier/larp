@@ -75,7 +75,7 @@ func TestMarshalTaggedRejectsNonObjects(t *testing.T) {
 func TestUsagePatchApply(t *testing.T) {
 	base := Usage{InputTokens: 1, OutputTokens: 2, CacheReadTokens: 3, CacheWriteTokens: 4}
 	got := UsagePatch{OutputTokens: i64(20), ReasoningTokens: i64(5), Cost: &Cost{Total: 0.5}}.Apply(base)
-	want := Usage{InputTokens: 1, OutputTokens: 20, CacheReadTokens: 3, CacheWriteTokens: 4, ReasoningTokens: i64(5), Cost: &Cost{Total: 0.5}}
+	want := Usage{InputTokens: 1, OutputTokens: 20, CacheReadTokens: 3, CacheWriteTokens: 4, ReasoningTokens: i64(5), TotalTokens: 28, Cost: &Cost{Total: 0.5}}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("Apply (-want +got):\n%s", diff)
 	}
@@ -113,15 +113,18 @@ func TestProviderErrorMessage(t *testing.T) {
 
 func TestRequestCloneIsDeep(t *testing.T) {
 	orig := &Request{
-		System: []SystemPart{{ID: "base", Text: "be nice"}},
 		Messages: Messages{
+			&SystemMessage{
+				Timestamp: 1, Content: Blocks{},
+				Sections:   []Section{{Name: "base", Text: "be nice"}},
+				ToolsAdded: []ToolSpec{{Name: "ls", Description: "list", InputSchema: json.RawMessage(`{"type":"object"}`)}},
+			},
 			&UserMessage{ID: "u1", Timestamp: 1, Content: Blocks{&TextBlock{Text: "hi"}}},
 			&AssistantMessage{
 				ID: "a1", Timestamp: 2, Provider: "p", Model: "m", StopReason: StopToolUse,
 				Content: Blocks{&ToolCallBlock{ID: "c1", Name: "ls", Args: json.RawMessage(`{"path":"."}`)}},
 			},
 		},
-		Tools:    []ToolSpec{{Name: "ls", Description: "list", InputSchema: json.RawMessage(`{"type":"object"}`)}},
 		Thinking: ThinkingLow, MaxOutputTokens: 100, Metadata: json.RawMessage(`{"run":"r1"}`),
 	}
 	c, err := orig.Clone()
@@ -131,16 +134,19 @@ func TestRequestCloneIsDeep(t *testing.T) {
 	if diff := cmp.Diff(orig, c); diff != "" {
 		t.Fatalf("clone differs (-orig +clone):\n%s", diff)
 	}
-	c.System[0].Text = "changed"
-	c.System[0].Cache = &CacheHint{Breakpoint: true}
-	c.Messages[0].(*UserMessage).Content[0].(*TextBlock).Text = "changed"
-	c.Messages[1].(*AssistantMessage).Content[0].(*ToolCallBlock).Args[2] = 'X'
-	c.Tools[0].InputSchema[2] = 'X'
+	csm := c.Messages[0].(*SystemMessage)
+	csm.Sections[0].Text = "changed"
+	csm.Sections[0].Cache = &CacheHint{Breakpoint: true}
+	csm.ToolsAdded[0].InputSchema[2] = 'X'
+	c.Messages[1].(*UserMessage).Content[0].(*TextBlock).Text = "changed"
+	c.Messages[2].(*AssistantMessage).Content[0].(*ToolCallBlock).Args[2] = 'X'
 	c.Messages = append(c.Messages, &UserMessage{ID: "u2"})
-	if orig.System[0].Text != "be nice" || orig.System[0].Cache != nil ||
-		orig.Messages[0].(*UserMessage).Content[0].(*TextBlock).Text != "hi" ||
-		string(orig.Messages[1].(*AssistantMessage).Content[0].(*ToolCallBlock).Args) != `{"path":"."}` ||
-		string(orig.Tools[0].InputSchema) != `{"type":"object"}` || len(orig.Messages) != 2 {
+	osm := orig.Messages[0].(*SystemMessage)
+	if osm.Sections[0].Text != "be nice" || osm.Sections[0].Cache != nil ||
+		string(osm.ToolsAdded[0].InputSchema) != `{"type":"object"}` ||
+		orig.Messages[1].(*UserMessage).Content[0].(*TextBlock).Text != "hi" ||
+		string(orig.Messages[2].(*AssistantMessage).Content[0].(*ToolCallBlock).Args) != `{"path":"."}` ||
+		len(orig.Messages) != 3 {
 		t.Error("mutating the clone changed the original")
 	}
 }
@@ -207,5 +213,89 @@ func TestRegisterProviderPanics(t *testing.T) {
 			}()
 			fn()
 		}()
+	}
+}
+
+func TestModelInfoJSONIsPisModel(t *testing.T) {
+	m := ModelInfo{
+		ID: "claude-sonnet-5-5", Provider: "anthropic", DisplayName: "Claude Sonnet", API: "anthropic-messages",
+		ContextWindow: 200_000, MaxOutputTokens: 64_000, SupportsImages: true, SupportsThinking: true,
+		Pricing: &ModelPricing{InputPerMTok: 3, OutputPerMTok: 15, CacheReadPerMTok: 0.3, CacheWritePerMTok: 3.75},
+	}
+	got, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"id":"claude-sonnet-5-5","name":"Claude Sonnet","api":"anthropic-messages","provider":"anthropic",` +
+		`"input":["text","image"],"cost":{"input":3,"output":15,"cacheRead":0.3,"cacheWrite":3.75},` +
+		`"reasoning":true,"contextWindow":200000,"maxTokens":64000}`
+	if string(got) != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	var back ModelInfo
+	if err := json.Unmarshal(got, &back); err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(m, back); diff != "" {
+		t.Errorf("round trip (-want +got):\n%s", diff)
+	}
+	// No pricing: written as zeros (pi requires cost), read back as nil. No images: input is text only.
+	text := ModelInfo{ID: "m", Provider: "p"}
+	enc, _ := json.Marshal(text)
+	if !strings.Contains(string(enc), `"input":["text"]`) || !strings.Contains(string(enc), `"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0}`) {
+		t.Errorf("zero model encodes as %s", enc)
+	}
+	var zero ModelInfo
+	if err := json.Unmarshal(enc, &zero); err != nil || zero.Pricing != nil || zero.SupportsImages {
+		t.Errorf("zero model decodes as %+v (%v)", zero, err)
+	}
+	// A model as pi writes it, with fields this contract does not model.
+	piModel := `{"id":"gpt-x","name":"GPT X","api":"openai-responses","provider":"openai","baseUrl":"https://api.openai.com/v1",` +
+		`"input":["text","image"],"cost":{"input":1,"output":2,"cacheRead":0,"cacheWrite":0},"reasoning":false,` +
+		`"contextWindow":128000,"maxTokens":16000,"headers":{"x":"y"}}`
+	var fromPi ModelInfo
+	if err := json.Unmarshal([]byte(piModel), &fromPi); err != nil {
+		t.Fatal(err)
+	}
+	if fromPi.API != "openai-responses" || fromPi.MaxOutputTokens != 16000 || !fromPi.SupportsImages || fromPi.Pricing == nil || fromPi.Pricing.OutputPerMTok != 2 {
+		t.Errorf("pi model decoded as %+v", fromPi)
+	}
+	if err := json.Unmarshal([]byte(`[]`), &fromPi); err == nil {
+		t.Error("accepted an array as a model")
+	}
+}
+
+func TestThinkingLevelSupportAndClamp(t *testing.T) {
+	plain := ModelInfo{ID: "p"}
+	think := ModelInfo{ID: "t", SupportsThinking: true}
+	if got := SupportedThinkingLevels(plain); !slices.Equal(got, []ThinkingLevel{ThinkingOff}) {
+		t.Errorf("plain model: %v", got)
+	}
+	got := SupportedThinkingLevels(think)
+	if !slices.Equal(got, []ThinkingLevel{ThinkingOff, ThinkingMinimal, ThinkingLow, ThinkingMedium, ThinkingHigh}) {
+		t.Errorf("reasoning model: %v", got)
+	}
+	got[0] = "mutated" // the caller's copy is its own
+	if SupportedThinkingLevels(think)[0] != ThinkingOff {
+		t.Error("the supported levels were shared")
+	}
+	for _, tt := range []struct {
+		m    ModelInfo
+		in   ThinkingLevel
+		want ThinkingLevel
+	}{
+		{think, ThinkingMedium, ThinkingMedium},
+		{think, ThinkingXHigh, ThinkingHigh}, // nothing higher is supported: the nearest lower one
+		{think, ThinkingMax, ThinkingHigh},
+		{plain, ThinkingHigh, ThinkingOff},
+		{plain, ThinkingOff, ThinkingOff},
+		{think, "bogus", ThinkingOff},
+	} {
+		if got := ClampThinkingLevel(tt.m, tt.in); got != tt.want {
+			t.Errorf("clamp(%s, %s) = %s, want %s", tt.m.ID, tt.in, got, tt.want)
+		}
+	}
+	if !ValidThinkingLevel(ThinkingMax) || ValidThinkingLevel("") || ValidThinkingLevel("turbo") {
+		t.Error("ValidThinkingLevel")
 	}
 }

@@ -1,0 +1,1 @@
+{"role": "bashExecution", "command": "go test ./...", "output": "FAIL\n", "exitCode": 1, "cancelled": false, "truncated": true, "fullOutputPath": "/tmp/out.txt", "excludeFromContext": true, "timestamp": 1792000012000}

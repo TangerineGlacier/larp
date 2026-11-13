@@ -1,7 +1,7 @@
 # L.A.R.P. contracts
 
 The teammate-facing surface of the core engine is the Go package
-`github.com/sreevatsansridhar/larp/core/contract` (module path pending confirmation, see DECISIONS D-002). This page
+`github.com/TangerineGlacier/larp/core/contract`. This page
 explains each contract and who implements which side. Go doc comments in the package are the source of truth for
 field-level details. Changes follow the policy in [`SPRINT_PLAN.md` §4](SPRINT_PLAN.md) and are logged in
 [`CONTRACTS_CHANGELOG.md`](../CONTRACTS_CHANGELOG.md).
@@ -25,29 +25,58 @@ field-level details. Changes follow the policy in [`SPRINT_PLAN.md` §4](SPRINT_
 
 ## Messages
 
-A conversation is a `contract.Messages` slice of three concrete types:
+The message and content-block JSON is **pi's** (contract 2.0, D-053). A conversation is a `contract.Messages` slice of
+three concrete types:
 
 | Type | JSON `role` | Content blocks allowed |
 |---|---|---|
-| `*UserMessage` | `user` | `text`, `image` |
-| `*AssistantMessage` | `assistant` | `text`, `thinking`, `tool_call` |
-| `*ToolResultMessage` | `tool_result` | `text`, `image` |
+| `*UserMessage` | `user` | `text`, `image` (JSON `content` may also be a plain string) |
+| `*AssistantMessage` | `assistant` | `text`, `thinking`, `toolCall` |
+| `*ToolResultMessage` | `toolResult` | `text`, `image` |
+| `*SystemMessage` | `system` | `text` (see [System prompt and tools](#system-prompt-and-tools)) |
+
+**Pi's coding-agent roles** also live in the conversation and the session, but a provider never sees them: the engine
+converts them to user messages (`contract.LLMMessages`, pi's `convertToLlm`) before building a request.
+
+| Type | JSON `role` | What it is | Sent to the model as |
+|---|---|---|---|
+| `*CompactionSummaryMessage` | `compactionSummary` | `{summary, tokensBefore, timestamp}`: replaces the compacted messages | a user message: `CompactionSummaryPrefix` + summary + `CompactionSummarySuffix` |
+| `*BranchSummaryMessage` | `branchSummary` | `{summary, fromId, timestamp}`: a branch the conversation came back from | a user message framed with `BranchSummaryPrefix`/`Suffix` |
+| `*BashExecutionMessage` | `bashExecution` | a command the user ran: `{command, output, exitCode, cancelled, truncated, fullOutputPath, excludeFromContext, timestamp}` | a user message ``Ran `cmd` `` plus the output; omitted when `excludeFromContext` |
+| `*CustomMessage` | `custom` | injected by an extension: `{customType, content, display, details, timestamp}` | a user message with its content |
+
+Each has an optional larp `id`. The prefix and suffix wording is pi's.
 
 `Block` and `Message` are **sealed** interfaces. Only the `contract` package can add variants, so a type switch over
 them is exhaustive. Decoding checks the allowed block kinds per role. Use `UnmarshalMessage`/`UnmarshalBlock` for
 single values. `Messages` and `Blocks` decode themselves inside larger structs.
 
-Every block and message has an optional `Cache *CacheHint` (`"cacheHint"` in JSON). **Core never reads it.** It travels
-from whoever sets it (the caching workstream's `TransformContext` hook) to the provider unchanged.
+**Field names.** JSON follows pi: `arguments`, `argumentsError`, `thinkingSignature`, `textSignature`,
+`thoughtSignature`, `namespace`, `toolCallId`, `isError`, and usage as `input`, `output`, `cacheRead`, `cacheWrite`,
+`cacheWrite1h`, `reasoning`, `totalTokens`, `cost{input, output, cacheRead, cacheWrite, total, totalFromProvider}`.
+The Go field names kept their earlier spelling (`Args`, `ArgsError`, `Signature`, `InputTokens`, …), so the table in
+[`CONTRACTS_CHANGELOG.md`](../CONTRACTS_CHANGELOG.md) maps old to new.
 
-JSON shapes are pinned by golden fixtures in `core/contract/testdata/messages/`. Example:
+**Stop reasons** are pi's: `stop` (Go `StopEndTurn`), `toolUse` (`StopToolUse`), `length` (`StopMaxTokens`), `error`,
+`aborted`, plus `pending` and `deferred`, which this engine only decodes.
+
+**larp extras**, all optional and ignored by pi: message `id`, user-message `origin`, and `cacheHint` on messages and
+blocks. **Core never reads `cacheHint`.** It travels from whoever sets it (the caching workstream's `TransformContext`
+hook) to the provider unchanged. Messages read from pi have no `id`; the session layer assigns one.
+
+**Always present.** An assistant message always has `api` and `usage` (with `cost`), because pi's readers require
+them. A nil `Usage` or `Cost` is written as zeros and decodes back to nil.
+
+JSON shapes are pinned by golden fixtures in `core/contract/testdata/messages/`; the `pi_*.json` ones are messages
+taken from pi's own session fixtures. Example:
 
 ```json
 {"role":"assistant","id":"m_03","timestamp":1792000001000,
  "content":[{"type":"text","text":"Let me look."},
-            {"type":"tool_call","id":"tc_1","name":"read","args":{"path":"a.go"}}],
- "provider":"mock","model":"mock-1","stopReason":"tool_use",
- "usage":{"inputTokens":1200,"outputTokens":80,"cacheReadTokens":1000,"cacheWriteTokens":0}}
+            {"type":"toolCall","id":"tc_1","name":"read","arguments":{"path":"a.go"}}],
+ "api":"mock","provider":"mock","model":"mock-1","stopReason":"toolUse",
+ "usage":{"input":1200,"output":80,"cacheRead":1000,"cacheWrite":0,"totalTokens":2280,
+          "cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}
 ```
 
 ## Writing a provider
@@ -61,16 +90,18 @@ type Provider interface {
 }
 ```
 
-`Info` reports the model's context window, max output, image/thinking support and pricing. The engine uses
+`Info` reports the model's context window, max output, image/thinking support and pricing. Its JSON is pi's `Model`
+(`id`, `name`, `api`, `provider`, `input`, `cost`, `reasoning`, `contextWindow`, `maxTokens`), so pi's catalog can be
+embedded (CORE-082). Set `API` (pi's `api`, for example `anthropic-messages`): the engine copies it into every assistant
+message, and a provider uses it to decide whether a thinking block from an earlier response can be replayed. The engine uses
 `ContextWindow` and `MaxOutputTokens` for compaction, and `Pricing` to compute cost when your usage events don't
 include it.
 
 `Stream` gets a `Request`:
 
-- **`System`**: ordered prompt parts. Concatenate their `Text` in order. Map each part's `Cache` to your API's cache
-  control if you support it.
-- **`Messages`**: the conversation.
-- **`Tools`**: JSON Schema per tool.
+- **`Messages`**: the conversation, **including the system messages** that declare the system prompt and the tools.
+  Read the prompt with `req.SystemPrompt()` and the tools with `req.Tools()`; see
+  [System prompt and tools](#system-prompt-and-tools) for what to do with later system messages.
 - **`MaxOutputTokens`** and **`Thinking`**: per-request settings.
 - **`Metadata`**: passed through untouched.
 
@@ -89,7 +120,7 @@ Treat `req` as read-only.
 5. **Indices.** `Index` is the position of the content block in the assistant message you are producing. Each block
    gets `*Stream…Delta` events (or `*StreamToolCallStart` + `*StreamToolCallArgsDelta`) and is closed by
    `*StreamBlockEnd`. Blocks may interleave. Every block must be closed before `*StreamDone`, except on
-   `max_tokens`. The engine builds the `AssistantMessage` itself, so you never construct one. Breaking these rules
+   `length` (`max_tokens` in the old vocabulary). The engine builds the `AssistantMessage` itself, so you never construct one. Breaking these rules
    ends the turn with a "provider protocol violation" error.
 6. **Tool arguments** are streamed as raw JSON text fragments. The engine parses the concatenation at `BlockEnd`. If
    the result is not a JSON object, the call gets `ArgsError` and the model is told its arguments were invalid. You
@@ -114,12 +145,12 @@ StreamToolCallArgsDelta{Index:2, Delta:`th.go"}`}
 StreamBlockEnd{Index:2}
 StreamBlockEnd{Index:3}
 StreamUsage{Usage:{InputTokens:1834, OutputTokens:96, CacheReadTokens:1500}}
-StreamDone{StopReason:"tool_use"}
+StreamDone{StopReason:"toolUse"}
 // channel closed
 ```
 
 The engine turns this into an `AssistantMessage` with content
-`[thinking, text, tool_call(read math.go), tool_call(read math_test.go)]` and `stopReason: "tool_use"`.
+`[thinking, text, toolCall(read math.go), toolCall(read math_test.go)]` and `stopReason: "toolUse"`.
 
 ### Registering providers for binaries
 
@@ -136,13 +167,49 @@ func init() {
 ```
 
 A binary enables it with a blank import (`import _ ".../providers/anthropic"`), then calls
-`contract.OpenProvider("anthropic", "claude-sonnet-5-5")`. The RPC `set_model` command resolves `provider/model`
-through the same registry. Registering a name twice panics.
+`contract.OpenProvider("anthropic", "claude-sonnet-5-5")`. The RPC `set_model` command (`provider` and `modelId`)
+resolves the model through the same registry. Registering a name twice panics.
 
 ### Testing a provider
 
 `larptest.MockProvider` (CORE-008) is the reference implementation of these rules. Its tests show the exact
 behaviour the engine expects.
+
+## System prompt and tools
+
+The system prompt and the tool set are **system messages in the transcript** (contract 2.0, D-054), as in pi:
+
+- The **leading system message** declares the prompt as named `Sections` (conventionally `base`, `tools`,
+  `agents:<path>`, `env`, `ext:<name>`) and the tools as `ToolsAdded`. `Content` (instruction text) is empty unless a
+  caller sets it.
+- When the prompt or the tools change, the engine **appends** one system message with the patch instead of rewriting
+  the start of the request: a `Sections` entry replaces the section of that name (a `Remove` entry, JSON `null`,
+  deletes it); `ToolsAdded` declares tools (a definition under an existing name replaces the earlier one);
+  `ToolsRemoved` retires them. Nothing is appended when nothing changed, so **the earlier part of every request stays
+  byte-identical** and a provider's prompt cache survives. The patch is written to the session, but it is not a message
+  event.
+- Replaying every system message in order gives what the model has now: `contract.CurrentSystemMessage(msgs)`,
+  `contract.CurrentTools(msgs)`, `req.SystemPrompt()`, `req.Tools()`.
+
+JSON follows pi's `SystemMessage`: `{"role":"system","content":…,"sections":{"name":"text"|null,…},"toolsAdded":[…],
+"toolsRemoved":[{"name":…}],"timestamp":…}`. A tool is `{"name","description","parameters"}`. The `sections` object is
+**ordered**; use `contract`'s codec, not a map. Larp extras: `sectionCacheHints` (name to `CacheHint`) and `cacheHint`
+on the message, and `cacheHint` on a tool.
+
+**Writing a provider.** Decide whether your API accepts system messages in the middle of a conversation:
+
+- **It does** (or has a native way to add and remove tools): send the leading message's prompt and tools as your API's
+  system prompt and tools, and carry each later system message at its position. `msg.UpdateText()` is a ready framing
+  for the prompt part ("Updated system prompt section "env": …"). Anthropic, for example, takes `tool_addition` and
+  `tool_removal` blocks.
+- **It does not**: call `contract.CollapseSystemMessages(req.Messages)`. The replayed system message leads, and every
+  later one is dropped, so you send one system prompt and one tool list. The cost is that any change to the prompt or
+  tools invalidates the cached prefix.
+- Either way, a provider whose API takes the prompt outside the message list can use
+  `contract.WithoutInitialSystemMessage`, `req.SystemPrompt()` and `req.Tools()`.
+
+**Cache hints.** A hint on a section (`Section.Cache`), on a tool (`ToolSpec.Cache`) or on the message asks for a
+breakpoint after that item. The leading message is the stable prefix; patches come after it.
 
 ## Tools
 
@@ -195,38 +262,93 @@ In `Setup` an extension can:
 - subscribe to events (`OnEvent`)
 - register `BeforeToolCall` (block, or modify arguments), `AfterToolCall` (override the result) and
   `TransformContext` (rewrite the provider request) hooks
-- contribute system-prompt parts (`SystemPrompt`)
+- register the decision layer's hooks: `PrepareRequest`, `FinishTurn`, `BeforeCompact`, `SessionEnd` (see
+  [extensions.md](extensions.md))
+- contribute system-prompt sections (`SystemPrompt`; names should start with `ext:`)
 
-**For the caching workstream:** `TransformContext` receives a deep copy of the whole `Request` (system parts,
-messages, tools), so you can set `Cache` hints anywhere. Your changes reach the provider but never touch agent state
+**For the caching workstream:** `TransformContext` receives a deep copy of the whole `Request` (messages, including the system
+messages with their sections and tools), so you can set `Cache` hints anywhere. Your changes reach the provider but never touch agent state
 or the session file. Extension `TransformContext` hooks run first, in registration order, each on a fresh copy;
 `agent.Options.TransformContext` (a single hook with the same signature) runs last.
 
 Pass extensions in `agent.Options.Extensions` (or `TaskOptions.Extensions`, `rpc.Options.Extensions`). `Setup` runs
 in order inside `agent.New`; an error fails `New`. A hook that errors or panics fails safe and emits an `error` event
 with `source: "hook"` that names the extension: a failing `BeforeToolCall` blocks the call, a failing
-`AfterToolCall` keeps the result, a failing `TransformContext` is skipped. Arguments changed with `ModifyArgs` are
+`AfterToolCall` keeps the result, a failing `TransformContext`, `PrepareRequest`, `FinishTurn` or `BeforeCompact` is skipped
+(a failing `SessionEnd` is only logged). Arguments changed with `ModifyArgs` are
 validated against the tool's schema again; invalid ones block the call. Hooks receive the run's context, so they see
 aborts. `AfterToolCall` hooks of parallel tool calls can run at the same time. See [extensions.md](extensions.md)
 for a guide.
 
 ## Sessions
 
-A session is one JSONL file. Line 1 is a `SessionHeader` (`"type":"session","version":1`), and every following line
-is a `SessionEntry`:
+A session is one JSONL file in **pi's session format, v3** (contract 2.0, D-053). Line 1 is a `SessionHeader`:
+`{"type":"session","version":3,"id":…,"timestamp":"<ISO 8601>","cwd":…,"parentSession":…}`. Every later line is a
+`SessionEntry` with `{type, id, parentId, timestamp}` (the timestamp is an ISO 8601 string in UTC; a number of
+milliseconds is also read). Files of any other version, including pi's older v1 and v2 and larp's former v1, are refused
+with an error; nothing converts them.
 
 | Entry `type` | Purpose |
 |---|---|
-| `message` | A conversation message |
-| `model_change` | Switched provider/model |
-| `compaction` | The in-context view was compacted from here on (history stays on disk) |
-| `branch` | Continued from an earlier entry. The tree branches here. |
-| `metadata` | Session property (`name`, labels) |
-| `custom` | Extension data. Ignored by core. |
+| `message` | A conversation message, or a system message (the declared prompt and tools, and later patches) |
+| `model_change` | Switched model: `{provider, modelId}` |
+| `thinking_level_change` | Changed the reasoning level: `{thinkingLevel}` |
+| `usage` | Token usage that belongs to no message: `{kind, provider, model, usage, note?}` |
+| `compaction` | The in-context view was compacted from here on (history stays on disk): `{summary, firstKeptEntryId, tokensBefore, details?, usage?, fromHook?, systemMessage?}` |
+| `branch_summary` | A branch the conversation came back from: `{fromId, summary, details?, usage?, fromHook?}` |
+| `custom` | Extension state, not in the context: `{customType, data?}` |
+| `custom_message` | A message an extension injected, in the context: `{customType, content, details?, display}` |
+| `context_edit` | Changes what the model sees of an earlier entry: `{targetId, replacement}` (`null` leaves it out) |
+| `label` | Sets or clears a label on an entry: `{targetId, label}` |
+| `session_info` | Session properties, such as `{name}` |
+| `branch` | **larp only.** Continued from an earlier entry; the tree branches here. Pi ignores it. |
+
+Larp extras on pi's entries are optional: `compaction.tokensAfter` and `compaction.compactor`, and a message's `id` and
+`cacheHint`. A message read from pi has no `id`; the session gives it its entry's. Unknown entry types are preserved
+verbatim, so newer files survive older readers (and pi's entries larp does not model are not lost).
 
 Entries link through `parentId` into a tree. The leaf is the last entry appended. Branching appends a `branch` entry
-whose parent is the branch point. Forking copies the path to an entry into a new file. Entry types this version
-doesn't know are preserved verbatim, so newer files survive older readers.
+whose parent is the branch point. Forking copies the path to an entry into a new file and sets the new header's
+`parentSession` (the parent's file path).
+
+**The in-context view.** `Session.Context` (a `SessionContext`: messages, model, thinking level; `BuildContext` is the
+same without the level) follows the leaf path. Without a compaction it is every `message`,
+`custom_message` and `branch_summary` entry, in order. With one it is, as in pi: the system message the compaction
+entry snapshots (`systemMessage`, the prompt and tools replayed up to the compaction), then the summary, then the
+messages from `firstKeptEntryId` on (the system messages in that range are dropped, because the snapshot holds them),
+then everything after the compaction. `context_edit` entries are applied on top: the latest edit of an entry replaces
+its content, or, with a `null` replacement, leaves the entry out; an edit never touches the compaction entry, and a
+replacement the message's role cannot carry (an image in an assistant message) is ignored. An edit that removes or
+rewrites an assistant message that has tool calls must do the same to their results, or the context is inconsistent.
+The model is the later of the last `model_change` and the last assistant message on the path, and the thinking level
+is the last `thinking_level_change` (`off` if none); an agent resumed from a session starts with both.
+
+### Compatibility with pi, and known gaps
+
+The pi-shaped goal (D-053) is that pi can open larp's sessions and larp can open pi's. What backs each direction:
+
+- **larp reads pi's v3 files.** `core/session/testdata/pi/session_v3.jsonl` is a session shaped as pi writes one, and
+  `TestLoadsPiShapedSession` checks the entries, the projected context (compaction snapshot, context edit, string
+  content, custom and branch-summary messages, pi's messages getting their entry's id), the model, the thinking level
+  and the listing. Appending to a pi session leaves pi's lines byte-for-byte as they were.
+- **pi reads larp's files.** `scripts/pi-compat/check.mjs` opens a file with pi's own `SessionManager`, and
+  `TestPiOpensLarpSessions` (build tag `picompat`) compares pi's reading of larp-written sessions, with every entry
+  type and every larp extra, with larp's. CI runs it against the pinned pi commit (job `pi-compat`). **It has not been
+  run yet** (it needs the CI job, or a local pi checkout: see `scripts/pi-compat/README.md`), so until it has, treat
+  larp's extras (`id`, `origin`, `cacheHint`, `sectionCacheHints`, `compaction.tokensAfter`/`compactor`, the `branch`
+  entry) as expected to be ignored by pi, not as verified.
+
+Known gaps:
+
+| Gap | Consequence |
+|---|---|
+| Pi v1 and v2 session files, and larp's former v1, are refused | Nothing converts them. Open them with a build of pi that migrates, then use the v3 file. |
+| larp does not model every pi field: assistant `diagnostics`, `rawStopReason`, `endTurn`, `deferred`; tool-result `usage` and `nestedCalls`; model `baseUrl`, `headers`, `compat`, `thinkingLevelMap`, cost tiers | Read and ignored. larp only ever appends to a file, so pi's lines are never rewritten, but a message copied through larp (for example into a fork's in-memory context) loses them. |
+| larp's `branch` entry and the larp extras above are unknown to pi | Pi should skip an unknown entry type and unknown fields; this is what `pi-compat` checks. |
+| Compaction that keeps or drops individual messages (the decision-model plan, CORE-070) has no pi entry | It is stored as a pi `compaction` entry plus `context_edit` entries where that fits, so pi reconstructs an equivalent view; where it does not fit, pi may rebuild a different one. |
+| A context edit of a compaction entry is ignored | Pi would drop the summary and the system snapshot for a `null` replacement. |
+| Events (`message_update`) and the RPC event lines differ from pi's (D-055) | Pi's own RPC clients do not fully work against `larp-rpc`. |
+| The `api` of an assistant message is set from the model (`ModelInfo.API`); a provider that leaves it empty makes pi treat the model as different when replaying thinking blocks | Set `API` in every provider. |
 
 ## Compaction
 
@@ -237,15 +359,39 @@ type Compactor interface {
 }
 ```
 
-The engine calls the compactor when the context nears the model's window (or on overflow, or on request). The result
-replaces `Messages[:KeepFromIndex]` with `Summary` **in the in-context view only**. `KeepFromIndex` must be in
-`1..len(Messages)-1`; the engine moves it back if the kept part would start with a tool result. Returning `(nil, nil)`
-skips compaction (the engine emits a non-fatal `compaction_skipped` error). An error, a panic or an unusable result
-leaves the context unchanged. Configure it with `agent.Options.Compactor` and `agent.Options.Compaction` (nil means
-`compaction.Digest` with `compaction.DefaultSettings`); `Agent.Compact` and the RPC `compact` command run it on
-request. `compaction.Summary` asks the model instead and falls back to the digest; a compactor reports such a
-fallback in `CompactionResult.Warning` and its model usage in `CompactionResult.Usage` (emitted as `usage` with
-`purpose: "compaction"`).
+The engine calls the compactor when the context nears the model's window (or on overflow, or on request). The
+compactor returns a **plan** (D-060): one `Disposition` per message of `CompactionInput.Messages` (the conversation,
+not the system messages) and one summary per run:
+
+| Disposition | Effect |
+|---|---|
+| `keep` | The message stays as it is. |
+| `summarize` | The message goes into a summary. Each maximal run of `summarize` becomes **one** summary message at the place of the run's first message (`CompactionResult.Summaries`, in order). |
+| `drop` | The message disappears. |
+
+The plan changes the in-context view only; the session keeps the whole history. Before applying it the engine
+**repairs** the plan, and only ever by keeping more (`compaction.Resolve`): a tool call and its results share one
+disposition (the least destructive of them: keep, then summarize, then drop); the last message, with its tool call or
+results, is kept; messages with `pinned: true` (a larp extra on user, assistant and tool-result messages) are kept; a
+summary left by an earlier compaction can only be dropped with a leading summary that replaces it. When a repair
+splits a summarized run, its summary stays with the first part and the rest is kept; when it joins runs, their
+summaries are joined. A plan that cannot be repaired (the wrong length, an unknown disposition, the wrong number of
+summaries, an empty summary, or nothing to change) is replaced by the digest compactor's plan, with a
+`compaction_fallback` warning. Returning `(nil, nil)` skips compaction (a non-fatal `compaction_skipped` error). An
+error, a panic or no usable plan leaves the context unchanged. `contract.PrefixPlan(n, keepFrom, summary)` builds the plan
+of a compactor that summarizes the first messages and keeps the rest, which is what `compaction.Digest` and
+`compaction.Summary` do.
+
+**In the session** the plan is written as pi does: one `compaction` entry for the **leading cut** (the messages before the
+first kept one, when they hold a summary), then a `context_edit` entry for every other message that is dropped
+(`replacement: null`) or summarized (the first message of a run is replaced by the summary, the rest of the run is left
+out). A `context_edit` with a `summary` (a larp extra; pi shows its `content` instead) projects as a compaction summary
+message in the target's place, so a resume rebuilds exactly the context the agent had. Configure it with
+`agent.Options.Compactor` and `agent.Options.Compaction` (nil means `compaction.Digest` with
+`compaction.DefaultSettings`); `Agent.Compact` and the RPC `compact` command run it on request. `compaction.Summary` asks
+the model instead and falls back to the digest; a compactor reports such a fallback in `CompactionResult.Warning` and its
+model usage in `CompactionResult.Usage` (emitted as `usage` with `purpose: "compaction"`). The decision-model compactor
+(D0/D2) is a `Compactor` that returns richer plans; it comes after this contract.
 
 ## Headless API (benchmarking)
 
@@ -284,7 +430,8 @@ these docs).
 | `Usage`, `Cost` | message.go | Token usage and USD cost |
 | `Provider`, `ProviderFactory` | provider.go | The model interface and its registry factory |
 | `ModelInfo`, `ModelPricing` | provider.go | Model metadata and per-million-token prices |
-| `Request`, `SystemPart`, `ToolSpec`, `ThinkingLevel` | provider.go | One provider call |
+| `Request`, `ToolSpec`, `ThinkingLevel` | provider.go | One provider call (the prompt and tools are system messages in `Messages`), a tool declaration, a reasoning level |
+| `SystemMessage`, `Section`, `ToolReference` | system.go | Pi's system message: declares or patches the prompt sections and the tools |
 | `ProviderEvent` | provider.go | Stream event union |
 | `StreamStart`, `StreamTextDelta`, `StreamThinkingDelta`, `StreamToolCallStart`, `StreamToolCallArgsDelta`, `StreamBlockEnd`, `StreamUsage`, `StreamRetry`, `StreamDone`, `StreamError` | provider.go | Stream event variants |
 | `UsagePatch` | provider.go | Partial usage in `StreamUsage` |
@@ -303,13 +450,21 @@ these docs).
 | `BeforeToolCallHook`, `BeforeDecision` | extension.go | Block or modify a tool call |
 | `AfterToolCallHook`, `ResultOverride` | extension.go | Override a tool result |
 | `TransformContextHook`, `TurnInfo` | extension.go | Rewrite a provider request |
+| `PrepareRequestHook`, `RequestState` | extension.go | Change the model, thinking level, tools and messages of the next request |
+| `FinishTurnHook`, `TurnOutcome`, `TurnDecision` | extension.go | Continue, end or switch model after a turn |
+| `BeforeCompactHook`, `CompactionPrep` | extension.go | Adjust or cancel a compaction |
+| `SessionEndHook`, `SessionEndInfo` | extension.go | Run when an agent closes |
+| `ToolExposure` | provider.go | `active` or `deferred` tools |
 | `PromptContributor`, `PromptContext` | extension.go | Contribute system-prompt parts |
 | `ToolCallInfo` | extension.go | Tool call identity passed to hooks |
-| `Compactor`, `CompactionInput`, `CompactionResult`, `CompactionReason` | compaction.go | Context compaction |
+| `Compactor`, `CompactionInput`, `CompactionResult`, `CompactionReason`, `Disposition` | compaction.go | Context compaction (a per-message plan) |
 | `Session`, `SessionStore`, `SessionHeader`, `SessionSummary` | session.go | Sessions |
+| `EntryTime` | session.go | A time stored as Unix milliseconds and written as an ISO 8601 string |
+| `SessionContext` | session.go | The messages, model and thinking level a session yields at its leaf |
 | `SessionEntry`, `EntryBase` | session.go | Entry union and shared fields |
-| `MessageEntry`, `ModelChangeEntry`, `CompactionEntry`, `BranchEntry`, `MetadataEntry`, `CustomEntry`, `UnknownEntry` | session.go | Entry variants |
+| `MessageEntry`, `ModelChangeEntry`, `ThinkingLevelChangeEntry`, `UsageEntry`, `CompactionEntry`, `BranchSummaryEntry`, `CustomEntry`, `CustomMessageEntry`, `ContextEditEntry`, `LabelEntry`, `SessionInfoEntry`, `BranchEntry`, `UnknownEntry` | session.go | Entry variants |
+| `ContextEditReplacement` | session.go | The content a `context_edit` puts in an entry's place |
 | `ModelRef`, `CreateOptions`, `ListFilter` | session.go | Session helpers |
 | `TaskOptions`, `TaskResult` | headless.go | `headless.RunTask` input and output |
-| `RPCCommand`, `RPCError`, `RPCReady`, `RPCResponse`, `RPCEventLine`, `RPCOutLine` | rpc.go | RPC protocol lines |
+| `RPCCommand`, `RPCReady`, `RPCResponse`, `RPCEventLine`, `RPCOutLine` | rpc.go | RPC protocol lines (pi's command and response shape; events are written bare) |
 | `AgentState` | rpc.go | Agent snapshot (`get_state`) |

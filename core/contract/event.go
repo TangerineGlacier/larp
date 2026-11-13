@@ -70,8 +70,10 @@ type EndReason string
 const (
 	EndCompleted EndReason = "completed"
 	EndMaxTurns  EndReason = "max_turns"
-	EndAborted   EndReason = "aborted"
-	EndError     EndReason = "error"
+	// EndHook means a FinishTurn hook ended the run.
+	EndHook    EndReason = "hook"
+	EndAborted EndReason = "aborted"
+	EndError   EndReason = "error"
 )
 
 // ErrorSource says which part of the system an ErrorEvent came from.

@@ -2,7 +2,7 @@
 
 Changes to the teammate-facing contracts of the core engine: the `contract` package, the event semantics in
 [`docs/events.md`](docs/events.md), the RPC protocol in [`docs/rpc.md`](docs/rpc.md), and the session file format.
-`contract.ContractVersion` matches the latest entry. It is sent in every `agent_start` event and in the RPC `ready`
+`contract.ContractVersion` matches the latest entry (`2.0.0`). It is sent in every `agent_start` event and in the RPC `ready`
 line.
 
 ## Policy (summary of SPRINT_PLAN §4)
@@ -15,6 +15,58 @@ line.
 
 No breaking changes in the last two days of a sprint, and none after `1.0.0-rc.1` without every teammate's
 agreement. Every change under `core/contract/` needs an entry here.
+
+## 2.0.0 (pi parity; release candidate `core/v1.0.0-rc.1` once tagged)
+
+A breaking release, approved offline by the teammates (D-056): there was no deprecation window, because the message, session and RPC shapes cannot
+coexist with the old ones. The goal is PLAN.md's pi-shaped core: messages, sessions and the RPC commands follow pi at commit `ab74d4624` (D-053, D-055), with larp's own data kept as optional extras.
+The events stay larp's flat stream (D-003). The Go identifiers kept their spelling wherever the meaning did not change, so most Go code compiles unchanged; what changes is the JSON
+(and so the fixtures, goldens and any client that reads it). Larp v1 session files are refused (no converter, D-053).
+
+### Migration table
+
+| Area | Before (1.0.0) | Now (2.0.0) | Ticket |
+|---|---|---|---|
+| Tool call block | `{"type":"tool_call","args":…}` | `{"type":"toolCall","arguments":…}`; Go `ToolCallBlock.Args` unchanged | CORE-058 |
+| Tool result role | `"tool_result"` | `"toolResult"` | CORE-058 |
+| Stop reasons | `end_turn`, `tool_use`, `max_tokens` | `stop`, `toolUse`, `length` (and `aborted`, `error`; pi's `pending`/`deferred` decode) | CORE-058 |
+| Usage | `input_tokens`, `output_tokens`, … and a `TotalTokens()` method | `input`, `output`, `cacheRead`, `cacheWrite`, `totalTokens` (a field; the method is `SumTokens`), `cost` always written; an all-zero usage reads as nil | CORE-058 |
+| Thinking block | `signature` | `thinkingSignature`; `redacted` kept | CORE-058 |
+| System prompt | `Request.System []SystemPart` beside the messages; `Options.System` | **System messages in the transcript** (`SystemMessage{content, sections, toolsAdded, toolsRemoved}`); `Request.SystemPrompt()` and `Request.Tools()` replay them; `Request.System` and `Request.Tools` are gone; `ToolSpec` JSON key `inputSchema` → `parameters` | CORE-060 |
+| `Agent.Messages()` | the whole transcript | the conversation only (system messages are in the session and in every request) | CORE-060 |
+| Model | `ModelInfo{ID, Provider, …}`, `pricing`, `supportsImages`, … | pi's `Model` JSON (`name`, `api`, `input`, `cost`, `reasoning`, `contextWindow`, `maxTokens`); new `ModelInfo.API`, copied to `AssistantMessage.API` | CORE-061 |
+| Compaction summary message | a `UserMessage` with `origin: "compaction_summary"` | `CompactionSummaryMessage` (role `compactionSummary`); `OriginCompactionSummary` is gone; also `BranchSummaryMessage`, `BashExecutionMessage`, `CustomMessage`; a provider only sees user, assistant, toolResult and system messages (`LLMMessage`) | CORE-062 |
+| Session file | larp format v1 (`metadata` entries) | **pi v3**: header `{type, version: 3, id, timestamp, cwd, parentSession}`, entries `message`, `model_change`, `thinking_level_change`, `usage`, `compaction`, `branch_summary`, `custom`, `custom_message`, `context_edit`, `label`, `session_info`; larp's `branch` stays; `metadata` → `session_info`/`label`; timestamps are ISO 8601 in the file (`EntryTime` in Go); v1/v2 refused | CORE-063 |
+| Session context | `BuildContext()` | `Context()` (adds the thinking level); `context_edit`, `compaction` and the model and level on the path are applied as pi does; a fork sets `parentSession` to the parent's file path | CORE-064 |
+| RPC command fields | `content`, `model: "provider/model"`, `sessionId`, `resume_session` | `message`/`images`/`streamingBehavior`, `provider` + `modelId`, `sessionPath`, `switch_session`; `id` optional | CORE-066 |
+| RPC response | `{id, command, ok, data, error: {code, message}}` | `{id?, command, success, data?, error?: string, code?}`; a parse error is `command: "parse"` | CORE-066 |
+| RPC event lines | `{"type":"event","event":{…}}` | the bare event: `{"type":"agent_start",…}` | CORE-066 |
+| RPC `fork` | forks at an entry, answers `{sessionId}` | pi's: forks **before** a user message, answers `{text, cancelled}` (+ `sessionId`); `prompt` answers `{disposition}` (+ `runId`) | CORE-066 |
+| RPC `get_state` | `{running, model, …}` | pi's `RpcSessionState` (`isStreaming`, `thinkingLevel`, `sessionFile`, `steeringMode`, …) with larp's extras | CORE-066/067/068 |
+| Queue modes | all queued messages are delivered at once | pi's default: **one at a time** (`all` is a setting) | CORE-068 |
+| Compaction result | `{Summary, KeepFromIndex}` | `{Plan []Disposition, Summaries}`: a per-message plan; `contract.PrefixPlan` is the old behaviour; `CompactionInput.Instructions` is new | CORE-070 |
+| Extensions | 4 hooks | + `PrepareRequest`, `FinishTurn`, `BeforeCompact`, `SessionEnd`; `ToolSpec.Exposure`; the run end reason `hook`; `ExtensionAPI` has four more methods | CORE-069 |
+| Module path | `github.com/sreevatsansridhar/larp/core` (placeholder) | `github.com/TangerineGlacier/larp/core` (D-067); replace the prefix in every import | CORE-072 |
+| Routed requests | a `PrepareRequest` route was not recorded | a `model_change` entry before each request whose model differs from the session's (the route and the return); a session resumes on its last request's model (D-065) | review fix |
+| Hidden tools | an active tool a `PrepareRequest` hook dropped was declared again every turn | it stays out until a hook adds it back; `RequestState.ActiveTools` starts without it (D-062 amendment) | review fix |
+| Compaction tail | `Resolve` kept the last message | it keeps from the last message sent to the provider (`compaction.Sendable`), so an overflow retry keeps its request (D-060 amendment) | review fix |
+
+### Additions (no migration needed)
+
+- **RPC:** `get_available_models`, `cycle_model`, `set_thinking_level`, `cycle_thinking_level`, `get_available_thinking_levels`, `get_session_stats`, `clone`, `get_fork_messages`,
+  `get_entries`, `get_tree`, `get_last_assistant_text`, `set_session_name`, `get_commands`, `clear_queue`, `set_steering_mode`, `set_follow_up_mode`, `set_auto_compaction`,
+  `set_auto_retry`, `abort_retry`, `bash`, `abort_bash`; `compact{customInstructions}`; `new_session{parentSession}`. Not added: `export_html`, `extension_ui_request` (D3).
+- **Engine:** `Agent.SetThinking`, `ContextUsage`, `ClearQueue`, `SetSteeringMode`/`SetFollowUpMode`, `SetAutoCompaction`, `SetAutoRetry`/`AbortRetry` (through `contract.RetryController`),
+  `AddBash`, `CompactWith`; `builtin.RunUserBash`; `Options.SteeringMode`/`FollowUpMode`/`SessionEndTimeout`; `contract.ThinkingLevel` gained `minimal`, `xhigh`, `max`
+  (with `SupportedThinkingLevels` and `ClampThinkingLevel`).
+- **Messages:** `pinned` on user, assistant and tool-result messages (compaction keeps them).
+- **Behaviour you may notice:** the contract's `ready` line and every `agent_start` carry `2.0.0`; the engine appends a system patch when the prompt or tools change; steering and follow-up
+  messages are delivered one per turn boundary unless the mode is `all`; a context compacted with a plan survives a resume exactly.
+
+### Known gaps
+
+- Pi cannot be run in this environment, so "pi opens larp's sessions" is covered by a pinned CI job (`pi-compat`, CORE-065) that has not run yet; the reverse direction is tested against a fixture written from pi's types.
+- `ModelInfo` has no per-model thinking-level map (so `xhigh`/`max` clamp to `high`), no scoped model cycling and no catalog until CORE-082; `get_commands` is empty until CORE-086.
 
 ## 1.0.0 (release candidate `core/v1.0.0-rc.1`, 2026-10-23)
 

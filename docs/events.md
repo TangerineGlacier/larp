@@ -83,12 +83,12 @@ message_start(assistant)
   tool_call_start(call_a)  tool_call_start(call_b)
   tool_call_args_delta(call_a)  tool_call_args_delta(call_b)  tool_call_args_delta(call_a)
   tool_call_end(call_a)  tool_call_end(call_b)
-message_end(assistant, stopReason=tool_use)
+message_end(assistant, stopReason=toolUse)
 usage
 tool_execution_start(call_a)  tool_execution_start(call_b)
 tool_execution_end(call_b)    tool_execution_end(call_a)       ← completion order
-message_start/end(tool_result call_a)
-message_start/end(tool_result call_b)                          ← call order
+message_start/end(toolResult call_a)
+message_start/end(toolResult call_b)                          ← call order
 turn_end(1)
 ```
 
@@ -123,19 +123,25 @@ Go type: `contract.AgentStart`
   "seq": 1,
   "ts": 1792000000007,
   "runId": "run_text",
-  "contractVersion": "1.0.0",
+  "contractVersion": "2.0.0",
   "model": {
     "id": "mock-1",
+    "name": "Mock Model",
+    "api": "mock",
     "provider": "mock",
-    "displayName": "Mock Model",
+    "input": [
+      "text",
+      "image"
+    ],
+    "cost": {
+      "input": 3,
+      "output": 15,
+      "cacheRead": 0,
+      "cacheWrite": 0
+    },
+    "reasoning": true,
     "contextWindow": 200000,
-    "maxOutputTokens": 8192,
-    "supportsImages": true,
-    "supportsThinking": true,
-    "pricing": {
-      "inputPerMTok": 3,
-      "outputPerMTok": 15
-    }
+    "maxTokens": 8192
   }
 }
 ```
@@ -206,8 +212,23 @@ Assistant (empty while streaming):
     "id": "msg_a1",
     "timestamp": 1792000000002,
     "content": [],
+    "api": "mock",
     "provider": "mock",
     "model": "mock-1",
+    "usage": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "totalTokens": 0,
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+      }
+    },
     "stopReason": ""
   }
 }
@@ -358,15 +379,24 @@ Assistant with two parallel tool calls:
         "text": "Hi there, friend!"
       }
     ],
+    "api": "mock",
     "provider": "mock",
     "model": "mock-1",
-    "stopReason": "end_turn",
     "usage": {
-      "inputTokens": 12,
-      "outputTokens": 4,
-      "cacheReadTokens": 0,
-      "cacheWriteTokens": 0
-    }
+      "input": 12,
+      "output": 4,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "totalTokens": 16,
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+      }
+    },
+    "stopReason": "stop"
   }
 }
 ```
@@ -380,7 +410,7 @@ Tool result:
   "ts": 1792000000154,
   "runId": "run_par",
   "message": {
-    "role": "tool_result",
+    "role": "toolResult",
     "id": "msg_t1",
     "timestamp": 1792000000003,
     "toolCallId": "call_a",
@@ -393,10 +423,10 @@ Tool result:
     ],
     "isError": false,
     "details": {
-      "path": "a.go",
-      "totalLines": 3,
-      "startLine": 1,
       "endLine": 3,
+      "path": "a.go",
+      "startLine": 1,
+      "totalLines": 3,
       "truncated": false
     }
   }
@@ -424,16 +454,32 @@ Go type: `contract.UsageReport`
   "runId": "run_text",
   "turn": 1,
   "usage": {
-    "inputTokens": 12,
-    "outputTokens": 4,
-    "cacheReadTokens": 0,
-    "cacheWriteTokens": 0
+    "input": 12,
+    "output": 4,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "totalTokens": 16,
+    "cost": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "total": 0
+    }
   },
   "cumulative": {
-    "inputTokens": 12,
-    "outputTokens": 4,
-    "cacheReadTokens": 0,
-    "cacheWriteTokens": 0
+    "input": 12,
+    "output": 4,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "totalTokens": 16,
+    "cost": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "total": 0
+    }
   }
 }
 ```
@@ -520,10 +566,10 @@ Go type: `contract.ToolExecutionEnd`
       }
     ],
     "details": {
-      "path": "b.go",
-      "totalLines": 3,
-      "startLine": 1,
       "endLine": 3,
+      "path": "b.go",
+      "startLine": 1,
+      "totalLines": 3,
       "truncated": false
     },
     "isError": false
@@ -560,15 +606,24 @@ Go type: `contract.TurnEnd`
         "text": "Hi there, friend!"
       }
     ],
+    "api": "mock",
     "provider": "mock",
     "model": "mock-1",
-    "stopReason": "end_turn",
     "usage": {
-      "inputTokens": 12,
-      "outputTokens": 4,
-      "cacheReadTokens": 0,
-      "cacheWriteTokens": 0
-    }
+      "input": 12,
+      "output": 4,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "totalTokens": 16,
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+      }
+    },
+    "stopReason": "stop"
   },
   "toolResults": []
 }
@@ -706,7 +761,7 @@ Go type: `contract.AgentEnd`
 
 | Field | Meaning |
 |---|---|
-| `reason` | `completed`, `max_turns`, `aborted`, or `error` |
+| `reason` | `completed`, `max_turns`, `hook` (a `FinishTurn` hook ended the run), `aborted`, or `error` |
 | `turns` | Turns that ran |
 | `usage` | Cumulative usage of the run |
 | `finalMessage` | Last assistant message, if any |
@@ -720,10 +775,18 @@ Go type: `contract.AgentEnd`
   "reason": "completed",
   "turns": 1,
   "usage": {
-    "inputTokens": 12,
-    "outputTokens": 4,
-    "cacheReadTokens": 0,
-    "cacheWriteTokens": 0
+    "input": 12,
+    "output": 4,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "totalTokens": 16,
+    "cost": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "total": 0
+    }
   },
   "finalMessage": {
     "role": "assistant",
@@ -735,15 +798,24 @@ Go type: `contract.AgentEnd`
         "text": "Hi there, friend!"
       }
     ],
+    "api": "mock",
     "provider": "mock",
     "model": "mock-1",
-    "stopReason": "end_turn",
     "usage": {
-      "inputTokens": 12,
-      "outputTokens": 4,
-      "cacheReadTokens": 0,
-      "cacheWriteTokens": 0
-    }
+      "input": 12,
+      "output": 4,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "totalTokens": 16,
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 0
+      }
+    },
+    "stopReason": "stop"
   }
 }
 ```

@@ -3,8 +3,10 @@
   "id": "m_04",
   "timestamp": 1792000002000,
   "content": [],
+  "api": "mock",
   "provider": "mock",
   "model": "mock-1",
+  "usage": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0, "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0}},
   "stopReason": "error",
   "errorMessage": "overloaded: try again later"
 }
