@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 // procTree tracks a command's process group so the whole tree can be killed.
@@ -60,6 +60,9 @@ func (t *procTree) reap(grace time.Duration) {
 }
 
 func (t *procTree) release() {}
+
+// wasKilled is always false on Unix: a process killed by a signal already has exit code -1.
+func (t *procTree) wasKilled() bool { return false }
 
 // waitGroupGone polls until no live process is left in the group or d elapses.
 func waitGroupGone(pgid int, d time.Duration) bool {

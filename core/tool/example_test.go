@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
-	"github.com/sreevatsansridhar/larp/core/tool"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/tool"
 )
 
 // A typed tool: arguments are validated against the schema, then decoded into P.

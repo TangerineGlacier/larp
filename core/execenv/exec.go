@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 // Tunables, variables so tests can shorten them.
@@ -102,6 +102,9 @@ func (l *Local) Exec(ctx context.Context, spec contract.ExecSpec, opts contract.
 	if cmd.ProcessState != nil {
 		res.ExitCode = cmd.ProcessState.ExitCode()
 		res.Signal = signalName(cmd.ProcessState)
+	}
+	if tree.wasKilled() {
+		res.ExitCode = -1
 	}
 	if cancelled {
 		if ctx.Err() != nil {

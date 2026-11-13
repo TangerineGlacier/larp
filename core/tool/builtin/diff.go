@@ -5,7 +5,7 @@ import (
 
 	udiff "github.com/aymanbagabas/go-udiff"
 
-	"github.com/sreevatsansridhar/larp/core/tool"
+	"github.com/TangerineGlacier/larp/core/tool"
 )
 
 // maxDiffBytes caps the diff kept in Details so a huge rewrite cannot bloat the event stream.

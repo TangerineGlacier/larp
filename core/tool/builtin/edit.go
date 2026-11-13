@@ -7,18 +7,19 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
-	"github.com/sreevatsansridhar/larp/core/execenv"
-	"github.com/sreevatsansridhar/larp/core/internal/textedit"
-	"github.com/sreevatsansridhar/larp/core/tool"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/execenv"
+	"github.com/TangerineGlacier/larp/core/internal/textedit"
+	"github.com/TangerineGlacier/larp/core/tool"
 )
 
 // editMaxBytes is the largest file the edit tool will load.
 const editMaxBytes = 10 << 20
 
-const editDescription = `Edit a file by exact text replacement.
+const editDescription = `Edit a file by text replacement.
 
-- Each edit replaces oldText with newText. oldText must match the file exactly, including indentation and whitespace, and must be unique unless replaceAll is true.
+- Each edit replaces oldText with newText. oldText should match the file exactly, including indentation and whitespace, and must be unique unless replaceAll is true.
+- If oldText differs from the file only in trailing whitespace, curly quotes, Unicode dashes, special spaces or compatibility forms (such as fullwidth letters), it is matched anyway, and the lines it touches are rewritten with plain ASCII quotes, dashes and spaces. Other lines are left byte for byte.
 - Several edits can be made to one file in a single call. Every edit is matched against the original file (not against earlier edits), edits must not overlap, and either all of them apply or none do.
 - Line endings (LF or CRLF), a byte-order mark, and the trailing newline are preserved automatically; write oldText and newText with plain \n line endings.
 - Keep oldText as short as possible while still unique. Merge nearby changes into one edit.
@@ -64,6 +65,9 @@ type EditDetails struct {
 	DiffTruncated    bool   `json:"diffTruncated,omitempty"`
 	FirstChangedLine int    `json:"firstChangedLine"`
 	Replacements     int    `json:"replacements"`
+	// FuzzyMatch is true when an edit did not match exactly and was matched as pi does (after
+	// normalizing whitespace, quotes, dashes and Unicode forms); UIs can say so.
+	FuzzyMatch bool `json:"fuzzyMatch,omitempty"`
 }
 
 // Edit returns the edit tool.
@@ -128,8 +132,11 @@ func runEdit(ctx context.Context, p editParams, tc *contract.ToolContext, opts O
 		plural = ""
 	}
 	text := fmt.Sprintf("Edited %s: %d replacement%s, first change at line %d.", t.show, res.Replacements, plural, res.FirstChangedLine)
+	if res.Fuzzy {
+		text += " The text matched after ignoring whitespace, quote, dash and Unicode-form differences, and the lines it touches were rewritten with plain characters; check the diff."
+	}
 	return tool.WithDetails(tool.Text(text), EditDetails{
-		Path: t.show, Diff: diff, DiffTruncated: cut, FirstChangedLine: res.FirstChangedLine, Replacements: res.Replacements,
+		Path: t.show, Diff: diff, DiffTruncated: cut, FirstChangedLine: res.FirstChangedLine, Replacements: res.Replacements, FuzzyMatch: res.Fuzzy,
 	}), nil
 }
 

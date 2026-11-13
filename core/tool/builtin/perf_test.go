@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sreevatsansridhar/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/larptest"
 )
 
 // writeBigFile writes about size bytes of numbered 64-byte lines and returns the line count.

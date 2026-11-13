@@ -29,3 +29,7 @@ func isZombie(pid int) bool {
 }
 
 func killPID(pid int) { _ = syscall.Kill(pid, syscall.SIGKILL) }
+
+// osPID turns a shell PID variable ("$!", "$$") into an expression that yields the
+// operating system's PID for it. On Unix they are the same.
+func osPID(v string) string { return v }

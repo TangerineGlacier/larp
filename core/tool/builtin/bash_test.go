@@ -6,15 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
-	"github.com/sreevatsansridhar/larp/core/execenv"
-	"github.com/sreevatsansridhar/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/execenv"
+	"github.com/TangerineGlacier/larp/core/larptest"
 )
 
 func needShell(t *testing.T) {
@@ -304,5 +305,53 @@ func TestBashKilledBySignal(t *testing.T) {
 	}
 	if or("", "x") != "x" || or("y", "x") != "y" {
 		t.Error("or")
+	}
+}
+
+func TestRunUserBash(t *testing.T) {
+	needShell(t)
+	te := newEnv(t)
+	ctx := context.Background()
+	res, err := RunUserBash(ctx, te.tc.Env, "echo out; echo err >&2")
+	if err != nil || res.Cancelled || res.Truncated || res.ExitCode == nil || *res.ExitCode != 0 ||
+		!strings.Contains(res.Output, "out") || !strings.Contains(res.Output, "err") || strings.Contains(res.Output, "exit code") {
+		t.Errorf("%+v %v", res, err)
+	}
+	res, _ = RunUserBash(ctx, te.tc.Env, "echo bad; exit 7")
+	if res.ExitCode == nil || *res.ExitCode != 7 || strings.TrimSpace(res.Output) != "bad" {
+		t.Errorf("exit code: %+v", res)
+	}
+	if res, _ = RunUserBash(ctx, te.tc.Env, "true"); res.Output != "" || res.ExitCode == nil {
+		t.Errorf("no output: %+v", res)
+	}
+	// Long output is cut and the full text saved, as for the tool.
+	res, err = RunUserBash(ctx, te.tc.Env, countTo(50000))
+	if err != nil || !res.Truncated || res.FullOutputPath == "" || !strings.Contains(res.Output, "lines omitted") || !strings.HasSuffix(strings.TrimSpace(res.Output), "50000") {
+		t.Errorf("truncated: %v truncated=%v path=%q", err, res.Truncated, res.FullOutputPath)
+	}
+	full, _ := os.ReadFile(res.FullOutputPath)
+	if full := string(full); !strings.HasPrefix(full, "1\n") || !strings.HasSuffix(strings.TrimSpace(full), "50000") {
+		t.Error("the saved output is not the full output")
+	}
+	// Cancelling stops the command and reports it; there is no exit code.
+	cctx, cancel := context.WithCancel(ctx)
+	go func() { time.Sleep(200 * time.Millisecond); cancel() }()
+	start := time.Now()
+	res, err = RunUserBash(cctx, te.tc.Env, "echo begun; sleep 30")
+	if err != nil || !res.Cancelled || res.ExitCode != nil || time.Since(start) > 10*time.Second || !strings.Contains(res.Output, "begun") {
+		t.Errorf("cancelled: %+v %v after %v", res, err, time.Since(start))
+	}
+	if _, err := RunUserBash(ctx, nil, "true"); err == nil {
+		t.Error("no environment accepted")
+	}
+}
+
+// pi calls the parameter "timeout"; it is accepted next to timeoutSec.
+func TestBashAcceptsPiTimeoutName(t *testing.T) {
+	needShell(t)
+	te := newEnv(t)
+	res := te.call(Bash(), `{"command":"sleep 5","timeout":1}`)
+	if !res.IsError || !strings.Contains(res.Content.Text(), "timed out after 1s") {
+		t.Errorf("%q", res.Content.Text())
 	}
 }

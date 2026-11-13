@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 type ed struct {
@@ -183,5 +183,93 @@ func TestUnifiedDiffTruncation(t *testing.T) {
 	}
 	if d, cut := unifiedDiff("x", []byte("a\n"), []byte("a\n")); d != "" || cut {
 		t.Errorf("identical: %q", d)
+	}
+}
+
+// ---- pi's fuzzy matching (D-058), ported from pi's tools.test.ts ----
+
+func fuzzyEdit(t *testing.T, content string, edits ...ed) (string, contract.ToolResult) {
+	t.Helper()
+	te := newEnv(t)
+	te.write("f.txt", content)
+	res := te.call(Edit(Options{}), editArgs("f.txt", edits...))
+	return te.readFile("f.txt"), res
+}
+
+func TestEditFuzzyFromPi(t *testing.T) {
+	cases := []struct {
+		name, content string
+		edits         []ed
+		want          string
+	}{
+		{"trailing whitespace stripped", "line one   \nline two  \nline three\n", []ed{{"line one\nline two\n", "replaced\n", false}}, "replaced\nline three\n"},
+		{"fullwidth punctuation", "你好，世界\n你好（世界）\n", []ed{{"你好,世界\n你好(世界)\n", "你好，pi\n你好(pi)\n", false}}, "你好，pi\n你好(pi)\n"},
+		{"compatibility forms", "ＡＢＣ１２３\ncafé\n", []ed{{"ABC123\ncafé\n", "XYZ789\ncoffee\n", false}}, "XYZ789\ncoffee\n"},
+		{"smart single quotes", "console.log(‘hello’);\n", []ed{{"console.log('hello');", "console.log('world');", false}}, "console.log('world');\n"},
+		{"smart double quotes", "const msg = “Hello World”;\n", []ed{{`const msg = "Hello World";`, `const msg = "Goodbye";`, false}}, "const msg = \"Goodbye\";\n"},
+		{"unicode dashes", "range: 1–5\nbreak—here\n", []ed{{"range: 1-5\nbreak-here", "range: 10-50\nbreak--here", false}}, "range: 10-50\nbreak--here\n"},
+		{"non-breaking space", "hello world\n", []ed{{"hello world", "hello universe", false}}, "hello universe\n"},
+		{"multi-edit with one fuzzy edit", "console.log(‘hello’);\nhello world\n", []ed{
+			{"console.log('hello');\n", "console.log('world');\n", false}, {"hello world\n", "hello universe\n", false},
+		}, "console.log('world');\nhello universe\n"},
+		{"the right occurrence when the replacement equals a nearby line", "replace me   \nafter   \n", []ed{{"replace me\n", "after\n", false}}, "after\nafter   \n"},
+		{
+			"untouched lines keep their bytes in a multi-edit", "keep before  \nfirst target  \nfirst after\nkeep middle   \nsecond target  \nsecond after\nkeep after  \n",
+			[]ed{{"first target\nfirst after", "FIRST\nFIRST2", false}, {"second target\nsecond after", "SECOND\nSECOND2", false}},
+			"keep before  \nFIRST\nFIRST2\nkeep middle   \nSECOND\nSECOND2\nkeep after  \n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, res := fuzzyEdit(t, tc.content, tc.edits...)
+			if res.IsError || got != tc.want {
+				t.Errorf("error=%v\n got %q\nwant %q\n%s", res.IsError, got, tc.want, res.Content.Text())
+			}
+		})
+	}
+}
+
+func TestEditPrefersExactAndReportsFuzzy(t *testing.T) {
+	got, res := fuzzyEdit(t, "const x = 'exact';\nconst y = 'other';\n", ed{"const x = 'exact';", "const x = 'changed';", false})
+	if got != "const x = 'changed';\nconst y = 'other';\n" || details[EditDetails](t, res).FuzzyMatch || strings.Contains(res.Content.Text(), "ignoring") {
+		t.Errorf("exact match: %q %+v", got, details[EditDetails](t, res))
+	}
+	_, res = fuzzyEdit(t, "say “hi”  \nz\n", ed{`say "hi"`, "say hi", false})
+	d := details[EditDetails](t, res)
+	if !d.FuzzyMatch || !strings.Contains(res.Content.Text(), "ignoring whitespace, quote, dash and Unicode-form differences") || !strings.Contains(d.Diff, "-say “hi”") {
+		t.Errorf("fuzzy match: %q %+v", res.Content.Text(), d)
+	}
+}
+
+func TestEditFuzzyFailuresKeepLarpHints(t *testing.T) {
+	// Not found even after normalizing: the error carries larp's hint (D-042).
+	te := newEnv(t)
+	te.write("h.txt", "func compute(a int) int {\n\treturn a * 2\n}\n")
+	res := te.call(Edit(Options{}), editArgs("h.txt", ed{"func compute(a int) int {\n\treturn a * 3\n}", "x", false}))
+	if !res.IsError || !strings.Contains(res.Content.Text(), "was not found") || !strings.Contains(res.Content.Text(), "closest text is at lines 1") {
+		t.Errorf("%q", res.Content.Text())
+	}
+	if te.readFile("h.txt") != "func compute(a int) int {\n\treturn a * 2\n}\n" {
+		t.Error("a failed edit changed the file")
+	}
+	// Duplicates are judged in normalized space.
+	_, res = fuzzyEdit(t, "hello world   \nhello world\n", ed{"hello world", "replaced", false})
+	if !res.IsError || !strings.Contains(res.Content.Text(), "matches 2 times") {
+		t.Errorf("%q", res.Content.Text())
+	}
+	_, res = fuzzyEdit(t, "foo()\nfoo()  \n", ed{"foo()\n", "bar()\n", false})
+	if !res.IsError || !strings.Contains(res.Content.Text(), "matches 2 times when whitespace") {
+		t.Errorf("%q", res.Content.Text())
+	}
+}
+
+func TestEditFuzzyPreservesLineEndingsBomAndNewline(t *testing.T) {
+	got, res := fuzzyEdit(t, "\ufeffa‘x’  \r\nuntouched \r\nz\r\n", ed{"a'x'", "a'y'", false})
+	if res.IsError || got != "\ufeffa'y'\r\nuntouched \r\nz\r\n" {
+		t.Errorf("%q %s", got, res.Content.Text())
+	}
+	got, _ = fuzzyEdit(t, "k\n“q”", ed{`"q"`, `"r"`, false}) // no trailing newline stays so
+	if got != "k\n\"r\"" {
+		t.Errorf("%q", got)
 	}
 }

@@ -7,13 +7,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 // jobBasicAccounting mirrors JOBOBJECT_BASIC_ACCOUNTING_INFORMATION (not in x/sys).
@@ -34,6 +35,9 @@ type jobBasicAccounting struct {
 type procTree struct {
 	job windows.Handle
 	err error
+	// killed is set when we terminated the job. TerminateJobObject gives every process the
+	// exit code we pass, which is not a real exit code, so Exec reports -1 as on Unix.
+	killed atomic.Bool
 }
 
 func prepareTree(cmd *exec.Cmd, spec contract.ExecSpec) *procTree {
@@ -66,9 +70,13 @@ func (t *procTree) attach(p *os.Process) error {
 
 func (t *procTree) terminate() {
 	if t.job != 0 {
+		t.killed.Store(true)
 		_ = windows.TerminateJobObject(t.job, 1)
 	}
 }
+
+// wasKilled reports whether the job was terminated by us.
+func (t *procTree) wasKilled() bool { return t.killed.Load() }
 
 // kill terminates every process of the job immediately.
 func (t *procTree) kill() { t.terminate() }
@@ -81,6 +89,7 @@ func (t *procTree) reap(grace time.Duration) {
 	deadline := time.Now().Add(grace)
 	for t.active() > 0 {
 		if time.Now().After(deadline) {
+			t.killed.Store(true)
 			_ = windows.TerminateJobObject(t.job, 1)
 			deadline = time.Now().Add(time.Second)
 		}

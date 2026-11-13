@@ -15,8 +15,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
-	"github.com/sreevatsansridhar/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/larptest"
 )
 
 // output collects Exec output safely.
@@ -182,7 +182,7 @@ func TestExecTimeoutKills(t *testing.T) {
 func startTree(t *testing.T, ctx context.Context, l *Local, dir, prelude string) (shellPID, childPID int, wait func() contract.ExecResult) {
 	t.Helper()
 	ppid, cpid := filepath.Join(dir, "shell.pid"), filepath.Join(dir, "child.pid")
-	script := prelude + `sleep 60 & echo $! > "` + filepath.ToSlash(cpid) + `"; echo $$ > "` + filepath.ToSlash(ppid) + `"; wait`
+	script := prelude + `sleep 60 & echo ` + osPID("$!") + ` > "` + filepath.ToSlash(cpid) + `"; echo ` + osPID("$$") + ` > "` + filepath.ToSlash(ppid) + `"; wait`
 	type result struct {
 		res contract.ExecResult
 		err error

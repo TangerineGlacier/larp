@@ -151,11 +151,16 @@ func TestAllOrNothing(t *testing.T) {
 }
 
 func TestUnicode(t *testing.T) {
-	got := apply(t, "naïve café 🚀\né\n", Edit{OldText: "café 🚀", NewText: "日本語"}, Edit{OldText: "é", NewText: "é"})
-	if got != "naïve 日本語\né\n" {
+	got := apply(t, "na\u00efve caf\u00e9 \U0001F680\n\u00e9\n", Edit{OldText: "caf\u00e9 \U0001F680", NewText: "\u65e5\u672c\u8a9e"})
+	if got != "na\u00efve \u65e5\u672c\u8a9e\n\u00e9\n" {
 		t.Errorf("%q", got)
 	}
-	res, _ := Apply([]byte("日本\n語\n語\n"), []Edit{{OldText: "語", NewText: "x", ReplaceAll: true}})
+	// A precomposed e-acute and a decomposed one are the same text to pi's duplicate check (NFKC), so an
+	// oldText that matches one of them exactly is still ambiguous (D-058).
+	if e := applyErr(t, "caf\u00e9\ncafe\u0301\n", Edit{OldText: "caf\u00e9", NewText: "tea"}); e.Kind != ErrAmbiguous || len(e.Lines) != 2 {
+		t.Errorf("%+v", e)
+	}
+	res, _ := Apply([]byte("\u65e5\u672c\n\u8a9e\n\u8a9e\n"), []Edit{{OldText: "\u8a9e", NewText: "x", ReplaceAll: true}})
 	if res.Changes[0].Line != 2 {
 		t.Errorf("line of first match %d", res.Changes[0].Line)
 	}
@@ -211,12 +216,19 @@ func FuzzApplyInverse(f *testing.F) {
 			old == repl || repl == "" || strings.Count(v.norm, old) != 1 {
 			t.Skip()
 		}
+		// Uniqueness is judged in normalized space (D-058): a snippet with a lookalike is refused.
+		if o := fuzzyNormalize(old); o == "" || strings.Count(fuzzyNormalize(v.norm), o) != 1 {
+			t.Skip()
+		}
 		res, err := Apply([]byte(content), []Edit{{OldText: old, NewText: repl}})
 		if err != nil {
 			t.Fatalf("apply: %v", err)
 		}
 		if overlapping(string(res.Content), repl) != 1 {
 			t.Skip() // the inverse would be ambiguous (counting overlapping occurrences)
+		}
+		if r := fuzzyNormalize(repl); r == "" || strings.Count(fuzzyNormalize(newView(res.Content).norm), r) != 1 {
+			t.Skip() // ... or ambiguous once normalized
 		}
 		back, err := Apply(res.Content, []Edit{{OldText: repl, NewText: old}})
 		if err != nil {

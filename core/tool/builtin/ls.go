@@ -4,33 +4,31 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
-	"github.com/sreevatsansridhar/larp/core/tool"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/tool"
 )
 
 const lsMaxEntries = 500
 
-const lsDescription = `List a directory: subdirectories first (marked with a trailing /), then files with their sizes. Symlinks are marked with @.
-
-- Hidden entries (starting with .) are omitted unless all is true.
-- At most 500 entries are shown.
-- Use find to search recursively.`
+var lsDescription = fmt.Sprintf(`List directory contents. Returns entries sorted alphabetically, with '/' suffix for directories. Includes dotfiles. Output is truncated to %d entries or %dKB (whichever is hit first).`,
+	lsMaxEntries, tool.DefaultMaxBytes/1024)
 
 var lsSchema = json.RawMessage(`{
   "type": "object",
   "properties": {
-    "path": {"type": "string", "description": "Directory to list. Default: the working directory."},
-    "all": {"type": "boolean", "description": "Include hidden entries. Default false."}
+    "path": {"type": "string", "description": "Directory to list (default: current directory)"},
+    "limit": {"type": "integer", "minimum": 1, "description": "Maximum number of entries to return (default: 500)"}
   },
   "additionalProperties": false
 }`)
 
 type lsParams struct {
-	Path string `json:"path"`
-	All  bool   `json:"all"`
+	Path  string `json:"path"`
+	Limit int    `json:"limit"`
 }
 
 // LsEntry is one entry in LsDetails.
@@ -44,8 +42,11 @@ type LsEntry struct {
 type LsDetails struct {
 	Path    string    `json:"path"`
 	Entries []LsEntry `json:"entries"`
-	// Total counts entries after filtering, including those beyond the cap.
+	// Total counts every entry of the directory, including those beyond the limit.
 	Total int `json:"total"`
+	// EntryLimitReached is the limit when the directory had more entries than it allowed.
+	EntryLimitReached int  `json:"entryLimitReached,omitempty"`
+	BytesTruncated    bool `json:"bytesTruncated,omitempty"`
 }
 
 // Ls returns the ls tool.
@@ -59,6 +60,10 @@ func runLs(ctx context.Context, p lsParams, tc *contract.ToolContext) (contract.
 	if p.Path == "" {
 		p.Path = "."
 	}
+	limit := lsMaxEntries
+	if p.Limit > 0 {
+		limit = p.Limit
+	}
 	t, err := resolve(ctx, tc, p.Path)
 	if err != nil {
 		return tool.Fail(err.Error()), nil
@@ -69,67 +74,58 @@ func runLs(ctx context.Context, p lsParams, tc *contract.ToolContext) (contract.
 	}
 	switch {
 	case st == nil:
-		return tool.Fail(fmt.Sprintf("Directory not found: %s", t.show)), nil
+		return tool.Fail(fmt.Sprintf("Path not found: %s", t.show)), nil
 	case st.Type != contract.TypeDir:
-		return tool.Fail(fmt.Sprintf("%s is a file, not a directory. Use read to view it.", t.show)), nil
+		return tool.Fail(fmt.Sprintf("Not a directory: %s (use read to view a file)", t.show)), nil
 	}
 	entries, err := tc.Env.ReadDir(ctx, t.abs)
 	if err != nil {
-		return tool.Fail(fmt.Sprintf("Cannot list %s: %v", t.show, err)), nil
+		return tool.Fail(fmt.Sprintf("Cannot read directory: %v", err)), nil
 	}
-	var kept []LsEntry
-	for _, e := range entries {
-		if !p.All && strings.HasPrefix(e.Name, ".") {
-			continue
-		}
-		kept = append(kept, LsEntry{Name: e.Name, Type: e.Type, Size: e.Size})
-	}
-	sort.SliceStable(kept, func(i, j int) bool {
-		di, dj := kept[i].Type == contract.TypeDir, kept[j].Type == contract.TypeDir
-		if di != dj {
-			return di
-		}
-		li, lj := strings.ToLower(kept[i].Name), strings.ToLower(kept[j].Name)
+	// Alphabetical and case-insensitive, files and directories mixed, as pi lists them.
+	sort.SliceStable(entries, func(i, j int) bool {
+		li, lj := strings.ToLower(entries[i].Name), strings.ToLower(entries[j].Name)
 		if li != lj {
 			return li < lj
 		}
-		return kept[i].Name < kept[j].Name
+		return entries[i].Name < entries[j].Name
 	})
-	details := LsDetails{Path: t.show, Total: len(kept), Entries: []LsEntry{}}
-	if len(kept) == 0 {
-		return tool.WithDetails(tool.Text(fmt.Sprintf("(%s is empty)", t.show)), details), nil
-	}
-	shown := kept[:min(len(kept), lsMaxEntries)]
-	details.Entries = shown
-	var sb strings.Builder
-	for _, e := range shown {
-		switch e.Type {
-		case contract.TypeDir:
-			sb.WriteString(e.Name + "/\n")
-		case contract.TypeSymlink:
-			sb.WriteString(e.Name + "@\n")
-		case contract.TypeFile:
-			fmt.Fprintf(&sb, "%s  %s\n", e.Name, humanSize(e.Size))
-		default:
-			sb.WriteString(e.Name + "\n")
+	details := LsDetails{Path: t.show, Total: len(entries), Entries: []LsEntry{}}
+	var lines []string
+	for _, e := range entries {
+		if len(lines) >= limit {
+			details.EntryLimitReached = limit
+			break
 		}
+		isDir := e.Type == contract.TypeDir
+		if e.Type == contract.TypeSymlink { // a link to a directory counts as one; a broken link is skipped
+			target, err := tc.Env.Stat(ctx, filepath.Join(t.abs, e.Name))
+			if err != nil || target == nil {
+				continue
+			}
+			isDir = target.Type == contract.TypeDir
+		}
+		name := e.Name
+		if isDir {
+			name += "/"
+		}
+		lines = append(lines, name)
+		details.Entries = append(details.Entries, LsEntry{Name: e.Name, Type: e.Type, Size: e.Size})
 	}
-	if extra := len(kept) - len(shown); extra > 0 {
-		fmt.Fprintf(&sb, "[%d more entries not shown]\n", extra)
+	if len(lines) == 0 {
+		return tool.WithDetails(tool.Text("(empty directory)"), details), nil
 	}
-	return tool.WithDetails(tool.Text(strings.TrimSuffix(sb.String(), "\n")), details), nil
-}
-
-// humanSize formats a byte count, e.g. 0 B, 999 B, 1.5 KB, 12.0 MB.
-func humanSize(n int64) string {
-	const unit = 1024
-	if n < unit {
-		return fmt.Sprintf("%d B", n)
+	text, byteCut := joinWithinBytes(lines, tool.DefaultMaxBytes)
+	var notices []string
+	if details.EntryLimitReached > 0 {
+		notices = append(notices, fmt.Sprintf("%d entries limit reached. Use limit=%d for more", limit, limit*2))
 	}
-	div, exp := int64(unit), 0
-	for m := n / unit; m >= unit && exp < 4; m /= unit {
-		div *= unit
-		exp++
+	if byteCut {
+		notices = append(notices, fmt.Sprintf("%s limit reached", formatSize(tool.DefaultMaxBytes)))
+		details.BytesTruncated = true
 	}
-	return fmt.Sprintf("%.1f %cB", float64(n)/float64(div), "KMGTP"[exp])
+	if len(notices) > 0 {
+		text += "\n\n[" + strings.Join(notices, ". ") + "]"
+	}
+	return tool.WithDetails(tool.Text(text), details), nil
 }

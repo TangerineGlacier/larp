@@ -19,8 +19,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
-	"github.com/sreevatsansridhar/larp/core/tool"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/tool"
 )
 
 // Read limits.
@@ -122,7 +122,7 @@ func runRead(ctx context.Context, p readParams, tc *contract.ToolContext) (contr
 		return tool.WithDetails(tool.Text(fmt.Sprintf("(%s is empty)", t.show)), details), nil
 	}
 	if offset > win.total {
-		return tool.Fail(fmt.Sprintf("offset %d is past the end of %s, which has %d lines.", offset, t.show, win.total)), nil
+		return tool.Fail(fmt.Sprintf("Offset %d is beyond end of file (%d lines total)", offset, win.total)), nil
 	}
 	end := offset + len(win.lines) - 1
 	details.EndLine = end
@@ -132,8 +132,15 @@ func runRead(ctx context.Context, p readParams, tc *contract.ToolContext) (contr
 	for i, l := range win.lines {
 		fmt.Fprintf(&sb, "%6d\t%s\n", offset+i, l)
 	}
-	if end < win.total {
-		fmt.Fprintf(&sb, "\n[Showing lines %d–%d of %d. Use offset=%d to read more.]", offset, end, win.total, end+1)
+	// The notices are pi's: a limit the caller asked for says how much is left, a limit of the tool says where it stopped.
+	switch {
+	case end >= win.total:
+	case p.Limit > 0 && len(win.lines) == p.Limit:
+		fmt.Fprintf(&sb, "\n[%d more lines in file. Use offset=%d to continue.]", win.total-end, end+1)
+	case len(win.lines) < tool.DefaultMaxLines && (p.Limit <= 0 || len(win.lines) < p.Limit):
+		fmt.Fprintf(&sb, "\n[Showing lines %d-%d of %d (%s limit). Use offset=%d to continue.]", offset, end, win.total, formatSize(tool.DefaultMaxBytes), end+1)
+	default:
+		fmt.Fprintf(&sb, "\n[Showing lines %d-%d of %d. Use offset=%d to continue.]", offset, end, win.total, end+1)
 	}
 	return tool.WithDetails(tool.Text(strings.TrimSuffix(sb.String(), "\n")), details), nil
 }

@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
-	"github.com/sreevatsansridhar/larp/core/tool"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/tool"
 )
 
 // Bash limits.
@@ -37,7 +37,8 @@ var bashSchema = json.RawMessage(`{
   "type": "object",
   "properties": {
     "command": {"type": "string", "minLength": 1, "description": "The shell command to run."},
-    "timeoutSec": {"type": "integer", "minimum": 1, "maximum": 600, "description": "Timeout in seconds. Default 120."}
+    "timeoutSec": {"type": "integer", "minimum": 1, "maximum": 600, "description": "Timeout in seconds. Default 120."},
+    "timeout": {"type": "integer", "minimum": 1, "maximum": 600, "description": "Same as timeoutSec (pi's name for it)."}
   },
   "required": ["command"],
   "additionalProperties": false
@@ -49,6 +50,7 @@ var bashEnv = []string{"PAGER=cat", "GIT_PAGER=cat", "GIT_TERMINAL_PROMPT=0"}
 type bashParams struct {
 	Command    string `json:"command"`
 	TimeoutSec int    `json:"timeoutSec"`
+	Timeout    int    `json:"timeout"` // pi's name for TimeoutSec
 }
 
 // BashDetails is the bash tool's Details payload.
@@ -74,6 +76,9 @@ func runBash(ctx context.Context, p bashParams, tc *contract.ToolContext) (contr
 		return tool.Fail(errNoEnv.Error()), nil
 	}
 	timeout := p.TimeoutSec
+	if timeout <= 0 {
+		timeout = p.Timeout
+	}
 	if timeout <= 0 {
 		timeout = bashDefaultTimeout
 	}
@@ -326,4 +331,31 @@ func (s *streamer) stop() {
 	}
 	close(s.done)
 	s.wg.Wait()
+}
+
+// RunUserBash runs a command the user typed (RPC "bash", the "!" command) with the same
+// environment, output limits and spill-to-file as the bash tool. It has no timeout; cancel ctx
+// to stop it, and the result then reports Cancelled. An error means the command could not be
+// started at all.
+func RunUserBash(ctx context.Context, env contract.ExecEnv, command string) (contract.BashResult, error) {
+	if env == nil {
+		return contract.BashResult{}, errNoEnv
+	}
+	out := &capture{ctx: ctx, env: env}
+	res, err := env.Exec(ctx, contract.ExecSpec{Shell: command}, contract.ExecOptions{
+		Env:      bashEnv,
+		OnStdout: out.write,
+		OnStderr: out.write,
+	})
+	if err != nil {
+		out.discard()
+		return contract.BashResult{}, fmt.Errorf("cannot run the command: %w", err)
+	}
+	text, truncated, path := out.render(context.WithoutCancel(ctx))
+	r := contract.BashResult{Output: text, Truncated: truncated, FullOutputPath: path, Cancelled: res.Aborted || res.TimedOut || ctx.Err() != nil}
+	if !r.Cancelled && res.ExitCode >= 0 {
+		code := res.ExitCode
+		r.ExitCode = &code
+	}
+	return r, nil
 }

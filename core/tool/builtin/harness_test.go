@@ -7,14 +7,18 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
-	"github.com/sreevatsansridhar/larp/core/execenv"
-	"github.com/sreevatsansridhar/larp/core/execenv/docker"
-	"github.com/sreevatsansridhar/larp/core/larptest"
-	"github.com/sreevatsansridhar/larp/core/tool"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/execenv"
+	"github.com/TangerineGlacier/larp/core/execenv/docker"
+	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/tool"
 )
 
-func TestMain(m *testing.M) { larptest.VerifyNoLeaks(m) }
+func TestMain(m *testing.M) {
+	// Tests never download ripgrep or fd (D-059); the ones that exercise the downloader use their own server.
+	_ = os.Setenv("LARP_NO_DOWNLOAD", "1")
+	larptest.VerifyNoLeaks(m)
+}
 
 var bg = context.Background()
 
