@@ -135,6 +135,8 @@ func TestRules(t *testing.T) {
 		{"engine depends on charm", Package{ImportPath: m("agent"), Deps: []string{"charm.land/lipgloss/v2"}}, "engine-no-charm"},
 		{"teabridge may use charm", Package{ImportPath: m("teabridge"), Deps: []string{"charm.land/bubbletea/v2"}}, ""},
 		{"example may use charm", Package{ImportPath: m("examples/minimal"), Deps: []string{"charm.land/lipgloss/v2"}}, ""},
+		{"agent imports bifrost", Package{ImportPath: m("agent"), Imports: []string{"github.com/maximhq/bifrost/core/schemas"}}, "bifrost-only-in-bifrostx"},
+		{"bifrostx may import bifrost", Package{ImportPath: m("bifrostx"), Imports: []string{"github.com/maximhq/bifrost/core", m("contract")}}, ""},
 		{"upward import", Package{ImportPath: m("tool"), Imports: []string{m("agent")}}, "layering"},
 		{"sideways import", Package{ImportPath: m("session"), Imports: []string{m("prompt")}}, "layering"},
 		{"downward import ok", Package{ImportPath: m("agent"), Imports: []string{m("tool"), m("event"), m("contract")}}, ""},

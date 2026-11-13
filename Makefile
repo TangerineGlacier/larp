@@ -35,7 +35,7 @@ test:
 
 ## test-linux: run the suite on Linux in Docker (golang image), e.g. from a Mac.
 test-linux:
-	docker run --rm -v "$(CURDIR)":/src -w /src/core golang:1.26 go test -race ./...
+	docker run --rm -v "$(CURDIR)":/src -w /src/core golang:1.27.4 go test -race ./...
 
 ## vulncheck: report known vulnerabilities reachable from the code (needs network).
 vulncheck:

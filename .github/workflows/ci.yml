@@ -119,8 +119,10 @@ jobs:
           cache-dependency-path: core/go.sum
       - name: Start a container that sees /tmp at the same path
         run: |
-          docker run -d --name larp-test -v /tmp:/tmp golang:1.26 sleep infinity
-          docker exec larp-test sh -c 'apt-get update -q && apt-get install -y -q ripgrep procps'
+          # Run as the runner's user: files the tests create inside the container must be
+          # readable and removable from the host. Only the package install needs root.
+          docker run -d --name larp-test --user "$(id -u):$(id -g)" -v /tmp:/tmp golang:1.27.4 sleep infinity
+          docker exec -u root larp-test sh -c 'apt-get update -q && apt-get install -y -q ripgrep procps'
       - name: Test through docker exec
         working-directory: core
         env:
@@ -128,3 +130,31 @@ jobs:
           TMPDIR: /tmp
         run: go test ./execenv/docker ./tool/builtin
 
+
+  # CORE-065: pi's own SessionManager reads the sessions larp writes, so the pi-shaped format is
+  # checked against pi itself and not only against our reading of its types. Pinned to the pi
+  # commit the contract was aligned with (DECISIONS D-053); moving the pin is a deliberate act
+  # (risk R14). No npm install: scripts/pi-compat maps the one workspace import pi's session
+  # manager needs.
+  pi-compat:
+    name: pi compatibility
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: earendil-works/pi
+          ref: ab74d46243e741e20077d244d30d2d673de40b5f
+          path: pi
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22.19.0 # pi's minimum; it strips TypeScript types by default
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+      - name: Pi opens larp's sessions
+        working-directory: core
+        env:
+          LARP_PI_DIR: ${{ github.workspace }}/pi
+        run: go test -tags picompat ./session -run TestPiOpensLarpSessions -v
