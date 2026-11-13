@@ -1,0 +1,28 @@
+# CORE-087: End to end on a real task (PLAN M4 done-when)
+
+Labels: `core`, `area:testing`, `sprint-13`, `must-have`, `points:2`
+
+## Description
+
+Use `larp -p` with a real model to fix a small real bug.
+
+## Acceptance criteria
+
+- [ ] Run documented in the Sprint 13 review: model, cost, turns, what went wrong
+
+## Details
+
+- **Sprint:** 13 (Usable harness and skills)
+- **Estimate:** 2 points
+- **Priority:** Must-have
+- **Depends on:** CORE-084, CORE-085
+- **Blocks:** none
+- **References:** `docs/SPRINT_PLAN.md`, `DECISIONS.md` (D-053 to D-062), `PLAN.md`, `pi/` at `ab74d4624`
+
+## Definition of done
+
+- [ ] Every acceptance criterion has a test that proves it, named in the PR
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
+- [ ] Docs and `DECISIONS.md` updated if behaviour or a decision changed
+- [ ] Commit message starts with `CORE-087:`
