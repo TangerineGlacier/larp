@@ -19,6 +19,7 @@
     "github.com/TangerineGlacier/larp/core/internal/cmd/covercheck": 80,
     "github.com/TangerineGlacier/larp/core/internal/ignore": 90,
     "github.com/TangerineGlacier/larp/core/internal/textedit": 90,
+    "github.com/TangerineGlacier/larp/core/internal/toolbin": 80,
     "github.com/TangerineGlacier/larp/core/larptest": 90,
     "github.com/TangerineGlacier/larp/core/prompt": 90,
     "github.com/TangerineGlacier/larp/core/rpc": 90,
