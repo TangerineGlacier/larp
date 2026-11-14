@@ -113,7 +113,9 @@ var registerOnce sync.Once
 func isolate(t *testing.T) string {
 	t.Helper()
 	for _, p := range bifrostx.Providers() {
-		t.Setenv(bifrostx.EnvVar(p), "")
+		if env := bifrostx.EnvVar(p); env != "" {
+			t.Setenv(env, "")
+		}
 	}
 	home := t.TempDir()
 	t.Setenv("LARP_HOME", home)

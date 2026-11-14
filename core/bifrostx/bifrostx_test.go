@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -18,10 +19,13 @@ import (
 	"github.com/TangerineGlacier/larp/core/tool"
 )
 
-// fasthttp (inside Bifrost) keeps one idle-connection cleaner per host that exits on its own about
-// ten seconds after the last request; it is not ours to stop.
+// fasthttp (inside Bifrost) keeps one idle-connection cleaner per host (per client for providers
+// that use a HostClient, such as Ollama) that exits on its own about ten seconds after the last
+// request; it is not ours to stop.
 func TestMain(m *testing.M) {
-	goleak.VerifyTestMain(m, goleak.IgnoreAnyFunction("github.com/valyala/fasthttp.(*Client).mCleaner"))
+	goleak.VerifyTestMain(m,
+		goleak.IgnoreAnyFunction("github.com/valyala/fasthttp.(*Client).mCleaner"),
+		goleak.IgnoreAnyFunction("github.com/valyala/fasthttp.(*HostClient).connsCleaner"))
 }
 
 const model = "claude-fake"
@@ -302,8 +306,8 @@ func TestRegisteredNamesAndOpen(t *testing.T) {
 		if !slices.Contains(registered, name) {
 			t.Errorf("%s is not registered", name)
 		}
-		if bifrostx.EnvVar(name) == "" {
-			t.Errorf("%s has no key variable", name)
+		if (bifrostx.EnvVar(name) == "") != bifrostx.Keyless(name) {
+			t.Errorf("%s: key variable %q, keyless %v", name, bifrostx.EnvVar(name), bifrostx.Keyless(name))
 		}
 	}
 	p, err := contract.OpenProvider("anthropic", model)
@@ -433,5 +437,53 @@ func TestCancelDuringBackoff(t *testing.T) {
 	cancel()
 	if !slices.Equal(got, []string{"start", "retry"}) {
 		t.Errorf("events %v", got)
+	}
+}
+
+// Ollama needs no key: it is reached at OLLAMA_HOST (scheme optional, as Ollama reads it) through
+// its OpenAI-compatible endpoint, without an Authorization header.
+func TestOllamaIsKeyless(t *testing.T) {
+	if !bifrostx.Keyless("ollama") || bifrostx.Keyless("anthropic") || bifrostx.EnvVar("ollama") != "" {
+		t.Fatalf("keyless: ollama %v, anthropic %v", bifrostx.Keyless("ollama"), bifrostx.Keyless("anthropic"))
+	}
+	var path, auth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path, auth = r.URL.Path, r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, chunk := range []string{
+			`{"id":"c","object":"chat.completion.chunk","model":"qwen","choices":[{"index":0,"delta":{"role":"assistant","content":"hel"}}]}`,
+			`{"id":"c","object":"chat.completion.chunk","model":"qwen","choices":[{"index":0,"delta":{"content":"lo"},"finish_reason":"stop"}]}`,
+			`{"id":"c","object":"chat.completion.chunk","model":"qwen","choices":[],"usage":{"prompt_tokens":5,"completion_tokens":2,"total_tokens":7}}`,
+		} {
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", chunk)
+		}
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "http://")
+	c := bifrostx.New(bifrostx.Config{Getenv: func(k string) string {
+		if k == "OLLAMA_HOST" {
+			return host
+		}
+		return ""
+	}})
+	defer c.Close()
+	p, err := c.Open("ollama", "qwen")
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := collect(t, p.Stream(context.Background(), userRequest("hi")))
+	var text string
+	for _, e := range events {
+		if d, ok := e.(*contract.StreamTextDelta); ok {
+			text += d.Delta
+		}
+	}
+	done, ok := events[len(events)-1].(*contract.StreamDone)
+	if !ok || done.StopReason != contract.StopEndTurn || text != "hello" {
+		t.Errorf("events %v, text %q", types(events), text)
+	}
+	if path != "/v1/chat/completions" || auth != "" {
+		t.Errorf("request to %q with Authorization %q", path, auth)
 	}
 }

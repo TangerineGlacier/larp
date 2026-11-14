@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -20,7 +21,7 @@ import (
 )
 
 // provider describes one provider larp registers: its Bifrost name and the environment variable
-// that holds its API key.
+// that holds its API key, "" for a local server that takes none.
 type provider struct {
 	bifrost schemas.ModelProvider
 	env     string
@@ -37,7 +38,11 @@ var providers = map[string]provider{
 	"xai":        {schemas.XAI, "XAI_API_KEY"},
 	"deepseek":   {schemas.DeepSeek, "DEEPSEEK_API_KEY"},
 	"cerebras":   {schemas.Cerebras, "CEREBRAS_API_KEY"},
+	"ollama":     {schemas.Ollama, ""},
 }
+
+// defaultOllamaHost is where Ollama listens unless OLLAMA_HOST says otherwise.
+const defaultOllamaHost = "http://localhost:11434"
 
 // Providers returns the provider names this package registers, sorted.
 func Providers() []string {
@@ -50,8 +55,14 @@ func Providers() []string {
 }
 
 // EnvVar returns the environment variable that holds the API key of a registered provider, or ""
-// for an unknown name.
+// for a keyless provider or an unknown name.
 func EnvVar(name string) string { return providers[name].env }
+
+// Keyless reports whether a registered provider is a local server that needs no API key.
+func Keyless(name string) bool {
+	p, ok := providers[name]
+	return ok && p.env == ""
+}
 
 // Config configures a Client. The zero value reads keys from the environment and logs nothing.
 type Config struct {
@@ -150,7 +161,30 @@ func (c *Client) key(name string) string {
 	if k := c.cfg.Keys[name]; k != "" {
 		return k
 	}
+	if Keyless(name) {
+		return ""
+	}
 	return c.cfg.Getenv(providers[name].env)
+}
+
+// baseURL is a provider's endpoint: the configured override, else OLLAMA_HOST (as Ollama reads
+// it, scheme optional) for Ollama, else "" for Bifrost's default.
+func (c *Client) baseURL(name string) string {
+	if u := c.cfg.BaseURLs[name]; u != "" {
+		return u
+	}
+	if name != "ollama" {
+		return ""
+	}
+	host := strings.TrimSpace(c.cfg.Getenv("OLLAMA_HOST"))
+	switch {
+	case host == "":
+		return defaultOllamaHost
+	case strings.Contains(host, "://"):
+		return host
+	default:
+		return "http://" + host
+	}
 }
 
 // account is Bifrost's view of the client's providers and keys.
@@ -169,6 +203,13 @@ func (a account) GetConfiguredProviders() ([]schemas.ModelProvider, error) {
 func (a account) GetKeysForProvider(_ context.Context, bp schemas.ModelProvider) ([]schemas.Key, error) {
 	name := nameOf(bp)
 	key := a.c.key(name)
+	if key == "" && Keyless(name) {
+		// Bifrost requires an Ollama key to name its server.
+		return []schemas.Key{{
+			ID: name, Models: schemas.WhiteList{"*"}, Weight: 1,
+			OllamaKeyConfig: &schemas.OllamaKeyConfig{URL: *schemas.NewSecretVar(a.c.baseURL(name))},
+		}}, nil
+	}
 	if key == "" {
 		return nil, fmt.Errorf("no API key for %s: set %s", name, providers[name].env)
 	}
@@ -179,7 +220,8 @@ func (a account) GetKeysForProvider(_ context.Context, bp schemas.ModelProvider)
 func (a account) GetConfigForProvider(bp schemas.ModelProvider) (*schemas.ProviderConfig, error) {
 	return &schemas.ProviderConfig{
 		NetworkConfig: schemas.NetworkConfig{
-			BaseURL:                        a.c.cfg.BaseURLs[nameOf(bp)],
+			BaseURL:                        a.c.baseURL(nameOf(bp)),
+			AllowPrivateNetwork:            Keyless(nameOf(bp)), // a local server may sit on the LAN
 			DefaultRequestTimeoutInSeconds: 600,
 			MaxRetries:                     0, // bifrostx retries itself, so each retry is reported
 		},

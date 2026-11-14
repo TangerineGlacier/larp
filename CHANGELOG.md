@@ -3,7 +3,7 @@
 Changes to the L.A.R.P. core engine (`core/`). Contract changes (the `contract` package, events, RPC, session
 format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md).
 
-## core/v1.0.0-rc.1 (not yet tagged; contract 2.0.0)
+## core/v1.0.0-rc.1 (2026-11-15; contract 2.0.0)
 
 The release candidate on the pi-shaped contract. The section below it describes the engine as it was at the end of Sprint 7: that candidate was never tagged, so this one replaces it.
 Contract version `2.0.0` (a breaking change from `1.0.0`; see [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md) for the migration table).
@@ -28,7 +28,9 @@ Contract version `2.0.0` (a breaking change from `1.0.0`; see [CONTRACTS_CHANGEL
 - **Module path** is `github.com/TangerineGlacier/larp/core`, matching the Git remote (D-067). Importers update their import paths.
 - **Go 1.27.4** is the minimum (CORE-079 set 1.27.3 for Bifrost; 1.27.4 and two dependency bumps fix vulnerabilities govulncheck found reachable through it); the Bifrost spike's findings are in D-061 (CORE-078).
 - **Review fixes (2026-11-13):** a tool hidden by a `PrepareRequest` hook stays hidden instead of being re-declared every turn; compaction after a context overflow keeps the request that overflowed; routed requests are recorded as `model_change` entries and a session resumes on its last request's model (D-065).
-- **Quality:** `make check`, `go test -race ./...` and `make vulncheck` are green locally; `make cover` passes every gate except `tool/builtin` (85.1% of 90%) on a machine without `rg`.
+- **Local Ollama:** `--model ollama/<model>` runs through Bifrost's Ollama provider with no API key, at `OLLAMA_HOST` or `localhost:11434`. The catalog has no Ollama models, so they have no context window and automatic compaction is off for them. Models must make real tool calls (qwen3.5 does; qwen2.5-coder writes them as text).
+- **Fixes after the merge (2026-11-15):** `larp -p "message"` no longer fails with "Unknown command" (fang's `completion` subcommand made cobra read the message as one).
+- **Quality:** CI is green on Linux, macOS and Windows, including pi compatibility (CORE-057: `cross-spawn` stubbed in the pi-compat loader, Git Bash for the RPC bash tests on Windows, fd installed on Linux so `tool/builtin` passes its 90% gate, `internal/toolbin` gated at 80%). `make check`, `make cover` and `make vulncheck` (0 vulnerabilities reached) pass.
 
 ### Not in this candidate
 

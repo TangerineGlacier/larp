@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -74,10 +75,20 @@ func TestResolveBinaryNeverDownloadsForARemoteEnvironment(t *testing.T) {
 	}
 }
 
+// skipUnlessLocal skips a test of downloads and the fallback warning, which only a local ExecEnv has;
+// the docker job's container brings its own rg.
+func skipUnlessLocal(t *testing.T) {
+	t.Helper()
+	if os.Getenv("LARP_TEST_DOCKER") != "" {
+		t.Skip("downloads are for a local ExecEnv")
+	}
+}
+
 func TestResolveBinaryDownloadsForTheLocalMachine(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake binary is a shell script")
 	}
+	skipUnlessLocal(t)
 	var buf bytes.Buffer
 	zw := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(zw)
@@ -122,6 +133,7 @@ func TestResolveBinaryDownloadsForTheLocalMachine(t *testing.T) {
 }
 
 func TestResolveBinaryFallsBackAndWarnsOnce(t *testing.T) {
+	skipUnlessLocal(t)
 	te := newEnv(t)
 	resetBins(t, &toolbin.Manager{Dir: t.TempDir()})
 	t.Setenv("LARP_NO_DOWNLOAD", "1")

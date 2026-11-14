@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/execenv"
 	"github.com/TangerineGlacier/larp/core/larptest"
 	"github.com/TangerineGlacier/larp/core/session"
 )
@@ -441,8 +442,8 @@ func TestAutoCompactionAndRetryToggles(t *testing.T) {
 
 func skipWithoutPOSIXShell(t *testing.T) {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		larptest.SkipMissing(t, "needs a POSIX shell")
+	if runtime.GOOS == "windows" && strings.EqualFold(execenv.Shell(), "cmd.exe") {
+		larptest.SkipMissing(t, "needs a POSIX shell (Git Bash) on Windows")
 	}
 }
 

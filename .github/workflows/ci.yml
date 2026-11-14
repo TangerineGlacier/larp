@@ -69,11 +69,12 @@ jobs:
           go-version-file: ${{ matrix.go == 'minimum' && 'core/go.mod' || '' }}
           go-version: ${{ matrix.go == 'stable' && 'stable' || '' }}
           cache-dependency-path: core/go.sum
-      # grep/find have a ripgrep backend and a Go fallback. Linux runs with ripgrep, macOS
-      # without, so both backends are exercised end to end (the shared suites also force each one).
-      - name: Install ripgrep (Linux)
+      # grep/find have ripgrep/fd backends and a Go fallback. Linux runs with ripgrep and fd
+      # (Debian's fdfind), macOS without ripgrep, so every backend is exercised end to end (the
+      # shared suites also force each one) and the coverage gate sees the fd backend.
+      - name: Install ripgrep and fd (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -y -q ripgrep
+        run: sudo apt-get update -q && sudo apt-get install -y -q ripgrep fd-find
       - name: Remove ripgrep (macOS)
         if: runner.os == 'macOS'
         run: |
@@ -135,7 +136,7 @@ jobs:
   # checked against pi itself and not only against our reading of its types. Pinned to the pi
   # commit the contract was aligned with (DECISIONS D-053); moving the pin is a deliberate act
   # (risk R14). No npm install: scripts/pi-compat maps the one workspace import pi's session
-  # manager needs.
+  # manager needs and stubs cross-spawn, which it imports but never calls.
   pi-compat:
     name: pi compatibility
     runs-on: ubuntu-latest
