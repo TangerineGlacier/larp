@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
+
 	"github.com/TangerineGlacier/larp/core/bifrostx"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/session"
@@ -25,7 +27,9 @@ type result struct {
 func larp(t *testing.T, home, stdin string, args ...string) result {
 	t.Helper()
 	for _, p := range bifrostx.Providers() {
-		t.Setenv(bifrostx.EnvVar(p), "")
+		if env := bifrostx.EnvVar(p); env != "" {
+			t.Setenv(env, "")
+		}
 	}
 	var out, errOut bytes.Buffer
 	code := 0
@@ -58,6 +62,20 @@ func TestPrintText(t *testing.T) {
 	list, err := session.NewJSONL(home, session.Options{}).List(context.Background(), contract.ListFilter{CWD: cwd})
 	if err != nil || len(list) != 1 || list[0].FirstUserText != "look around" {
 		t.Errorf("sessions %+v %v", list, err)
+	}
+}
+
+// fang adds a completion subcommand; a message must still not be taken for a subcommand.
+func TestMessageWithSubcommands(t *testing.T) {
+	var out, errOut bytes.Buffer
+	code := 0
+	cmd := newRootCmd(strings.NewReader(""), false, &out, &errOut, &code)
+	cmd.AddCommand(&cobra.Command{Use: "completion"})
+	cmd.SetArgs([]string{"--home", t.TempDir(), "-p", "--mock", hello, "-C", t.TempDir(), "look around"})
+	cmd.SetOut(&errOut)
+	cmd.SetErr(&errOut)
+	if err := cmd.ExecuteContext(context.Background()); err != nil || out.String() != "The workspace is ready.\n" {
+		t.Fatalf("%v %q %q", err, out.String(), errOut.String())
 	}
 }
 
@@ -200,7 +218,9 @@ func TestRealModelIsResolved(t *testing.T) {
 	defer bifrostx.SetDefault(prev)
 	defer c.Close()
 	for _, p := range bifrostx.Providers() {
-		t.Setenv(bifrostx.EnvVar(p), "")
+		if env := bifrostx.EnvVar(p); env != "" {
+			t.Setenv(env, "")
+		}
 	}
 	t.Setenv("ANTHROPIC_API_KEY", "sk-test")
 	var out, errOut bytes.Buffer

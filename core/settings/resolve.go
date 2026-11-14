@@ -67,6 +67,9 @@ type Resolver struct {
 	// Usable reports whether a provider can be used (it has an API key). It only breaks ties
 	// between providers, as in pi; nil means every provider is usable.
 	Usable func(provider string) bool
+	// Providers are further provider names that "provider/id" may use, for providers the catalog
+	// has no models for (a local Ollama serves whatever has been pulled).
+	Providers []string
 }
 
 // NewResolver returns a resolver over the catalog's models of the given providers (typically
@@ -76,7 +79,7 @@ func NewResolver(providers []string, usable func(provider string) bool) Resolver
 	for _, p := range providers {
 		models = append(models, catalog.Models(p)...)
 	}
-	return Resolver{Models: models, Usable: usable}
+	return Resolver{Models: models, Usable: usable, Providers: providers}
 }
 
 func (r Resolver) usable(provider string) bool { return r.Usable == nil || r.Usable(provider) }
@@ -99,7 +102,12 @@ func (r Resolver) Resolve(ref string) (Choice, error) {
 		if base, l, has := splitThinking(id); has {
 			id, level = base, l
 		}
-		m := r.providerModels(provider)[0]
+		pm := r.providerModels(provider)
+		if len(pm) == 0 {
+			// Nothing to borrow limits from: the provider serves models the catalog never lists.
+			return Choice{Model: contract.ModelInfo{ID: id, Provider: provider, DisplayName: id}, Thinking: level}, nil
+		}
+		m := pm[0]
 		m.ID, m.DisplayName, m.Pricing = id, id, nil
 		return Choice{Model: m, Thinking: level, Warning: fmt.Sprintf(
 			"%s/%s is not in the model catalog; using %s's limits and no pricing", provider, id, provider)}, nil
@@ -258,13 +266,17 @@ func bestFuzzy(ms []contract.ModelInfo) (contract.ModelInfo, bool) {
 // longest matching name; IDs may contain slashes themselves).
 func (r Resolver) splitProvider(text string) (provider, rest string, ok bool) {
 	lower := strings.ToLower(text)
+	names := slices.Clone(r.Providers)
 	for _, m := range r.Models {
-		p := strings.ToLower(m.Provider)
+		names = append(names, m.Provider)
+	}
+	for _, name := range names {
+		p := strings.ToLower(name)
 		if len(p) <= len(provider) || !strings.HasPrefix(lower, p+"/") {
 			continue
 		}
 		if r := strings.TrimSpace(text[len(p)+1:]); r != "" {
-			provider, rest, ok = m.Provider, r, true
+			provider, rest, ok = name, r, true
 		}
 	}
 	return provider, rest, ok

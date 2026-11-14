@@ -147,6 +147,24 @@ func TestResolveTyposAndUnknownIDs(t *testing.T) {
 	}
 }
 
+// A registered provider the catalog has no models for (a local Ollama) takes any ID, with no
+// limits to borrow and no warning.
+func TestResolveUncatalogedProvider(t *testing.T) {
+	r := NewResolver([]string{"anthropic", "ollama"}, nil)
+	c, err := r.Resolve("ollama/qwen2.5-coder:latest")
+	if err != nil || c.Model.ID != "qwen2.5-coder:latest" || c.Model.Provider != "ollama" || c.Model.ContextWindow != 0 ||
+		c.Thinking != "" || c.Warning != "" {
+		t.Errorf("ollama: %+v %v", c, err)
+	}
+	if c, err := r.Resolve("ollama/qwen3.5:high"); err != nil || c.Model.ID != "qwen3.5" || c.Thinking != contract.ThinkingHigh {
+		t.Errorf("thinking suffix: %+v %v", c, err)
+	}
+	var nf *NotFoundError
+	if _, err := NewResolver([]string{"anthropic"}, nil).Resolve("ollama/qwen3.5"); !errors.As(err, &nf) {
+		t.Errorf("unregistered provider: %v", err)
+	}
+}
+
 func TestPick(t *testing.T) {
 	r := NewResolver([]string{"anthropic", "openai", "groq"}, func(p string) bool { return p == "openai" })
 	c, err := r.Pick("", Settings{})

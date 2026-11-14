@@ -87,6 +87,9 @@ func newRootCmd(stdin io.Reader, piped bool, stdout, stderr io.Writer, code *int
   larp -p --model sonnet:high "explain this repository"
   git diff | larp -p "review this diff" --mode json`,
 		SilenceUsage: true,
+		// Messages, not subcommands: fang adds "completion", and a root with subcommands would
+		// otherwise reject every message as an unknown command.
+		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			err := run(cmd.Context(), f, args, stdin, piped, stdout, stderr)
 			var ee exitError
@@ -331,8 +334,11 @@ func chooseModel(f flags, st settings.Settings, opts *agent.Options, resumed boo
 	return nil
 }
 
-// hasKey reports whether a provider's API key is set in the environment.
+// hasKey reports whether a provider's API key is set in the environment, or it needs none.
 func hasKey(provider string) bool {
+	if bifrostx.Keyless(provider) {
+		return true
+	}
 	env := bifrostx.EnvVar(provider)
 	return env != "" && os.Getenv(env) != ""
 }
