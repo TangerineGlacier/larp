@@ -1,0 +1,29 @@
+{"send": {"id": "1", "type": "prompt", "message": "one"}}
+{"until": {"type": "agent_end"}}
+{"send": {"id": "2", "type": "prompt", "message": "two"}}
+{"until": {"type": "agent_end"}}
+{"send": {"id": "3", "type": "get_session_stats"}}
+{"expect": {"id": "3", "success": true, "data": {"userMessages": 2, "assistantMessages": 2, "toolCalls": 0}}}
+{"send": {"id": "4", "type": "get_last_assistant_text"}}
+{"expect": {"id": "4", "success": true, "data": {"text": "second answer"}}}
+{"send": {"id": "5", "type": "get_fork_messages"}}
+{"expect": {"id": "5", "success": true}}
+{"send": {"id": "6", "type": "set_session_name", "name": "demo"}}
+{"expect": {"id": "6", "success": true}}
+{"send": {"id": "7", "type": "get_state"}}
+{"expect": {"id": "7", "success": true, "data": {"sessionName": "demo", "thinkingLevel": "off", "isStreaming": false}}}
+{"send": {"id": "8", "type": "set_thinking_level", "level": "low"}}
+{"expect": {"id": "8", "success": true}}
+{"send": {"id": "9", "type": "get_available_thinking_levels"}}
+{"expect": {"id": "9", "success": true, "data": {"levels": ["off", "minimal", "low", "medium", "high"]}}}
+{"send": {"id": "10", "type": "get_tree"}}
+{"expect": {"id": "10", "success": true}}
+{"send": {"id": "11", "type": "clone"}}
+{"expect": {"id": "11", "success": true, "data": {"cancelled": false}}}
+{"send": {"id": "12", "type": "get_entries", "since": "nope"}}
+{"expect": {"id": "12", "success": false, "code": "not_found"}}
+{"send": {"id": "13", "type": "cycle_model"}}
+{"expect": {"id": "13", "success": true, "data": null}}
+{"send": {"id": "14", "type": "shutdown"}}
+{"expect": {"id": "14", "success": true}}
+{"exit": true}

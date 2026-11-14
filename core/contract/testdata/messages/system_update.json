@@ -1,0 +1,11 @@
+{
+  "role": "system",
+  "timestamp": 1792000009000,
+  "content": [{"type": "text", "text": "Prefer small diffs."}],
+  "sections": {
+    "env": "Environment:\n- Working directory: /repo\n- Date: 2026-11-13",
+    "agents:/repo/AGENTS.md": null
+  },
+  "toolsAdded": [{"name": "grep", "description": "Search files", "parameters": {"type": "object"}}],
+  "toolsRemoved": [{"name": "bash"}]
+}

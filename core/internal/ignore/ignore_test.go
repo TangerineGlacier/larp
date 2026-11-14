@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sreevatsansridhar/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/larptest"
 )
 
 func TestParseAndMatchBasics(t *testing.T) {

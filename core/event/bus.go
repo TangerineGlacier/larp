@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 // Bus stamps events with metadata and delivers them to every consumer: synchronous

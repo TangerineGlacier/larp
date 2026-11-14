@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
-	"github.com/sreevatsansridhar/larp/core/execenv"
-	"github.com/sreevatsansridhar/larp/core/tool"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/execenv"
+	"github.com/TangerineGlacier/larp/core/tool"
 )
 
 const writeDescription = `Create a file, or replace an existing file's entire content.

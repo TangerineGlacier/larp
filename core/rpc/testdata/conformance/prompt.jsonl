@@ -1,10 +1,10 @@
-{"send": {"id": "1", "type": "prompt", "content": "hi"}}
-{"expect": {"type": "response", "id": "1", "command": "prompt", "ok": true}}
+{"send": {"id": "1", "type": "prompt", "message": "hi"}}
+{"expect": {"type": "response", "id": "1", "command": "prompt", "success": true, "data": {"disposition": "started"}}}
 {"until": {"type": "agent_end", "reason": "completed", "turns": 1}}
 {"send": {"id": "2", "type": "get_state"}}
-{"expect": {"id": "2", "ok": true, "data": {"running": false, "messageCount": 2, "model": {"id": "mock-1"}}}}
+{"expect": {"id": "2", "success": true, "data": {"isStreaming": false, "messageCount": 2, "model": {"id": "mock-1"}}}}
 {"send": {"id": "3", "type": "get_messages"}}
-{"expect": {"id": "3", "ok": true}}
+{"expect": {"id": "3", "success": true}}
 {"send": {"id": "4", "type": "shutdown"}}
-{"expect": {"id": "4", "ok": true}}
+{"expect": {"id": "4", "success": true}}
 {"exit": true}

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 // Local is the contract.ExecEnv for the machine the engine runs on.

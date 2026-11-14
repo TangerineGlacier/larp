@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 // benchEvent is a typical streaming event (a text delta).

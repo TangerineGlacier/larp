@@ -1,5 +1,5 @@
 {
-  "role": "tool_result",
+  "role": "toolResult",
   "id": "m_05",
   "timestamp": 1792000003000,
   "toolCallId": "tc_1",
@@ -9,5 +9,6 @@
     {"type": "image", "mimeType": "image/jpeg", "data": "/9j/4AAQ"}
   ],
   "isError": false,
-  "details": {"path": "a.go", "totalLines": 1, "truncated": false, "nested": {"list": [1, 2.5, null, "x"]}}
+  "details": {"path": "a.go", "totalLines": 1, "truncated": false, "nested": {"list": [1, 2.5, null, "x"]}},
+  "durationMs": 12
 }

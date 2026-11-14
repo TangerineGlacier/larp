@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
-	"github.com/sreevatsansridhar/larp/core/larptest"
-	"github.com/sreevatsansridhar/larp/core/session"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/session"
 )
 
 func TestMain(m *testing.M) { larptest.VerifyNoLeaks(m) }
@@ -68,21 +68,29 @@ func TestRunTaskEndToEnd(t *testing.T) {
 	}
 	// The system prompt is built from the base instructions, tools, AGENTS.md and env,
 	// and is identical in every request.
-	sys := p.Requests()[0].System
+	sys := contract.InitialSystemMessage(p.Requests()[0].Messages)
+	if sys == nil {
+		t.Fatal("no leading system message")
+	}
 	var ids []string
-	for _, part := range sys {
-		ids = append(ids, part.ID)
+	for _, sec := range sys.Sections {
+		ids = append(ids, sec.Name)
 	}
 	if strings.Join(ids, ",") != "base,tools,agents:"+filepath.Join(dir, "AGENTS.md")+",env" ||
-		!strings.Contains(sys[0].Text, "L.A.R.P.") || !strings.Contains(sys[2].Text, "Use tabs.") {
+		!strings.Contains(sys.Sections[0].Text, "L.A.R.P.") || !strings.Contains(sys.Sections[2].Text, "Use tabs.") {
 		t.Errorf("system %v", ids)
 	}
 	for _, req := range p.Requests()[1:] {
-		if !reflect.DeepEqual(req.System, sys) {
+		if !reflect.DeepEqual(contract.InitialSystemMessage(req.Messages), sys) {
 			t.Error("system prompt changed between requests")
 		}
+		for _, m := range req.Messages[1:] {
+			if _, patched := m.(*contract.SystemMessage); patched {
+				t.Error("a patch was appended although nothing changed")
+			}
+		}
 	}
-	if tools := p.Requests()[0].Tools; len(tools) != 7 {
+	if tools := p.Requests()[0].Tools(); len(tools) != 7 {
 		t.Errorf("default tools: %d", len(tools))
 	}
 }
@@ -95,11 +103,11 @@ func TestRunTaskReadOnlyToolsAndSystemPrompt(t *testing.T) {
 	})
 	req := p.Requests()[0]
 	var names []string
-	for _, ts := range req.Tools {
+	for _, ts := range req.Tools() {
 		names = append(names, ts.Name)
 	}
-	if strings.Join(names, ",") != "read,grep,find,ls" || req.System[0].Text != "Custom base." {
-		t.Errorf("tools %v system %q", names, req.System[0].Text)
+	if strings.Join(names, ",") != "read,grep,find,ls" || contract.InitialSystemMessage(req.Messages).Sections[0].Text != "Custom base." {
+		t.Errorf("tools %v system %q", names, contract.InitialSystemMessage(req.Messages).Sections[0].Text)
 	}
 	if res.EndReason != contract.EndCompleted || !strings.Contains(res.Events[len(res.Events)-1].(*contract.AgentEnd).FinalMessage.Content.Text(), "ok") {
 		t.Errorf("result %+v", res.EndReason)
@@ -203,7 +211,7 @@ func TestImagesOnlyPrompt(t *testing.T) {
 		CWD: tempDir(t), Provider: p,
 		Images: []*contract.ImageBlock{{MimeType: "image/png", Data: "AA=="}},
 	})
-	if res.EndReason != contract.EndCompleted || len(p.Requests()[0].Messages[0].(*contract.UserMessage).Content) != 1 {
+	if res.EndReason != contract.EndCompleted || len(contract.ConversationMessages(p.Requests()[0].Messages)[0].(*contract.UserMessage).Content) != 1 {
 		t.Errorf("%+v", res)
 	}
 }
@@ -220,7 +228,9 @@ func TestRunTaskPersist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if msgs, _, _ := s.BuildContext(); len(msgs) != 2 || msgs[1].(*contract.AssistantMessage).Content.Text() != "saved" {
+	// The system message (prompt and tools) is persisted ahead of the conversation, and survives the file.
+	if msgs, _, _ := s.BuildContext(); len(msgs) != 3 || msgs[0].Role() != contract.RoleSystem ||
+		len(msgs[0].(*contract.SystemMessage).ToolsAdded) != 7 || msgs[2].(*contract.AssistantMessage).Content.Text() != "saved" {
 		t.Errorf("persisted %d messages", len(msgs))
 	}
 }

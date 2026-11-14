@@ -15,7 +15,7 @@ import (
 	"fmt"
 	"regexp"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 // Rule blocks commands matching Pattern.

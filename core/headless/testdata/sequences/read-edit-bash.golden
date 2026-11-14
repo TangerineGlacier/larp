@@ -7,42 +7,42 @@ tool_call_start read
 tool_call_end
 tool_call_start read
 tool_call_end
-message_end assistant tool_use
+message_end assistant toolUse
 usage
 tool_execution_start read {"path":"math.go"}
 tool_execution_start read {"path":"math_test.go"}
 tool_execution_end read error=false
 tool_execution_end read error=false
-message_start tool_result
-message_end tool_result
-message_start tool_result
-message_end tool_result
+message_start toolResult
+message_end toolResult
+message_start toolResult
+message_end toolResult
 turn_end
 turn_start 2
 message_start assistant
 tool_call_start edit
 tool_call_end
-message_end assistant tool_use
+message_end assistant toolUse
 usage
 tool_execution_start edit {"path":"math.go","edits":[{"oldText":"\treturn a\n","newText":"\treturn a + b\n"}]}
 tool_execution_end edit error=false
-message_start tool_result
-message_end tool_result
+message_start toolResult
+message_end toolResult
 turn_end
 turn_start 3
 message_start assistant
 tool_call_start bash
 tool_call_end
-message_end assistant tool_use
+message_end assistant toolUse
 usage
 tool_execution_start bash {"command":"go test ./...","timeoutSec":300}
 tool_execution_end bash error=false
-message_start tool_result
-message_end tool_result
+message_start toolResult
+message_end toolResult
 turn_end
 turn_start 4
 message_start assistant
-message_end assistant end_turn
+message_end assistant stop
 usage
 turn_end
 agent_end completed

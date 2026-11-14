@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
-	"github.com/sreevatsansridhar/larp/core/larptest"
-	"github.com/sreevatsansridhar/larp/core/tool"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/tool"
 )
 
 // ---- helpers ----
@@ -184,8 +184,8 @@ func TestToolTurnGolden(t *testing.T) {
 	if last.ToolCallID != "call_1_1" || last.Content.Text() != "echo: x" {
 		t.Errorf("tool result sent = %+v", last)
 	}
-	if len(req.Tools) != 1 || req.Tools[0].Name != "echo" {
-		t.Errorf("tools sent = %+v", req.Tools)
+	if tools := req.Tools(); len(tools) != 1 || tools[0].Name != "echo" {
+		t.Errorf("tools sent = %+v", tools)
 	}
 	if a.State().Usage.InputTokens != 50 {
 		t.Errorf("state usage = %+v", a.State().Usage)
@@ -484,7 +484,7 @@ func TestTransformContext(t *testing.T) {
 	reg, _ := tool.NewRegistry(echoTool())
 	a, _ := New(Options{
 		Provider: m, Tools: reg,
-		System: []contract.SystemPart{{ID: "base", Text: "be brief", Cache: &contract.CacheHint{TTL: "1h"}}},
+		System: []contract.Section{{Name: "base", Text: "be brief", Cache: &contract.CacheHint{TTL: "1h"}}},
 		TransformContext: func(_ context.Context, req *contract.Request, info contract.TurnInfo) (*contract.Request, error) {
 			calls++
 			switch mode {
@@ -498,8 +498,9 @@ func TestTransformContext(t *testing.T) {
 			if info.Turn != 1 || info.Model.ID != "mock-1" || info.RunID == "" {
 				t.Errorf("info = %+v", info)
 			}
-			req.System[0].Cache.Breakpoint = true
-			req.Tools[0].Cache = &contract.CacheHint{Breakpoint: true}
+			sm := contract.InitialSystemMessage(req.Messages)
+			sm.Sections[0].Cache.Breakpoint = true
+			sm.ToolsAdded[0].Cache = &contract.CacheHint{Breakpoint: true}
 			last := req.Messages[len(req.Messages)-1].(*contract.UserMessage)
 			last.Content[0].(*contract.TextBlock).Text = "rewritten"
 			return req, nil
@@ -511,10 +512,11 @@ func TestTransformContext(t *testing.T) {
 		t.Fatalf("res %+v calls %d", res, calls)
 	}
 	sent := m.Requests()[0]
-	if !sent.System[0].Cache.Breakpoint || sent.System[0].Cache.TTL != "1h" || !sent.Tools[0].Cache.Breakpoint {
-		t.Errorf("hints not sent: %+v %+v", sent.System[0].Cache, sent.Tools[0].Cache)
+	ssm := contract.InitialSystemMessage(sent.Messages)
+	if !ssm.Sections[0].Cache.Breakpoint || ssm.Sections[0].Cache.TTL != "1h" || !ssm.ToolsAdded[0].Cache.Breakpoint {
+		t.Errorf("hints not sent: %+v %+v", ssm.Sections[0].Cache, ssm.ToolsAdded[0].Cache)
 	}
-	if sent.Messages[0].(*contract.UserMessage).Content.Text() != "rewritten" {
+	if sent.Messages[1].(*contract.UserMessage).Content.Text() != "rewritten" {
 		t.Error("transformed message not sent")
 	}
 	if a.Messages()[0].(*contract.UserMessage).Content.Text() != "original" || a.opts.System[0].Cache.Breakpoint {
@@ -540,13 +542,14 @@ func TestCacheHintsPassThroughUntouched(t *testing.T) {
 	reg, _ := tool.NewRegistry()
 	a, _ := New(Options{
 		Provider: m, Tools: reg, Messages: contract.Messages{seed},
-		System: []contract.SystemPart{{ID: "base", Text: "s", Cache: hint}}, MaxOutputTokens: 123, Thinking: contract.ThinkingHigh,
+		System: []contract.Section{{Name: "base", Text: "s", Cache: hint}}, MaxOutputTokens: 123, Thinking: contract.ThinkingHigh,
 	})
 	defer a.Close()
 	run(t, a, "now")
 	req := m.Requests()[0]
-	got := req.Messages[0].(*contract.UserMessage)
-	if string(got.Cache.Meta) != `{"slot":1}` || got.Content[0].(*contract.TextBlock).Cache.TTL != "5m" || req.System[0].Cache.TTL != "5m" {
+	got := req.Messages[1].(*contract.UserMessage) // [0] is the system message
+	if string(got.Cache.Meta) != `{"slot":1}` || got.Content[0].(*contract.TextBlock).Cache.TTL != "5m" ||
+		contract.InitialSystemMessage(req.Messages).Sections[0].Cache.TTL != "5m" {
 		t.Errorf("hints changed: %+v", got)
 	}
 	if req.MaxOutputTokens != 123 || req.Thinking != contract.ThinkingHigh || !strings.Contains(string(req.Metadata), `"runId"`) {

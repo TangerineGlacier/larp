@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 func encodeAll(ch <-chan contract.ProviderEvent) []string {
@@ -30,8 +30,10 @@ func TestRecordReplays(t *testing.T) {
 	)
 	rec := Record(inner, path)
 	secret := &contract.Request{
-		System:   []contract.SystemPart{{ID: "base", Text: "SECRET-SYSTEM"}},
-		Messages: contract.Messages{&contract.UserMessage{Content: contract.Blocks{&contract.TextBlock{Text: "SECRET-PROMPT"}}}},
+		Messages: contract.Messages{
+			&contract.SystemMessage{Sections: []contract.Section{{Name: "base", Text: "SECRET-SYSTEM"}}},
+			&contract.UserMessage{Content: contract.Blocks{&contract.TextBlock{Text: "SECRET-PROMPT"}}},
+		},
 		Metadata: json.RawMessage(`{"apiKey":"sk-SECRET"}`),
 	}
 	var live [][]string

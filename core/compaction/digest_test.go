@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 func call(id, name, args string) *contract.AssistantMessage {
@@ -120,7 +120,7 @@ func TestDigestCompact(t *testing.T) {
 	if err != nil || res == nil {
 		t.Fatalf("%v %v", res, err)
 	}
-	if res.KeepFromIndex != 4 || res.Summary.Origin != contract.OriginCompactionSummary || res.Summary.Timestamp != now.UnixMilli() {
+	if cutOf(res) != 4 || res.Summaries[0].Summary == "" || res.Summaries[0].Timestamp != now.UnixMilli() {
 		t.Errorf("result %+v", res)
 	}
 	if string(res.Details) != `{"compactedMessages":4}` {
@@ -128,8 +128,8 @@ func TestDigestCompact(t *testing.T) {
 	}
 	// The target caps the tail: half of 2000 is 1000 tokens, one message.
 	res, _ = d.Compact(context.Background(), contract.CompactionInput{Messages: msgs, TargetTokens: 2000})
-	if res.KeepFromIndex != 5 {
-		t.Errorf("capped keep index %d", res.KeepFromIndex)
+	if cutOf(res) != 5 {
+		t.Errorf("capped keep index %d", cutOf(res))
 	}
 	// Nothing old enough.
 	if res, err := (&Digest{}).Compact(context.Background(), contract.CompactionInput{Messages: msgs[:2]}); res != nil || err != nil {
@@ -188,7 +188,7 @@ func TestDigestTextLimits(t *testing.T) {
 
 func TestDigestCarriesEarlierSummary(t *testing.T) {
 	first := DigestText(contract.Messages{text(contract.RoleUser, "build the parser")}, 4000)
-	prev := &contract.UserMessage{Origin: contract.OriginCompactionSummary, Content: contract.Blocks{&contract.TextBlock{Text: first}}}
+	prev := &contract.CompactionSummaryMessage{Summary: first}
 	got := DigestText(contract.Messages{prev, text(contract.RoleUser, "now add tests")}, 4000)
 	if !strings.Contains(got, "Summary of the conversation before that:\nUser requests:\n- build the parser") {
 		t.Errorf("earlier summary not carried:\n%s", got)
@@ -200,12 +200,24 @@ func TestDigestCarriesEarlierSummary(t *testing.T) {
 
 func TestEstimateIgnoresUsageBeforeSummary(t *testing.T) {
 	old := &contract.AssistantMessage{Timestamp: 1, Usage: &contract.Usage{InputTokens: 150_000}}
-	sum := &contract.UserMessage{Timestamp: 2, Origin: contract.OriginCompactionSummary, Content: contract.Blocks{&contract.TextBlock{Text: "abcd"}}}
-	if got := Estimate(&contract.Request{Messages: contract.Messages{sum, old}}); got != 5+4 {
+	sum := &contract.CompactionSummaryMessage{Timestamp: 2, Summary: "abcd"}
+	if got := Estimate(&contract.Request{Messages: contract.Messages{sum, old}}); got != MessageTokens(sum)+MessageTokens(old) {
 		t.Errorf("estimate %d: usage from before the compaction was trusted", got)
 	}
 	newer := &contract.AssistantMessage{Timestamp: 3, Usage: &contract.Usage{InputTokens: 100}}
 	if got := Estimate(&contract.Request{Messages: contract.Messages{sum, newer}}); got != 100 {
 		t.Errorf("estimate %d, want 100", got)
 	}
+}
+
+// cutOf is the number of leading messages a prefix plan summarizes.
+func cutOf(res *contract.CompactionResult) int {
+	n := 0
+	for _, d := range res.Plan {
+		if d != contract.Summarize {
+			break
+		}
+		n++
+	}
+	return n
 }

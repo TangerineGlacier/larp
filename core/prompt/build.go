@@ -13,7 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 // DefaultMaxFileBytes is the size above which an AGENTS.md file is truncated.
@@ -28,7 +28,7 @@ var DefaultContextFileNames = []string{ContextFileName, "CLAUDE.md"}
 
 // Contribution is an extension's system-prompt contributor.
 type Contribution struct {
-	// Name is the extension name; parts whose ID does not start with "ext:" get the
+	// Name is the extension name; sections whose name does not start with "ext:" get the
 	// prefix "ext:<Name>:".
 	Name string
 	Fn   contract.PromptContributor
@@ -40,7 +40,7 @@ type Options struct {
 	Base string
 	// Builder, when set, replaces the whole builder: Build returns what it returns.
 	Builder contract.PromptContributor
-	// Contributions are appended in order as "ext:" parts.
+	// Contributions are appended in order as "ext:" sections.
 	Contributions []Contribution
 	// ContextFileNames are the file names looked for in each directory, in order of
 	// preference; the first that exists is used (nil = DefaultContextFileNames).
@@ -49,21 +49,24 @@ type Options struct {
 	MaxFileBytes int
 	// Now gives the date in the env part; nil means time.Now.
 	Now func() time.Time
+	// NoSkills leaves skills out of the prompt (they are discovered otherwise; see DiscoverSkills).
+	NoSkills bool
 	// Warn receives non-fatal problems (an unreadable context file, a failing
 	// contributor); nil drops them.
 	Warn func(msg string)
 }
 
-// Build assembles the system prompt. The parts come in a fixed order so prompt caching
-// works: "base", "tools", one "agents:<path>" part per context file (the global one in
+// Build assembles the system prompt as named sections. They come in a fixed order so prompt caching
+// works: "base", "tools", one "agents:<path>" section per context file (the global one in
 // pc.GlobalDir, then one per directory from the repository root down to pc.CWD: AGENTS.md,
-// or CLAUDE.md where there is no AGENTS.md; see Options.ContextFileNames), "env", then
-// extension contributions. Identical inputs give byte-identical output.
+// or CLAUDE.md where there is no AGENTS.md; see Options.ContextFileNames), "skills" (when any
+// skill is visible; see DiscoverSkills), "env", then extension contributions. Identical inputs
+// give byte-identical output.
 //
 // The repository root is the nearest ancestor of pc.CWD that contains .git (a directory
 // or a file); without one, only pc.CWD is searched. Repository files are read through
 // pc.Env; the global file is read from the local disk.
-func Build(ctx context.Context, pc contract.PromptContext, opts Options) ([]contract.SystemPart, error) {
+func Build(ctx context.Context, pc contract.PromptContext, opts Options) ([]contract.Section, error) {
 	if opts.Builder != nil {
 		return opts.Builder(ctx, pc)
 	}
@@ -71,17 +74,24 @@ func Build(ctx context.Context, pc contract.PromptContext, opts Options) ([]cont
 	if err != nil {
 		return nil, err
 	}
-	return assemble(ctx, pc, opts, files, root)
+	return assemble(ctx, pc, opts, files, root, skillsFor(ctx, pc, opts))
 }
 
-func assemble(ctx context.Context, pc contract.PromptContext, opts Options, files []contextFile, root string) ([]contract.SystemPart, error) {
+func skillsFor(ctx context.Context, pc contract.PromptContext, opts Options) []Skill {
+	if opts.NoSkills {
+		return nil
+	}
+	return DiscoverSkills(ctx, pc, opts.Warn)
+}
+
+func assemble(ctx context.Context, pc contract.PromptContext, opts Options, files []contextFile, root string, skills []Skill) ([]contract.Section, error) {
 	base := opts.Base
 	if base == "" {
 		base = Base
 	}
-	parts := []contract.SystemPart{{ID: "base", Text: base}}
+	parts := []contract.Section{{Name: "base", Text: base}}
 	if len(pc.Tools) > 0 {
-		parts = append(parts, contract.SystemPart{ID: "tools", Text: toolsText(pc.Tools)})
+		parts = append(parts, contract.Section{Name: "tools", Text: toolsText(pc.Tools)})
 	}
 	limit := opts.MaxFileBytes
 	if limit <= 0 {
@@ -97,10 +107,13 @@ func assemble(ctx context.Context, pc contract.PromptContext, opts Options, file
 			continue
 		}
 		if text := contextText(f.path, data, limit); text != "" {
-			parts = append(parts, contract.SystemPart{ID: "agents:" + f.path, Text: text})
+			parts = append(parts, contract.Section{Name: "agents:" + f.path, Text: text})
 		}
 	}
-	parts = append(parts, contract.SystemPart{ID: "env", Text: envText(pc, root, opts.Now)})
+	if text := skillsText(skills, pc.Tools); text != "" {
+		parts = append(parts, contract.Section{Name: "skills", Text: text})
+	}
+	parts = append(parts, contract.Section{Name: "env", Text: envText(pc, root, opts.Now)})
 	for _, c := range opts.Contributions {
 		extra, err := callContributor(ctx, c.Fn, pc)
 		if err != nil {
@@ -111,8 +124,8 @@ func assemble(ctx context.Context, pc contract.PromptContext, opts Options, file
 			continue
 		}
 		for _, p := range extra {
-			if !strings.HasPrefix(p.ID, "ext:") {
-				p.ID = "ext:" + c.Name + ":" + p.ID
+			if !strings.HasPrefix(p.Name, "ext:") {
+				p.Name = "ext:" + c.Name + ":" + p.Name
 			}
 			parts = append(parts, p)
 		}
@@ -126,7 +139,7 @@ func warn(opts Options, msg string) {
 	}
 }
 
-func callContributor(ctx context.Context, fn contract.PromptContributor, pc contract.PromptContext) (parts []contract.SystemPart, err error) {
+func callContributor(ctx context.Context, fn contract.PromptContributor, pc contract.PromptContext) (parts []contract.Section, err error) {
 	defer func() {
 		if v := recover(); v != nil {
 			parts, err = nil, fmt.Errorf("panic: %v", v)
@@ -284,7 +297,7 @@ type Cache struct {
 
 	mu    sync.Mutex
 	key   string
-	parts []contract.SystemPart
+	parts []contract.Section
 	// builds counts rebuilds, for tests.
 	builds int
 }
@@ -294,7 +307,7 @@ func NewCache(opts Options) *Cache { return &Cache{opts: opts} }
 
 // Build returns the system prompt for pc, rebuilding it only if an input changed. The
 // returned slice must not be modified.
-func (c *Cache) Build(ctx context.Context, pc contract.PromptContext) ([]contract.SystemPart, error) {
+func (c *Cache) Build(ctx context.Context, pc contract.PromptContext) ([]contract.Section, error) {
 	if c.opts.Builder != nil {
 		return c.opts.Builder(ctx, pc)
 	}
@@ -306,13 +319,14 @@ func (c *Cache) Build(ctx context.Context, pc contract.PromptContext) ([]contrac
 	if now == nil {
 		now = time.Now
 	}
-	key := cacheKey(pc, files, root, now().Format("2006-01-02"))
+	skills := skillsFor(ctx, pc, c.opts)
+	key := cacheKey(pc, files, root, now().Format("2006-01-02"), skills)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.parts != nil && key == c.key {
 		return c.parts, nil
 	}
-	parts, err := assemble(ctx, pc, c.opts, files, root)
+	parts, err := assemble(ctx, pc, c.opts, files, root, skills)
 	if err != nil {
 		return nil, err
 	}
@@ -321,7 +335,7 @@ func (c *Cache) Build(ctx context.Context, pc contract.PromptContext) ([]contrac
 	return parts, nil
 }
 
-func cacheKey(pc contract.PromptContext, files []contextFile, root, date string) string {
+func cacheKey(pc contract.PromptContext, files []contextFile, root, date string, skills []Skill) string {
 	h := sha256.New()
 	tools, _ := json.Marshal(pc.Tools)
 	model, _ := json.Marshal(pc.Model)
@@ -332,6 +346,9 @@ func cacheKey(pc contract.PromptContext, files []contextFile, root, date string)
 	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00", tools, model, pc.CWD, root, osName, date)
 	for _, f := range files {
 		fmt.Fprintf(h, "%s\x00%s\x00", f.path, f.stat)
+	}
+	for _, s := range skills {
+		fmt.Fprintf(h, "skill\x00%s\x00%s\x00", s.Path, s.stat)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

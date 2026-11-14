@@ -3,8 +3,8 @@ package contract_test
 import (
 	"fmt"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
-	"github.com/sreevatsansridhar/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/larptest"
 )
 
 // A provider package registers itself in init (docs/contracts.md, "Registering

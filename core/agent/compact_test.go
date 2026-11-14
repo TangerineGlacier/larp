@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sreevatsansridhar/larp/core/compaction"
-	"github.com/sreevatsansridhar/larp/core/contract"
-	"github.com/sreevatsansridhar/larp/core/larptest"
-	"github.com/sreevatsansridhar/larp/core/tool"
+	"github.com/TangerineGlacier/larp/core/compaction"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/tool"
 )
 
 // smallModel has a 4000-token window: with a 1000-token reserve, compaction is due at
@@ -55,9 +55,13 @@ func wait(t *testing.T, r *Run) ([]contract.Event, RunResult) {
 	return events, res
 }
 
+// firstText is the text of a user message or a compaction summary.
 func firstText(m contract.Message) string {
-	if u, ok := m.(*contract.UserMessage); ok {
-		return u.Content.Text()
+	switch m := m.(type) {
+	case *contract.UserMessage:
+		return m.Content.Text()
+	case *contract.CompactionSummaryMessage:
+		return m.Summary
 	}
 	return ""
 }
@@ -96,7 +100,7 @@ func TestThresholdCompaction(t *testing.T) {
 		t.Fatalf("%d compactions in %d runs", compactions, runs)
 	}
 	msgs := a.Messages()
-	if u, ok := msgs[0].(*contract.UserMessage); !ok || u.Origin != contract.OriginCompactionSummary {
+	if _, ok := msgs[0].(*contract.CompactionSummaryMessage); !ok {
 		t.Fatalf("first message %#v", msgs[0])
 	}
 	if !strings.Contains(firstText(msgs[0]), "Summary of the conversation before that") {
@@ -104,18 +108,26 @@ func TestThresholdCompaction(t *testing.T) {
 	}
 	larptest.AssertConsistent(t, msgs)
 	// The session rebuilds the same in-context view and keeps the full history.
+	// The in-context view includes the system messages: compaction replays them into one
+	// at the cut, and the session rebuilds the same one (from the entry's snapshot).
 	built, _, _ := s.BuildContext()
-	if jsonOf(t, built) != jsonOf(t, msgs) {
-		t.Errorf("session context differs from the agent's:\n%s\n%s", jsonOf(t, built), jsonOf(t, msgs))
+	a.mu.Lock()
+	transcript := append(contract.Messages(nil), a.messages...)
+	a.mu.Unlock()
+	if jsonOf(t, built) != jsonOf(t, transcript) {
+		t.Errorf("session context differs from the agent's:\n%s\n%s", jsonOf(t, built), jsonOf(t, transcript))
+	}
+	if sm := contract.InitialSystemMessage(transcript); sm == nil || len(sm.ToolsAdded) == 0 {
+		t.Errorf("the compacted context lost the system message: %#v", transcript[0])
 	}
 	n := 0
 	for _, e := range s.Entries() {
-		if _, ok := e.(*contract.MessageEntry); ok {
+		if me, ok := e.(*contract.MessageEntry); ok && me.Message.Role() != contract.RoleSystem {
 			n++
 		}
 	}
 	if n != 2*runs {
-		t.Errorf("session holds %d messages, want all %d", n, 2*runs)
+		t.Errorf("session holds %d conversation messages, want all %d", n, 2*runs)
 	}
 }
 
@@ -168,8 +180,11 @@ func TestOverflowCompactsAndRetries(t *testing.T) {
 	}
 	// The retry request starts with the summary and does not resend the failed message.
 	req := m.Requests()[2]
-	if u, ok := req.Messages[0].(*contract.UserMessage); !ok || u.Origin != contract.OriginCompactionSummary {
-		t.Fatalf("retry request starts with %#v", req.Messages[0])
+	if u, ok := conv(req)[0].(*contract.UserMessage); !ok || !strings.HasPrefix(u.Content.Text(), contract.CompactionSummaryPrefix) {
+		t.Fatalf("retry request's conversation starts with %#v", conv(req)[0])
+	}
+	if sm := leading(req); sm == nil || len(sm.ToolsAdded) == 0 {
+		t.Errorf("the retry request lost the system message: %#v", req.Messages[0])
 	}
 	for _, msg := range req.Messages {
 		if am, ok := msg.(*contract.AssistantMessage); ok && am.StopReason == contract.StopError {
@@ -267,7 +282,7 @@ func TestManualCompact(t *testing.T) {
 	}
 	// The next run sends the summary.
 	run(t, a, "go on")
-	if req := m.Requests()[2]; req.Messages[0].(*contract.UserMessage).Origin != contract.OriginCompactionSummary {
+	if req := m.Requests()[2]; !strings.HasPrefix(conv(req)[0].(*contract.UserMessage).Content.Text(), contract.CompactionSummaryPrefix) {
 		t.Error("next request lacks the summary")
 	}
 	a.Close()
@@ -299,8 +314,20 @@ func (f fakeCompactor) Compact(ctx context.Context, in contract.CompactionInput)
 	return f.fn(ctx, in)
 }
 
-func summary(text string) *contract.UserMessage {
-	return &contract.UserMessage{Content: contract.Blocks{&contract.TextBlock{Text: text}}}
+func summary(text string) *contract.CompactionSummaryMessage {
+	return &contract.CompactionSummaryMessage{Summary: text}
+}
+
+// prefix is a plan that summarizes the first cut of n messages and keeps the rest.
+func prefix(n, cut int) []contract.Disposition {
+	plan := make([]contract.Disposition, n)
+	for i := range plan {
+		plan[i] = contract.Keep
+		if i < cut {
+			plan[i] = contract.Summarize
+		}
+	}
+	return plan
 }
 
 func TestCompactorFailuresLeaveContextUnchanged(t *testing.T) {
@@ -314,14 +341,22 @@ func TestCompactorFailuresLeaveContextUnchanged(t *testing.T) {
 		"panic": {func(context.Context, contract.CompactionInput) (*contract.CompactionResult, error) {
 			panic("kaboom")
 		}, "compaction_failed"},
-		"bad index": {func(context.Context, contract.CompactionInput) (*contract.CompactionResult, error) {
-			return &contract.CompactionResult{Summary: summary("s"), KeepFromIndex: 99}, nil
+		"wrong plan length": {func(context.Context, contract.CompactionInput) (*contract.CompactionResult, error) {
+			return &contract.CompactionResult{Plan: []contract.Disposition{contract.Summarize}, Summaries: []*contract.CompactionSummaryMessage{summary("s")}}, nil
 		}, "compaction_invalid"},
-		"no summary": {func(context.Context, contract.CompactionInput) (*contract.CompactionResult, error) {
-			return &contract.CompactionResult{KeepFromIndex: 1}, nil
+		"no summary": {func(_ context.Context, in contract.CompactionInput) (*contract.CompactionResult, error) {
+			return &contract.CompactionResult{Plan: prefix(len(in.Messages), 1)}, nil
 		}, "compaction_invalid"},
-		"empty summary": {func(context.Context, contract.CompactionInput) (*contract.CompactionResult, error) {
-			return &contract.CompactionResult{Summary: &contract.UserMessage{}, KeepFromIndex: 1}, nil
+		"empty summary": {func(_ context.Context, in contract.CompactionInput) (*contract.CompactionResult, error) {
+			return &contract.CompactionResult{Plan: prefix(len(in.Messages), 1), Summaries: []*contract.CompactionSummaryMessage{{}}}, nil
+		}, "compaction_invalid"},
+		"unknown disposition": {func(_ context.Context, in contract.CompactionInput) (*contract.CompactionResult, error) {
+			plan := prefix(len(in.Messages), 1)
+			plan[0] = "obliterate"
+			return &contract.CompactionResult{Plan: plan, Summaries: []*contract.CompactionSummaryMessage{summary("s")}}, nil
+		}, "compaction_invalid"},
+		"changes nothing": {func(_ context.Context, in contract.CompactionInput) (*contract.CompactionResult, error) {
+			return &contract.CompactionResult{Plan: prefix(len(in.Messages), 0)}, nil
 		}, "compaction_invalid"},
 	}
 	for name, c := range cases {
@@ -353,11 +388,10 @@ func TestCustomCompactorResult(t *testing.T) {
 	a := compactAgent(t, m, s, func(o *Options) {
 		o.Compactor = fakeCompactor{func(_ context.Context, in contract.CompactionInput) (*contract.CompactionResult, error) {
 			got = in
-			// Index 2 is a tool result: the engine moves the cut back to its call.
-			return &contract.CompactionResult{
-				Summary: summary("summed"), KeepFromIndex: 2,
-				Usage: &contract.Usage{InputTokens: 7, OutputTokens: 3},
-			}, nil
+			// Index 2 is a tool result: the engine keeps its call, the result's disposition.
+			res := contract.PrefixPlan(len(in.Messages), 2, summary("summed"))
+			res.Usage = &contract.Usage{InputTokens: 7, OutputTokens: 3}
+			return res, nil
 		}}
 	})
 	run(t, a, "hi")
@@ -407,10 +441,10 @@ func TestAbortDuringCompaction(t *testing.T) {
 	started := make(chan struct{})
 	m := larptest.NewMockProvider(larptest.Turn().Text("one").Build())
 	a := compactAgent(t, m, nil, func(o *Options) {
-		o.Compactor = fakeCompactor{func(ctx context.Context, _ contract.CompactionInput) (*contract.CompactionResult, error) {
+		o.Compactor = fakeCompactor{func(ctx context.Context, in contract.CompactionInput) (*contract.CompactionResult, error) {
 			close(started)
 			<-ctx.Done()
-			return &contract.CompactionResult{Summary: summary("late"), KeepFromIndex: 1}, nil
+			return contract.PrefixPlan(len(in.Messages), 1, summary("late")), nil
 		}}
 	})
 	run(t, a, "hi")
@@ -481,7 +515,7 @@ func jsonOf(t *testing.T, v any) string {
 func TestSummaryCompactorInTheLoop(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		m := larptest.NewMockProviderFunc(func(req *contract.Request, call int) larptest.TurnScript {
-			if len(req.System) > 0 && req.System[0].ID == "compaction" {
+			if sm := contract.InitialSystemMessage(req.Messages); sm != nil && len(sm.Sections) > 0 && sm.Sections[0].Name == "compaction" {
 				if fail {
 					return larptest.Turn().Error(contract.ErrOverloaded, "busy").Build()
 				}
@@ -542,7 +576,7 @@ func TestThresholdRetriedOnceContextGrows(t *testing.T) {
 	if skipped == 0 || skipped >= res.Turns {
 		t.Errorf("%d skipped attempts in %d turns", skipped, res.Turns)
 	}
-	if u := a.Messages()[0].(*contract.UserMessage); u.Origin != contract.OriginCompactionSummary {
+	if _, ok := a.Messages()[0].(*contract.CompactionSummaryMessage); !ok {
 		t.Error("the huge prompt was not compacted once the context grew")
 	}
 }

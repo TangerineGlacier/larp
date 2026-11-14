@@ -15,7 +15,7 @@ import (
 )
 
 // Module is the import path of the core module.
-const Module = "github.com/sreevatsansridhar/larp/core"
+const Module = "github.com/TangerineGlacier/larp/core"
 
 // Package is the subset of `go list -json` output the rules need.
 type Package struct {
@@ -43,6 +43,8 @@ var ranks = map[string]int{
 	"event":               1,
 	"execenv":             1,
 	"execenv/docker":      2, // builds on execenv's helpers
+	"catalog":             1, // pi's embedded model catalog
+	"bifrostx":            2, // the Bifrost adapter: contract, catalog and Bifrost (D-061)
 	"larptest":            1,
 	"tool":                2,
 	"tool/builtin":        3,
@@ -51,6 +53,7 @@ var ranks = map[string]int{
 	"extension":           3,
 	"session":             3,
 	"agent":               4,
+	"settings":            4, // user settings and model resolution for the binaries
 	"headless":            5,
 	"teabridge":           5,
 	"rpc":                 6,
@@ -60,6 +63,9 @@ var ranks = map[string]int{
 	"internal/archtest":   7, // test-only tooling, may look at everything
 	"internal/cmd":        7,
 }
+
+// bifrostModule is Bifrost's module path; only bifrostx may import it (D-061).
+const bifrostModule = "github.com/maximhq/bifrost"
 
 // edgePrefixes are the only core packages allowed to depend on Charm (D-024).
 var edgePrefixes = []string{"teabridge", "cmd", "examples"}
@@ -117,6 +123,9 @@ func CheckPackage(p Package) []Violation {
 		ir, isCore := rel(imp)
 		if hasPrefixPath(r, []string{"contract"}) && !IsStdlib(imp) && !isCore {
 			add("contract-stdlib-only", "imports %s; contract may import only the standard library", imp)
+		}
+		if !hasPrefixPath(r, []string{"bifrostx"}) && (imp == bifrostModule || strings.HasPrefix(imp, bifrostModule+"/")) {
+			add("bifrost-only-in-bifrostx", "imports %s; only bifrostx may import Bifrost", imp)
 		}
 		if hasPrefixPath(r, []string{"tool"}) && (imp == "os" || imp == "os/exec" || imp == "syscall") {
 			add("tools-no-os", "imports %s; tools must go through contract.ExecEnv", imp)

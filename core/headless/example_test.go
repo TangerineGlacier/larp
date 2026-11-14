@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
-	"github.com/sreevatsansridhar/larp/core/headless"
-	"github.com/sreevatsansridhar/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/headless"
+	"github.com/TangerineGlacier/larp/core/larptest"
 )
 
 // A benchmark harness runs one task and reads the metrics.

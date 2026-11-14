@@ -1,0 +1,15 @@
+{
+  "role": "system",
+  "timestamp": 1792000000000,
+  "content": [],
+  "sections": {
+    "base": "You are a coding agent.",
+    "agents:/repo/AGENTS.md": "# Repo rules\nRun the tests.",
+    "env": "Environment:\n- Working directory: /repo"
+  },
+  "sectionCacheHints": {"env": {"breakpoint": true, "ttl": "1h"}},
+  "toolsAdded": [
+    {"name": "read", "description": "Read a file", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}},
+    {"name": "bash", "description": "Run a command", "parameters": {"type": "object"}, "cacheHint": {"breakpoint": true}}
+  ]
+}

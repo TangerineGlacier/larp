@@ -1,1 +1,1 @@
-{"turns": [{"text": "Hello from the scripted model.", "usage": {"inputTokens": 10, "outputTokens": 6}}]}
+{"turns": [{"text": "Hello from the scripted model.", "usage": {"input": 10, "output": 6}}]}

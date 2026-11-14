@@ -11,6 +11,22 @@ import (
 	"github.com/google/go-cmp/cmp"
 )
 
+// sameJSON fails unless a and b are the same JSON value. Key order is ignored: pi writes
+// its keys in its own order.
+func sameJSON(t testing.TB, a, b []byte) {
+	t.Helper()
+	var x, y any
+	if err := json.Unmarshal(a, &x); err != nil {
+		t.Fatalf("not JSON: %v\n%s", err, a)
+	}
+	if err := json.Unmarshal(b, &y); err != nil {
+		t.Fatalf("not JSON: %v\n%s", err, b)
+	}
+	if diff := cmp.Diff(y, x); diff != "" {
+		t.Errorf("JSON differs (-want +got):\n%s\n got: %s\nwant: %s", diff, a, b)
+	}
+}
+
 func compactJSON(t testing.TB, data []byte) []byte {
 	t.Helper()
 	var buf bytes.Buffer
@@ -39,9 +55,7 @@ func TestMessageGoldenFixturesRoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Marshal: %v", err)
 			}
-			if want := compactJSON(t, data); !bytes.Equal(got, want) {
-				t.Errorf("round trip changed the JSON\n got: %s\nwant: %s", got, want)
-			}
+			sameJSON(t, got, data)
 		})
 	}
 }
@@ -71,9 +85,7 @@ func TestMessagesSliceRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(got, arr) {
-		t.Errorf("Messages round trip changed JSON\n got: %s\nwant: %s", got, arr)
-	}
+	sameJSON(t, got, arr)
 }
 
 func TestDecodedTypesAndFields(t *testing.T) {
@@ -105,7 +117,7 @@ func TestDecodedTypesAndFields(t *testing.T) {
 	if string(calls[1].Args) != "{}" {
 		t.Errorf("args with error = %s, want {}", calls[1].Args)
 	}
-	if am.Usage == nil || am.Usage.ReasoningTokens == nil || *am.Usage.ReasoningTokens != 20 || am.Usage.Cost.Total != 0.0019 {
+	if am.Usage == nil || am.Usage.ReasoningTokens == nil || *am.Usage.ReasoningTokens != 20 || am.Usage.Cost.Total != 0.0023 || !am.Usage.Cost.TotalFromProvider {
 		t.Errorf("usage = %+v", am.Usage)
 	}
 	if am.Content.Text() != "Let me look." {
@@ -113,6 +125,19 @@ func TestDecodedTypesAndFields(t *testing.T) {
 	}
 	if th := am.Content[1].(*ThinkingBlock); !th.Redacted || th.Signature != "enc-xyz" {
 		t.Errorf("redacted thinking = %+v", th)
+	}
+	if tb := am.Content[2].(*TextBlock); tb.TextSignature == "" {
+		t.Errorf("text signature lost: %+v", tb)
+	}
+	if calls[0].ThoughtSignature != "gsig" || calls[0].Namespace != "files" {
+		t.Errorf("tool call extras lost: %+v", calls[0])
+	}
+	if am.API != "anthropic-messages" || am.ResponseModel == "" || am.ResponseID != "msg_01abc" ||
+		am.ThinkingLevel != ThinkingMedium || am.ProviderThinkingLevel != "budget_8000" || am.DurationMs != 1840 {
+		t.Errorf("assistant extras lost: %+v", am)
+	}
+	if u := am.Usage; u.CacheWrite1hTokens != 100 || u.TotalTokens != 2580 {
+		t.Errorf("usage extras lost: %+v", u)
 	}
 }
 
@@ -147,11 +172,11 @@ func TestToolCallEmptyArgsEncodeAsObject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `{"type":"tool_call","id":"c","name":"ls","args":{}}`; string(got) != want {
+	if want := `{"type":"toolCall","id":"c","name":"ls","arguments":{}}`; string(got) != want {
 		t.Errorf("got %s, want %s", got, want)
 	}
 	var b ToolCallBlock
-	if err := json.Unmarshal([]byte(`{"type":"tool_call","id":"c","name":"ls","args":null}`), &b); err != nil {
+	if err := json.Unmarshal([]byte(`{"type":"toolCall","id":"c","name":"ls","arguments":null}`), &b); err != nil {
 		t.Fatal(err)
 	}
 	if string(b.Args) != "{}" {
@@ -167,18 +192,18 @@ func TestDecodeErrors(t *testing.T) {
 		{"null", `null`, "not a JSON object"},
 		{"missing role", `{"id":"x"}`, `missing "role"`},
 		{"role not string", `{"role":5}`, `"role" field must be a string`},
-		{"unknown role", `{"role":"system","id":"x"}`, `unknown role "system"`},
+		{"unknown role", `{"role":"developer","id":"x"}`, `unknown role "developer"`},
 		{"unknown block type", `{"role":"user","id":"x","timestamp":1,"content":[{"type":"video"}]}`, `unknown type "video"`},
 		{"block missing type", `{"role":"user","id":"x","timestamp":1,"content":[{"text":"hi"}]}`, `missing "type"`},
 		{"null block", `{"role":"user","id":"x","timestamp":1,"content":[null]}`, "content block"},
-		{"tool call in user msg", `{"role":"user","id":"x","timestamp":1,"content":[{"type":"tool_call","id":"c","name":"n","args":{}}]}`, `"tool_call" blocks are not allowed`},
-		{"thinking in tool result", `{"role":"tool_result","id":"x","timestamp":1,"toolCallId":"c","toolName":"n","content":[{"type":"thinking","thinking":"t"}],"isError":false}`, `"thinking" blocks are not allowed`},
-		{"image in assistant", `{"role":"assistant","id":"x","timestamp":1,"content":[{"type":"image","mimeType":"image/png","data":""}],"provider":"p","model":"m","stopReason":"end_turn"}`, `"image" blocks are not allowed`},
-		{"args not object", `{"role":"assistant","id":"x","timestamp":1,"content":[{"type":"tool_call","id":"c","name":"n","args":[1]}],"provider":"p","model":"m","stopReason":"tool_use"}`, "args must be a JSON object"},
+		{"tool call in user msg", `{"role":"user","id":"x","timestamp":1,"content":[{"type":"toolCall","id":"c","name":"n","arguments":{}}]}`, `"toolCall" blocks are not allowed`},
+		{"thinking in tool result", `{"role":"toolResult","id":"x","timestamp":1,"toolCallId":"c","toolName":"n","content":[{"type":"thinking","thinking":"t"}],"isError":false}`, `"thinking" blocks are not allowed`},
+		{"image in assistant", `{"role":"assistant","id":"x","timestamp":1,"content":[{"type":"image","mimeType":"image/png","data":""}],"provider":"p","model":"m","stopReason":"stop"}`, `"image" blocks are not allowed`},
+		{"args not object", `{"role":"assistant","id":"x","timestamp":1,"content":[{"type":"toolCall","id":"c","name":"n","arguments":[1]}],"provider":"p","model":"m","stopReason":"toolUse"}`, "arguments must be a JSON object"},
 		{"wrong field type", `{"role":"user","id":7,"timestamp":1,"content":[]}`, "user message"},
-		{"content not array", `{"role":"assistant","id":"x","timestamp":1,"content":{},"provider":"p","model":"m","stopReason":"end_turn"}`, "assistant message"},
-		{"bad block field", `{"role":"user","id":"x","timestamp":1,"content":[{"type":"text","text":5}]}`, "content.text"},
-		{"tool result bad field", `{"role":"tool_result","id":"x","timestamp":1,"toolCallId":3}`, "tool_result message"},
+		{"content not array", `{"role":"assistant","id":"x","timestamp":1,"content":{},"provider":"p","model":"m","stopReason":"stop"}`, "assistant message"},
+		{"bad block field", `{"role":"user","id":"x","timestamp":1,"content":[{"type":"text","text":5}]}`, "cannot unmarshal number into Go struct field"},
+		{"tool result bad field", `{"role":"toolResult","id":"x","timestamp":1,"toolCallId":3}`, "toolResult message"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -203,8 +228,8 @@ func TestMessagesSliceErrors(t *testing.T) {
 		t.Errorf("error = %v, want index [1]", err)
 	}
 	var bs Blocks
-	if err := json.Unmarshal([]byte(`"text"`), &bs); err == nil {
-		t.Error("decoded a string as Blocks")
+	if err := json.Unmarshal([]byte(`7`), &bs); err == nil {
+		t.Error("decoded a number as Blocks")
 	}
 }
 
@@ -257,8 +282,12 @@ func TestUsageAdd(t *testing.T) {
 	if none.ReasoningTokens != nil || none.Cost != nil {
 		t.Errorf("zero add invented fields: %+v", none)
 	}
-	if a.TotalTokens() != 16 {
-		t.Errorf("TotalTokens = %d", a.TotalTokens())
+	if a.SumTokens() != 16 {
+		t.Errorf("SumTokens = %d", a.SumTokens())
+	}
+	withTotals := Usage{TotalTokens: 7, CacheWrite1hTokens: 2}.Add(Usage{TotalTokens: 5, CacheWrite1hTokens: 1})
+	if withTotals.TotalTokens != 12 || withTotals.CacheWrite1hTokens != 3 {
+		t.Errorf("Add dropped TotalTokens or CacheWrite1hTokens: %+v", withTotals)
 	}
 }
 
@@ -306,8 +335,8 @@ func FuzzFastAndSlowDecodersAgree(f *testing.F) {
 		}
 		f.Add(data)
 	}
-	f.Add([]byte(`{"role":"user","content":[{"type":"tool_call","id":"x"}]}`))
-	f.Add([]byte(`{"role":"assistant","content":[{"type":"tool_call","args":[1]}]}`))
+	f.Add([]byte(`{"role":"user","content":[{"type":"toolCall","id":"x"}]}`))
+	f.Add([]byte(`{"role":"assistant","content":[{"type":"toolCall","arguments":[1]}]}`))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		fast, fastErr := UnmarshalMessage(data)
 		slow, slowErr := unmarshalMessageSlow(data)
@@ -321,6 +350,62 @@ func FuzzFastAndSlowDecodersAgree(f *testing.F) {
 		b, _ := json.Marshal(slow)
 		if !bytes.Equal(a, b) {
 			t.Fatalf("decoders produced different messages for %q:\n%s\n%s", data, a, b)
+		}
+	})
+}
+
+// TestPiShapes pins the parts of pi's JSON that are easy to get wrong.
+func TestPiShapes(t *testing.T) {
+	t.Run("user content as a string", func(t *testing.T) {
+		m, err := UnmarshalMessage([]byte(`{"role":"user","content":"hello","timestamp":5}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		um := m.(*UserMessage)
+		if len(um.Content) != 1 || um.Content.Text() != "hello" || um.Timestamp != 5 || um.ID != "" {
+			t.Errorf("decoded %+v", um)
+		}
+		got, _ := json.Marshal(um)
+		if want := `{"role":"user","timestamp":5,"content":[{"type":"text","text":"hello"}]}`; string(got) != want {
+			t.Errorf("encoded %s, want %s", got, want)
+		}
+	})
+	t.Run("assistant always writes api and usage with cost", func(t *testing.T) {
+		got, _ := json.Marshal(&AssistantMessage{Timestamp: 1, StopReason: StopEndTurn})
+		want := `{"role":"assistant","timestamp":1,"content":[],"api":"","provider":"","model":"",` +
+			`"usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,` +
+			`"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop"}`
+		if string(got) != want {
+			t.Errorf("got  %s\nwant %s", got, want)
+		}
+	})
+	t.Run("stop reasons are pi's", func(t *testing.T) {
+		for r, want := range map[StopReason]string{
+			StopEndTurn: "stop", StopToolUse: "toolUse", StopMaxTokens: "length", StopAborted: "aborted",
+			StopError: "error", StopPending: "pending", StopDeferred: "deferred",
+		} {
+			if string(r) != want {
+				t.Errorf("%q, want %q", r, want)
+			}
+		}
+	})
+	t.Run("discriminators", func(t *testing.T) {
+		if RoleToolResult != "toolResult" || BlockToolCall != "toolCall" {
+			t.Errorf("%q %q", RoleToolResult, BlockToolCall)
+		}
+	})
+	t.Run("messages from pi carry no id", func(t *testing.T) {
+		data, err := os.ReadFile("testdata/messages/pi_assistant_tool_calls.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := UnmarshalMessage(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		am := m.(*AssistantMessage)
+		if am.MessageID() != "" || am.StopReason != StopToolUse || len(am.ToolCalls()) != 2 || am.Usage.TotalTokens != 2916 {
+			t.Errorf("decoded %+v", am)
 		}
 	})
 }

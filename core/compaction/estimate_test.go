@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 func text(role contract.Role, s string) contract.Message {
@@ -39,9 +39,10 @@ func TestMessageTokens(t *testing.T) {
 
 func TestEstimateAnchorsOnReportedUsage(t *testing.T) {
 	usage := &contract.Usage{InputTokens: 1000, CacheReadTokens: 500, CacheWriteTokens: 100, OutputTokens: 50}
+	system := &contract.SystemMessage{Sections: []contract.Section{{Name: "base", Text: strings.Repeat("s", 4000)}}}
 	req := &contract.Request{
-		System: []contract.SystemPart{{Text: strings.Repeat("s", 4000)}},
 		Messages: contract.Messages{
+			system,
 			text(contract.RoleUser, strings.Repeat("u", 4000)),
 			&contract.AssistantMessage{Content: contract.Blocks{&contract.TextBlock{Text: "ok"}}, Usage: usage},
 			text(contract.RoleToolResult, strings.Repeat("r", 400)),
@@ -51,10 +52,11 @@ func TestEstimateAnchorsOnReportedUsage(t *testing.T) {
 		t.Errorf("anchored estimate %d, want %d", got, want)
 	}
 	// Without usage everything is estimated, system prompt and tools included.
-	req.Messages[1].(*contract.AssistantMessage).Usage = nil
-	req.Tools = []contract.ToolSpec{{Name: "read", Description: strings.Repeat("d", 40), InputSchema: json.RawMessage(`{"type":"object"}`)}}
+	req.Messages[2].(*contract.AssistantMessage).Usage = nil
+	system.ToolsAdded = []contract.ToolSpec{{Name: "read", Description: strings.Repeat("d", 40), InputSchema: json.RawMessage(`{"type":"object"}`)}}
+	system.ToolsRemoved = []contract.ToolReference{{Name: "old"}}
 	got := Estimate(req)
-	want := 1000 + (1 + 10 + 5) + 1004 + 5 + 104
+	want := (4 + 1000 + (1 + 10 + 5) + 1) + 1004 + 5 + 104
 	if got != want {
 		t.Errorf("unanchored estimate %d, want %d", got, want)
 	}

@@ -1,7 +1,7 @@
 package compaction
 
 import (
-	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 // Estimation constants. The estimate is deliberately simple: providers report exact
@@ -53,19 +53,12 @@ func ShouldCompact(estimate int, model contract.ModelInfo, s Settings) bool {
 // Estimate approximates the input tokens of req. It is anchored on the last assistant
 // message that reports usage (that message's prompt and output are known exactly) and
 // adds about one token per four bytes for everything after it, and 1600 per image. With
-// no reported usage, the whole request is estimated that way, system prompt and tools
-// included.
+// no reported usage, the whole request is estimated that way. The system prompt and the
+// tools are system messages, so they are counted like any other message.
 func Estimate(req *contract.Request) int {
 	anchor, tail := lastUsage(req.Messages)
 	if anchor == nil {
-		n := 0
-		for _, p := range req.System {
-			n += textTokens(p.Text)
-		}
-		for _, t := range req.Tools {
-			n += textTokens(t.Name) + textTokens(t.Description) + textTokens(string(t.InputSchema))
-		}
-		return n + MessagesTokens(req.Messages)
+		return MessagesTokens(req.Messages)
 	}
 	known := anchor.InputTokens + anchor.CacheReadTokens + anchor.CacheWriteTokens + anchor.OutputTokens
 	return int(known) + MessagesTokens(tail)
@@ -77,8 +70,8 @@ func Estimate(req *contract.Request) int {
 func lastUsage(msgs contract.Messages) (*contract.Usage, contract.Messages) {
 	var since int64 = -1 << 63
 	for _, m := range msgs {
-		if u, ok := m.(*contract.UserMessage); ok && u.Origin == contract.OriginCompactionSummary {
-			since = u.Timestamp
+		if cs, ok := m.(*contract.CompactionSummaryMessage); ok {
+			since = cs.Timestamp
 		}
 	}
 	for i := len(msgs) - 1; i >= 0; i-- {
@@ -109,6 +102,26 @@ func MessageTokens(m contract.Message) int {
 		blocks = m.Content
 	case *contract.ToolResultMessage:
 		blocks = m.Content
+	case *contract.CompactionSummaryMessage:
+		return overhead + textTokens(m.Text())
+	case *contract.BranchSummaryMessage:
+		return overhead + textTokens(m.Text())
+	case *contract.BashExecutionMessage:
+		if m.ExcludeFromContext {
+			return 0
+		}
+		return overhead + textTokens(m.Text())
+	case *contract.CustomMessage:
+		blocks = m.Content
+	case *contract.SystemMessage:
+		n := overhead + textTokens(m.Text())
+		for _, t := range m.ToolsAdded {
+			n += textTokens(t.Name) + textTokens(t.Description) + textTokens(string(t.InputSchema))
+		}
+		for _, r := range m.ToolsRemoved {
+			n += textTokens(r.Name)
+		}
+		return n
 	}
 	n := overhead
 	for _, b := range blocks {

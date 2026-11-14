@@ -5,15 +5,16 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
-	"github.com/sreevatsansridhar/larp/core/internal/ignore"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/internal/ignore"
 )
 
 // walkEntry is a file found by walk.
 type walkEntry struct {
-	abs  string // absolute path
-	rel  string // slash-separated, relative to the walk root
-	size int64
+	abs   string // absolute path
+	rel   string // slash-separated, relative to the walk root
+	size  int64
+	isDir bool // only for walkAll
 }
 
 // walker holds the state of one walk.
@@ -21,16 +22,26 @@ type walker struct {
 	env   contract.ExecEnv
 	top   string // directory that ignore-file paths are relative to (repo root or walk root)
 	root  string // walk root
+	glob  string // ripgrep's --glob: an override, see walkGlob
+	dirs  bool   // visit directories too (before their contents)
 	visit func(walkEntry) bool
 }
 
-// walk visits every regular file under root (an absolute directory), in sorted order,
-// with ripgrep's defaults: .gitignore, .ignore, and .git/info/exclude are honoured
-// (also outside git repositories), hidden entries are skipped, and symlinks are not
-// followed. Ignore files in ancestor directories up to the enclosing git repository root
-// apply too. visit returning false stops the walk.
-func walk(ctx context.Context, env contract.ExecEnv, root string, visit func(walkEntry) bool) error {
-	w := &walker{env: env, root: root, visit: visit}
+// walkAll is walk that also visits directories, each before its contents, as fd lists them.
+func walkAll(ctx context.Context, env contract.ExecEnv, root string, visit func(walkEntry) bool) error {
+	return walkWith(ctx, env, root, "", true, visit)
+}
+
+// walkGlob is walk with ripgrep's --glob semantics, which the grep tool passes on (D-059): a path that
+// matches the glob is visited even if an ignore file excludes it, a file that does not match is
+// skipped when the glob is a positive one, and a path matching a "!" glob is excluded. The glob is
+// relative to root; a pattern without a slash matches names at any depth.
+func walkGlob(ctx context.Context, env contract.ExecEnv, root, glob string, visit func(walkEntry) bool) error {
+	return walkWith(ctx, env, root, glob, false, visit)
+}
+
+func walkWith(ctx context.Context, env contract.ExecEnv, root, glob string, dirs bool, visit func(walkEntry) bool) error {
+	w := &walker{env: env, root: root, glob: glob, dirs: dirs, visit: visit}
 	stack := &ignore.Stack{}
 	if top, prefix := repoRoot(ctx, env, root); top != "" {
 		w.top = top
@@ -44,7 +55,13 @@ func walk(ctx context.Context, env contract.ExecEnv, root string, visit func(wal
 			dir = filepath.Join(dir, part)
 		}
 	} else {
-		w.top = root
+		// Outside a git repository ripgrep and fd still read the ignore files of every parent directory.
+		w.top = volumeRoot(root)
+		dir := w.top
+		for _, part := range splitRel(relTo(w.top, root)) {
+			stack = w.pushIgnoreFiles(ctx, stack, dir)
+			dir = filepath.Join(dir, part)
+		}
 	}
 	_, err := w.dir(ctx, root, stack)
 	return err
@@ -61,22 +78,39 @@ func (w *walker) dir(ctx context.Context, dir string, stack *ignore.Stack) (bool
 		return true, nil // unreadable directories are skipped, like ripgrep
 	}
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name, ".") || e.Type == contract.TypeSymlink || e.Type == contract.TypeOther {
+		if e.Name == ".git" || e.Type == contract.TypeSymlink || e.Type == contract.TypeOther {
 			continue
 		}
 		abs := filepath.Join(dir, e.Name)
 		isDir := e.Type == contract.TypeDir
-		if stack.Ignored(relTo(w.top, abs), isDir) {
+		rel := relTo(w.root, abs)
+		force := false // the glob overrides the ignore files
+		if w.glob != "" {
+			switch matched := globMatch(strings.TrimPrefix(w.glob, "!"), rel); {
+			case strings.HasPrefix(w.glob, "!"):
+				if matched {
+					continue
+				}
+			case matched:
+				force = true
+			case !isDir:
+				continue // a file outside the positive glob
+			}
+		}
+		if !force && stack.Ignored(relTo(w.top, abs), isDir) {
 			continue
 		}
 		if isDir {
+			if w.dirs && !w.visit(walkEntry{abs: abs, rel: rel, isDir: true}) {
+				return false, nil
+			}
 			more, err := w.dir(ctx, abs, stack)
 			if err != nil || !more {
 				return more, err
 			}
 			continue
 		}
-		if !w.visit(walkEntry{abs: abs, rel: relTo(w.root, abs), size: e.Size}) {
+		if !w.visit(walkEntry{abs: abs, rel: rel, size: e.Size}) {
 			return false, nil
 		}
 	}
@@ -91,6 +125,17 @@ func (w *walker) pushIgnoreFiles(ctx context.Context, s *ignore.Stack, dir strin
 		}
 	}
 	return s
+}
+
+// volumeRoot returns the root of the file system that holds dir ("/" on Unix, "C:\\" on Windows).
+func volumeRoot(dir string) string {
+	for {
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return dir
+		}
+		dir = parent
+	}
 }
 
 // repoRoot finds the git repository root enclosing root (a directory holding .git) and

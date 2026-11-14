@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 // ErrNotFound reports an unknown session or entry.
@@ -100,7 +100,7 @@ func (s *sess) appendLocked(e contract.SessionEntry, parent string) (contract.Se
 	if e == nil {
 		return nil, errors.New("session: nil entry")
 	}
-	base := contract.EntryBase{ID: s.opts.NewID(), Timestamp: s.opts.Clock().UnixMilli()}
+	base := contract.EntryBase{ID: s.opts.NewID(), Timestamp: contract.EntryTime(s.opts.Clock().UnixMilli())}
 	for {
 		if _, taken := s.byID[base.ID]; !taken {
 			break
@@ -187,49 +187,234 @@ func (s *sess) pathLocked(id string) []contract.SessionEntry {
 
 // BuildContext implements contract.Session.
 func (s *sess) BuildContext() (contract.Messages, *contract.ModelRef, error) {
-	path, err := s.PathTo("")
+	c, err := s.Context()
 	if err != nil {
 		return nil, nil, err
 	}
-	return contextOf(path)
+	return c.Messages, c.Model, nil
 }
 
-// contextOf turns a root-to-leaf path into the in-context messages, applying the latest
-// compaction on the path, and the model in effect at the end.
-func contextOf(path []contract.SessionEntry) (contract.Messages, *contract.ModelRef, error) {
-	start := 0
-	var summary *contract.UserMessage
-	var model *contract.ModelRef
+// Context implements contract.Session.
+func (s *sess) Context() (*contract.SessionContext, error) {
+	path, err := s.PathTo("")
+	if err != nil {
+		return nil, err
+	}
+	return contextOf(path), nil
+}
+
+// contextOf turns a root-to-leaf path into a SessionContext. It follows pi's projection
+// (session-manager.ts buildSessionProjection):
+//
+//   - The latest compaction on the path is represented by the compaction entry itself, followed
+//     by the kept entries from FirstKeptEntryID on and everything after the compaction. The
+//     compaction entry becomes the system message it snapshots (if any) and a
+//     CompactionSummaryMessage. System messages in the kept range are dropped, because the
+//     snapshot already holds them.
+//   - Context edits (found among those entries) change what the model sees of the entry they
+//     target: the latest edit of an entry replaces its content, or, when it has no
+//     replacement, leaves the entry out. Edits do not apply to a compaction entry.
+//   - The model is the later of the last model_change entry and the last assistant message;
+//     the thinking level is that of the last thinking_level_change entry ("off" if none).
+func contextOf(path []contract.SessionEntry) *contract.SessionContext {
+	ctx := &contract.SessionContext{ThinkingLevel: "off"}
+	latest := -1
 	for i, e := range path {
 		switch e := e.(type) {
 		case *contract.CompactionEntry:
-			kept := -1
-			for j := i - 1; j >= 0; j-- {
-				if path[j].Base().ID == e.FirstKeptEntryID {
-					kept = j
+			latest = i
+		case *contract.ModelChangeEntry:
+			ctx.Model = &contract.ModelRef{Provider: e.Provider, Model: e.Model}
+		case *contract.ThinkingLevelChangeEntry:
+			ctx.ThinkingLevel = e.ThinkingLevel
+		case *contract.MessageEntry:
+			if am, ok := e.Message.(*contract.AssistantMessage); ok {
+				ctx.Model = &contract.ModelRef{Provider: am.Provider, Model: am.Model}
+			}
+		}
+	}
+	entries := path
+	if latest >= 0 {
+		comp := path[latest]
+		entries = []contract.SessionEntry{comp}
+		kept := false
+		for _, e := range path[:latest] {
+			if e.Base().ID == comp.(*contract.CompactionEntry).FirstKeptEntryID {
+				kept = true
+			}
+			if kept && !isSystemEntry(e) {
+				entries = append(entries, e)
+			}
+		}
+		entries = append(entries, path[latest+1:]...)
+	}
+	edits := map[string]*contract.ContextEditEntry{}
+	for _, e := range entries {
+		if ce, ok := e.(*contract.ContextEditEntry); ok {
+			edits[ce.TargetID] = ce
+		}
+	}
+	ctx.Messages = contract.Messages{}
+	for i, e := range entries {
+		msgs := projectEntry(e, i == 0, path)
+		if ce := edits[e.Base().ID]; ce != nil {
+			if _, isCompaction := e.(*contract.CompactionEntry); !isCompaction {
+				msgs = applyEdit(msgs, ce)
+			}
+		}
+		ctx.Messages = append(ctx.Messages, msgs...)
+	}
+	return ctx
+}
+
+// applyEdit applies a context edit to the messages one entry projected. A nil replacement
+// removes them. A replacement with a summary turns them into one compaction summary message.
+// Otherwise the content of a user, assistant, tool-result or custom message is replaced; other
+// messages are left alone. An edit that would put a block the role cannot
+// carry (an image in an assistant message, a tool call in a user message) is ignored for that
+// message.
+func applyEdit(msgs contract.Messages, e *contract.ContextEditEntry) contract.Messages {
+	if e.Replacement == nil {
+		return nil
+	}
+	if r := e.Replacement; r.Summary != "" { // a compaction summary in the target's place
+		return contract.Messages{&contract.CompactionSummaryMessage{
+			ID: e.TargetID, Summary: r.Summary, TokensBefore: r.TokensBefore, Timestamp: e.Timestamp.Millis(),
+		}}
+	}
+	repl := e.Replacement.Content
+	out := make(contract.Messages, 0, len(msgs))
+	for _, m := range msgs {
+		switch m := m.(type) {
+		case *contract.UserMessage:
+			c := *m
+			if allowed(repl, contract.BlockText, contract.BlockImage) {
+				c.Content = repl
+			}
+			out = append(out, &c)
+		case *contract.AssistantMessage:
+			c := *m
+			if allowed(repl, contract.BlockText, contract.BlockThinking, contract.BlockToolCall) {
+				c.Content = repl
+			}
+			out = append(out, &c)
+		case *contract.ToolResultMessage:
+			c := *m
+			if allowed(repl, contract.BlockText, contract.BlockImage) {
+				c.Content = repl
+			}
+			out = append(out, &c)
+		case *contract.CustomMessage:
+			c := *m
+			if allowed(repl, contract.BlockText, contract.BlockImage) {
+				c.Content = repl
+			}
+			out = append(out, &c)
+		default:
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func allowed(bs contract.Blocks, kinds ...contract.BlockType) bool {
+	for _, b := range bs {
+		ok := false
+		for _, k := range kinds {
+			ok = ok || b.BlockType() == k
+		}
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func isSystemEntry(e contract.SessionEntry) bool {
+	me, ok := e.(*contract.MessageEntry)
+	return ok && me.Message.Role() == contract.RoleSystem
+}
+
+// projectEntry returns the messages an entry contributes to the context. Messages written by
+// pi carry no ID; they get the entry's.
+func projectEntry(e contract.SessionEntry, first bool, path []contract.SessionEntry) contract.Messages {
+	ms := e.Base().Timestamp.Millis()
+	switch e := e.(type) {
+	case *contract.MessageEntry:
+		return contract.Messages{withEntryID(e.Message, e.ID)}
+	case *contract.CustomMessageEntry:
+		return contract.Messages{&contract.CustomMessage{
+			ID: e.ID, CustomType: e.CustomType, Content: e.Content, Display: e.Display, Details: e.Details, Timestamp: ms,
+		}}
+	case *contract.BranchSummaryEntry:
+		if e.Summary == "" {
+			return nil
+		}
+		from := e.FromID
+		return contract.Messages{&contract.BranchSummaryMessage{ID: e.ID, Summary: e.Summary, FromID: &from, Timestamp: ms}}
+	case *contract.CompactionEntry:
+		if !first { // an older compaction inside the kept range: already folded into the newest
+			return nil
+		}
+		out := contract.Messages{}
+		snapshot := e.SystemMessage
+		if snapshot == nil {
+			var before contract.Messages
+			for _, p := range path {
+				if p.Base().ID == e.ID {
 					break
 				}
+				if me, ok := p.(*contract.MessageEntry); ok {
+					before = append(before, me.Message)
+				}
 			}
-			if kept < 0 {
-				// The kept entry is not before the compaction on this path: keep only
-				// what follows the compaction.
-				kept = i + 1
-			}
-			start, summary = kept, e.Summary
-		case *contract.ModelChangeEntry:
-			model = &contract.ModelRef{Provider: e.Provider, Model: e.Model}
+			snapshot = contract.CurrentSystemMessage(before)
 		}
-	}
-	msgs := contract.Messages{}
-	if summary != nil {
-		msgs = append(msgs, summary)
-	}
-	for _, e := range path[start:] {
-		if me, ok := e.(*contract.MessageEntry); ok {
-			msgs = append(msgs, me.Message)
+		if snapshot != nil {
+			out = append(out, snapshot)
 		}
+		return append(out, &contract.CompactionSummaryMessage{ID: e.ID, Summary: e.Summary, TokensBefore: e.TokensBefore, Timestamp: ms})
 	}
-	return msgs, model, nil
+	return nil
+}
+
+// withEntryID returns m with ID set to id when it has none. The stored message is not
+// modified. System messages keep no ID.
+func withEntryID(m contract.Message, id string) contract.Message {
+	if m.MessageID() != "" {
+		return m
+	}
+	switch m := m.(type) {
+	case *contract.UserMessage:
+		c := *m
+		c.ID = id
+		return &c
+	case *contract.AssistantMessage:
+		c := *m
+		c.ID = id
+		return &c
+	case *contract.ToolResultMessage:
+		c := *m
+		c.ID = id
+		return &c
+	case *contract.CustomMessage:
+		c := *m
+		c.ID = id
+		return &c
+	case *contract.BashExecutionMessage:
+		c := *m
+		c.ID = id
+		return &c
+	case *contract.BranchSummaryMessage:
+		c := *m
+		c.ID = id
+		return &c
+	case *contract.CompactionSummaryMessage:
+		c := *m
+		c.ID = id
+		return &c
+	}
+	return m
 }
 
 // unansweredCalls reports tool calls on a path that have no result after them: a branch

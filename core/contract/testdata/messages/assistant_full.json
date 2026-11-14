@@ -3,21 +3,29 @@
   "id": "m_03",
   "timestamp": 1792000001000,
   "content": [
-    {"type": "thinking", "thinking": "Read the file first.", "signature": "sig-abc=="},
-    {"type": "thinking", "thinking": "", "signature": "enc-xyz", "redacted": true},
-    {"type": "text", "text": "Let me look."},
-    {"type": "tool_call", "id": "tc_1", "name": "read", "args": {"path": "a.go", "limit": 50}},
-    {"type": "tool_call", "id": "tc_2", "name": "bash", "args": {}, "argsError": "invalid JSON: unexpected end of input: {\"command\": \"ls"}
+    {"type": "thinking", "thinking": "Read the file first.", "thinkingSignature": "sig-abc=="},
+    {"type": "thinking", "thinking": "", "thinkingSignature": "enc-xyz", "redacted": true},
+    {"type": "text", "text": "Let me look.", "textSignature": "{\"v\":1,\"id\":\"msg_1\"}"},
+    {"type": "toolCall", "id": "tc_1", "name": "read", "arguments": {"path": "a.go", "limit": 50}, "thoughtSignature": "gsig", "namespace": "files"},
+    {"type": "toolCall", "id": "tc_2", "name": "bash", "arguments": {}, "argumentsError": "invalid JSON: unexpected end of input: {\"command\": \"ls"}
   ],
-  "provider": "mock",
-  "model": "mock-1",
-  "stopReason": "tool_use",
+  "api": "anthropic-messages",
+  "provider": "anthropic",
+  "model": "claude-sonnet-5-5",
+  "responseModel": "claude-sonnet-5-5-20260301",
+  "responseId": "msg_01abc",
+  "thinkingLevel": "medium",
+  "providerThinkingLevel": "budget_8000",
   "usage": {
-    "inputTokens": 1200,
-    "outputTokens": 80,
-    "cacheReadTokens": 1000,
-    "cacheWriteTokens": 0,
-    "reasoningTokens": 20,
-    "cost": {"input": 0.0006, "output": 0.0012, "cacheRead": 0.0001, "cacheWrite": 0, "total": 0.0019}
-  }
+    "input": 1200,
+    "output": 80,
+    "cacheRead": 1000,
+    "cacheWrite": 300,
+    "cacheWrite1h": 100,
+    "reasoning": 20,
+    "totalTokens": 2580,
+    "cost": {"input": 0.0006, "output": 0.0012, "cacheRead": 0.0001, "cacheWrite": 0.0004, "total": 0.0023, "totalFromProvider": true}
+  },
+  "stopReason": "toolUse",
+  "durationMs": 1840
 }

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 // CheckEventOrder verifies the event-stream guarantees documented in docs/events.md and
@@ -21,7 +21,7 @@ import (
 //   - Deltas and provider_retry occur only inside the streaming assistant message and
 //     refer to its ID; tool_call_end args are JSON objects.
 //   - Every tool call in a finished assistant message gets exactly one
-//     tool_execution_start, one tool_execution_end, and one tool_result message, with
+//     tool_execution_start, one tool_execution_end, and one toolResult message, with
 //     tool-result messages in call order, each after its tool_execution_end.
 //   - turn_end carries the turn's assistant message and tool results.
 //   - compaction_start and compaction_end alternate, and a run does not end mid-compaction.

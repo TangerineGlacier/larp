@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
-	"github.com/sreevatsansridhar/larp/core/execenv"
-	"github.com/sreevatsansridhar/larp/core/larptest"
-	"github.com/sreevatsansridhar/larp/core/tool"
-	"github.com/sreevatsansridhar/larp/core/tool/builtin"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/execenv"
+	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/tool"
+	"github.com/TangerineGlacier/larp/core/tool/builtin"
 )
 
 // abortCase cancels a run at one stage of the loop.
@@ -287,7 +287,7 @@ func TestAbortMatrixBashWithGrandchild(t *testing.T) {
 		t.Fatal(err)
 	}
 	pidFile := filepath.ToSlash(filepath.Join(dir, "child.pid"))
-	cmd := `sleep 60 & echo $! > "` + pidFile + `"; echo started; wait`
+	cmd := `sleep 60 & echo ` + osPID("$!") + ` > "` + pidFile + `"; echo started; wait`
 	tc := abortCase{
 		name:  "during bash with grandchild",
 		first: larptest.Turn().ToolCall("bash", `{"command":`+strconv.Quote(cmd)+`}`).Build(),

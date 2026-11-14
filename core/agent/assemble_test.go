@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
-	"github.com/sreevatsansridhar/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/larptest"
 )
 
 func TestMain(m *testing.M) { larptest.VerifyNoLeaks(m) }
@@ -56,7 +56,7 @@ func TestAssembleGoldenSequences(t *testing.T) {
 		{
 			"text and two tool calls", larptest.Turn().Chunk(100).Text("Reading.").ToolCall("read", `{"path":"a"}`).ToolCall("read", `{"path":"b"}`),
 			"text_delta tool_call_start tool_call_args_delta tool_call_end tool_call_start tool_call_args_delta tool_call_end",
-			contract.StopToolUse, "text tool_call tool_call",
+			contract.StopToolUse, "text toolCall toolCall",
 		},
 		{"retry then success", larptest.Turn().Chunk(100).Retry(1, 1000, contract.ErrOverloaded).Text("ok"), "provider_retry text_delta", contract.StopEndTurn, "text"},
 	}

@@ -9,7 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 // closeGrace is how long the assembler waits for a provider to close its channel after
@@ -276,7 +276,7 @@ func (a *assembler) finishToolCall(b *blockState, forcedErr string) *contract.To
 
 func (a *assembler) finish(timestamp int64, aborted bool) *contract.AssistantMessage {
 	msg := &contract.AssistantMessage{
-		ID: a.msgID, Timestamp: timestamp, Provider: a.info.Provider, Model: a.model, Content: contract.Blocks{},
+		ID: a.msgID, Timestamp: timestamp, API: a.info.API, Provider: a.info.Provider, Model: a.model, Content: contract.Blocks{},
 	}
 	switch {
 	case aborted:

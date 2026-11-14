@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 func record(t *testing.T, tr *Tracker, l *Local, path string) {

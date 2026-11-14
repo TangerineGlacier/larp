@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"sync/atomic"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 // Host is what the engine gives extensions: the agent's tools, working directory,
@@ -23,7 +23,7 @@ type Host struct {
 // ErrorEvent with source "hook".
 type Failure struct {
 	Extension string
-	Hook      string // "BeforeToolCall", "AfterToolCall", "TransformContext", "SystemPrompt"
+	Hook      string // "BeforeToolCall", "AfterToolCall", "TransformContext", "SystemPrompt", "PrepareRequest", "FinishTurn", "BeforeCompact", "SessionEnd"
 	Err       error
 }
 
@@ -37,6 +37,14 @@ func (f Failure) Message() string {
 		effect = "the result was left unchanged"
 	case "TransformContext":
 		effect = "its transformation was skipped"
+	case "PrepareRequest":
+		effect = "its changes to the request were dropped"
+	case "FinishTurn":
+		effect = "its decision was ignored"
+	case "BeforeCompact":
+		effect = "its changes to the compaction were dropped"
+	case "SessionEnd":
+		effect = "the session closed anyway"
 	default:
 		effect = "its contribution was skipped"
 	}
@@ -55,6 +63,10 @@ type Runner struct {
 	after     []named[contract.AfterToolCallHook]
 	transform []named[contract.TransformContextHook]
 	prompt    []named[contract.PromptContributor]
+	prepare   []named[contract.PrepareRequestHook]
+	finish    []named[contract.FinishTurnHook]
+	compact   []named[contract.BeforeCompactHook]
+	end       []named[contract.SessionEndHook]
 }
 
 // Setup calls each extension's Setup in order. The first error (or panic) fails the whole
@@ -95,7 +107,7 @@ func safeSetup(ext contract.Extension, a *api) (err error) {
 
 // Empty reports whether no hooks or contributors were registered.
 func (r *Runner) Empty() bool {
-	return r == nil || len(r.before)+len(r.after)+len(r.transform)+len(r.prompt) == 0
+	return r == nil || len(r.before)+len(r.after)+len(r.transform)+len(r.prompt)+len(r.prepare)+len(r.finish)+len(r.compact)+len(r.end) == 0
 }
 
 // BeforeDecision is the combined verdict of the BeforeToolCall hooks.
@@ -244,14 +256,14 @@ func safeTransform(ctx context.Context, fn contract.TransformContextHook, req *c
 	return fn(ctx, req, info)
 }
 
-// SystemPrompt calls the prompt contributors in order and returns their parts. Part IDs
-// that do not start with "ext:" get the prefix "ext:<extension>:". A failing contributor
-// is skipped.
-func (r *Runner) SystemPrompt(ctx context.Context, pc contract.PromptContext) ([]contract.SystemPart, []Failure) {
+// SystemPrompt calls the prompt contributors in order and returns their sections. Section
+// names that do not start with "ext:" get the prefix "ext:<extension>:". A failing
+// contributor is skipped.
+func (r *Runner) SystemPrompt(ctx context.Context, pc contract.PromptContext) ([]contract.Section, []Failure) {
 	if r == nil {
 		return nil, nil
 	}
-	var parts []contract.SystemPart
+	var parts []contract.Section
 	var failures []Failure
 	for _, h := range r.prompt {
 		extra, err := safePrompt(ctx, h.fn, pc)
@@ -260,8 +272,8 @@ func (r *Runner) SystemPrompt(ctx context.Context, pc contract.PromptContext) ([
 			continue
 		}
 		for _, p := range extra {
-			if len(p.ID) < 4 || p.ID[:4] != "ext:" {
-				p.ID = "ext:" + h.ext + ":" + p.ID
+			if len(p.Name) < 4 || p.Name[:4] != "ext:" {
+				p.Name = "ext:" + h.ext + ":" + p.Name
 			}
 			parts = append(parts, p)
 		}
@@ -269,13 +281,144 @@ func (r *Runner) SystemPrompt(ctx context.Context, pc contract.PromptContext) ([
 	return parts, failures
 }
 
-func safePrompt(ctx context.Context, fn contract.PromptContributor, pc contract.PromptContext) (parts []contract.SystemPart, err error) {
+func safePrompt(ctx context.Context, fn contract.PromptContributor, pc contract.PromptContext) (parts []contract.Section, err error) {
 	defer func() {
 		if v := recover(); v != nil {
 			parts, err = nil, fmt.Errorf("panic: %v", v)
 		}
 	}()
 	return fn(ctx, pc)
+}
+
+// HasPrepareRequest reports whether a PrepareRequest hook is registered, so the engine can skip
+// the copying that running one needs.
+func (r *Runner) HasPrepareRequest() bool { return r != nil && len(r.prepare) > 0 }
+
+// HasFinishTurn reports whether a FinishTurn hook is registered.
+func (r *Runner) HasFinishTurn() bool { return r != nil && len(r.finish) > 0 }
+
+// HasBeforeCompact reports whether a BeforeCompact hook is registered.
+func (r *Runner) HasBeforeCompact() bool { return r != nil && len(r.compact) > 0 }
+
+// HasSessionEnd reports whether a SessionEnd hook is registered.
+func (r *Runner) HasSessionEnd() bool { return r != nil && len(r.end) > 0 }
+
+// PrepareRequest runs the PrepareRequest hooks in order on state. Each hook works on a copy: when
+// it fails, the copy is dropped and state keeps what the earlier hooks made of it.
+func (r *Runner) PrepareRequest(ctx context.Context, state *contract.RequestState) (*contract.RequestState, []Failure) {
+	if r == nil {
+		return state, nil
+	}
+	var failures []Failure
+	for _, h := range r.prepare {
+		work, err := state.Clone()
+		if err != nil {
+			failures = append(failures, Failure{Extension: h.ext, Hook: "PrepareRequest", Err: fmt.Errorf("cannot copy the request state: %w", err)})
+			continue
+		}
+		if err := safePrepare(ctx, h.fn, work); err != nil {
+			failures = append(failures, Failure{Extension: h.ext, Hook: "PrepareRequest", Err: err})
+			continue
+		}
+		state = work
+	}
+	return state, failures
+}
+
+func safePrepare(ctx context.Context, fn contract.PrepareRequestHook, st *contract.RequestState) (err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = fmt.Errorf("panic: %v", v)
+		}
+	}()
+	return fn(ctx, st)
+}
+
+// FinishTurn runs the FinishTurn hooks in order and combines their decisions: the first End
+// wins (and stops the chain), Continue is set if any hook asked for it, Inject texts join in
+// order, and the last SwitchModel wins. A failing hook is skipped.
+func (r *Runner) FinishTurn(ctx context.Context, out *contract.TurnOutcome) (contract.TurnDecision, []Failure) {
+	var dec contract.TurnDecision
+	if r == nil {
+		return dec, nil
+	}
+	var failures []Failure
+	for _, h := range r.finish {
+		d, err := safeFinish(ctx, h.fn, out)
+		if err != nil {
+			failures = append(failures, Failure{Extension: h.ext, Hook: "FinishTurn", Err: err})
+			continue
+		}
+		if d.End {
+			dec.End, dec.Reason = true, d.Reason
+			return dec, failures
+		}
+		dec.Continue = dec.Continue || d.Continue
+		dec.Inject = append(dec.Inject, d.Inject...)
+		if d.SwitchModel != nil {
+			dec.SwitchModel = d.SwitchModel
+		}
+	}
+	return dec, failures
+}
+
+func safeFinish(ctx context.Context, fn contract.FinishTurnHook, out *contract.TurnOutcome) (d contract.TurnDecision, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			d, err = contract.TurnDecision{}, fmt.Errorf("panic: %v", v)
+		}
+	}()
+	return fn(ctx, out)
+}
+
+// BeforeCompact runs the BeforeCompact hooks in order on prep. Each works on a copy that is
+// dropped when the hook fails.
+func (r *Runner) BeforeCompact(ctx context.Context, prep *contract.CompactionPrep) []Failure {
+	if r == nil {
+		return nil
+	}
+	var failures []Failure
+	for _, h := range r.compact {
+		work := *prep
+		if err := safeCompact(ctx, h.fn, &work); err != nil {
+			failures = append(failures, Failure{Extension: h.ext, Hook: "BeforeCompact", Err: err})
+			continue
+		}
+		*prep = work
+	}
+	return failures
+}
+
+func safeCompact(ctx context.Context, fn contract.BeforeCompactHook, prep *contract.CompactionPrep) (err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = fmt.Errorf("panic: %v", v)
+		}
+	}()
+	return fn(ctx, prep)
+}
+
+// SessionEnd runs the SessionEnd hooks in order; a failing hook does not stop the others.
+func (r *Runner) SessionEnd(ctx context.Context, info *contract.SessionEndInfo) []Failure {
+	if r == nil {
+		return nil
+	}
+	var failures []Failure
+	for _, h := range r.end {
+		if err := safeEnd(ctx, h.fn, info); err != nil {
+			failures = append(failures, Failure{Extension: h.ext, Hook: "SessionEnd", Err: err})
+		}
+	}
+	return failures
+}
+
+func safeEnd(ctx context.Context, fn contract.SessionEndHook, info *contract.SessionEndInfo) (err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = fmt.Errorf("panic: %v", v)
+		}
+	}()
+	return fn(ctx, info)
 }
 
 // api is the contract.ExtensionAPI given to one extension's Setup.
@@ -330,5 +473,33 @@ func (a *api) TransformContext(hook contract.TransformContextHook) {
 func (a *api) SystemPrompt(contributor contract.PromptContributor) {
 	if contributor != nil && !a.closed.Load() {
 		a.runner.prompt = append(a.runner.prompt, named[contract.PromptContributor]{a.name, contributor})
+	}
+}
+
+// PrepareRequest implements contract.ExtensionAPI.
+func (a *api) PrepareRequest(hook contract.PrepareRequestHook) {
+	if hook != nil && !a.closed.Load() {
+		a.runner.prepare = append(a.runner.prepare, named[contract.PrepareRequestHook]{a.name, hook})
+	}
+}
+
+// FinishTurn implements contract.ExtensionAPI.
+func (a *api) FinishTurn(hook contract.FinishTurnHook) {
+	if hook != nil && !a.closed.Load() {
+		a.runner.finish = append(a.runner.finish, named[contract.FinishTurnHook]{a.name, hook})
+	}
+}
+
+// BeforeCompact implements contract.ExtensionAPI.
+func (a *api) BeforeCompact(hook contract.BeforeCompactHook) {
+	if hook != nil && !a.closed.Load() {
+		a.runner.compact = append(a.runner.compact, named[contract.BeforeCompactHook]{a.name, hook})
+	}
+}
+
+// SessionEnd implements contract.ExtensionAPI.
+func (a *api) SessionEnd(hook contract.SessionEndHook) {
+	if hook != nil && !a.closed.Load() {
+		a.runner.end = append(a.runner.end, named[contract.SessionEndHook]{a.name, hook})
 	}
 }

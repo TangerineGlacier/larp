@@ -1,6 +1,6 @@
 package builtin
 
-import "github.com/sreevatsansridhar/larp/core/contract"
+import "github.com/TangerineGlacier/larp/core/contract"
 
 // All returns the built-in tools in their canonical order.
 func All(opts Options) []contract.Tool {

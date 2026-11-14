@@ -8,10 +8,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
-	"github.com/sreevatsansridhar/larp/core/larptest"
-	"github.com/sreevatsansridhar/larp/core/tool"
-	"github.com/sreevatsansridhar/larp/core/tool/builtin"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/tool"
+	"github.com/TangerineGlacier/larp/core/tool/builtin"
 )
 
 // testExt is an extension defined by its Setup function.
@@ -170,22 +170,22 @@ func TestTransformContextChainAndOrder(t *testing.T) {
 	var order []string
 	reg, _ := tool.NewRegistry()
 	a, err := New(Options{
-		Provider: m, Tools: reg, System: []contract.SystemPart{{ID: "base", Text: "S"}},
+		Provider: m, Tools: reg, System: []contract.Section{{Name: "base", Text: "S"}},
 		TransformContext: func(_ context.Context, req *contract.Request, _ contract.TurnInfo) (*contract.Request, error) {
 			order = append(order, "options")
-			req.System[0].Text += "+opt"
+			leading(req).Sections[0].Text += "+opt"
 			return req, nil
 		},
 		Extensions: []contract.Extension{testExt{"cache", func(api contract.ExtensionAPI) error {
 			api.TransformContext(func(_ context.Context, req *contract.Request, _ contract.TurnInfo) (*contract.Request, error) {
 				order = append(order, "ext1")
-				req.System[0].Text += "+e1"
-				req.Messages[0].(*contract.UserMessage).Content = contract.Blocks{&contract.TextBlock{Text: "rewritten"}}
+				leading(req).Sections[0].Text += "+e1"
+				req.Messages[1].(*contract.UserMessage).Content = contract.Blocks{&contract.TextBlock{Text: "rewritten"}}
 				return req, nil
 			})
 			api.TransformContext(func(_ context.Context, req *contract.Request, _ contract.TurnInfo) (*contract.Request, error) {
 				order = append(order, "ext2")
-				req.System[0].Text += "+e2"
+				leading(req).Sections[0].Text += "+e2"
 				return req, nil
 			})
 			return nil
@@ -200,8 +200,8 @@ func TestTransformContextChainAndOrder(t *testing.T) {
 		t.Errorf("order %v", order)
 	}
 	req := m.Requests()[0]
-	if req.System[0].Text != "S+e1+e2+opt" || req.Messages[0].(*contract.UserMessage).Content.Text() != "rewritten" {
-		t.Errorf("request %q %q", req.System[0].Text, req.Messages[0].(*contract.UserMessage).Content.Text())
+	if req.SystemPrompt() != "S+e1+e2+opt" || req.Messages[1].(*contract.UserMessage).Content.Text() != "rewritten" {
+		t.Errorf("request %q %q", req.SystemPrompt(), req.Messages[1].(*contract.UserMessage).Content.Text())
 	}
 	if a.Messages()[0].(*contract.UserMessage).Content.Text() != "original" || a.opts.System[0].Text != "S" {
 		t.Error("a transform leaked into agent state")
@@ -220,7 +220,7 @@ func TestFailingHooksFailSafe(t *testing.T) {
 		api.TransformContext(func(context.Context, *contract.Request, contract.TurnInfo) (*contract.Request, error) {
 			return nil, errors.New("transform broke")
 		})
-		api.SystemPrompt(func(context.Context, contract.PromptContext) ([]contract.SystemPart, error) {
+		api.SystemPrompt(func(context.Context, contract.PromptContext) ([]contract.Section, error) {
 			return nil, errors.New("prompt broke")
 		})
 		return nil
@@ -277,7 +277,7 @@ func TestExtensionReplacesBuiltinTool(t *testing.T) {
 	if tr := toolResults(events)[0]; tr.Content.Text() != "sandboxed" {
 		t.Errorf("result %+v", tr)
 	}
-	specs := m.Requests()[0].Tools
+	specs := m.Requests()[0].Tools()
 	if specs[3].Name != "bash" || specs[3].Description != "bash" {
 		t.Errorf("replaced tool not at the built-in's position: %+v", specs[3])
 	}
@@ -313,9 +313,9 @@ func TestHooksReceiveRunContextAndEvents(t *testing.T) {
 			record("transform", ctx)
 			return req, nil
 		})
-		api.SystemPrompt(func(ctx context.Context, _ contract.PromptContext) ([]contract.SystemPart, error) {
+		api.SystemPrompt(func(ctx context.Context, _ contract.PromptContext) ([]contract.Section, error) {
 			record("prompt", ctx)
-			return []contract.SystemPart{{ID: "rules", Text: "be nice"}}, nil
+			return []contract.Section{{Name: "rules", Text: "be nice"}}, nil
 		})
 		return nil
 	}})
@@ -336,7 +336,7 @@ func TestHooksReceiveRunContextAndEvents(t *testing.T) {
 	if n == 0 || events[0] != contract.EventAgentStart {
 		t.Errorf("OnEvent saw %v", events)
 	}
-	if sys := m.Requests()[0].System; len(sys) != 1 || sys[0].ID != "ext:probe:rules" {
-		t.Errorf("system %+v", sys)
+	if sm := leading(m.Requests()[0]); sm == nil || len(sm.Sections) != 1 || sm.Sections[0].Name != "ext:probe:rules" {
+		t.Errorf("system %+v", sm)
 	}
 }

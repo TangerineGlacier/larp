@@ -1,6 +1,6 @@
 # L.A.R.P. core engine: sprint plan
 
-Owner: core engine (`core/`) · Sprint length: 1 week · Team: one developer + Claude · Status: **Draft for Phase 0 review**
+Owner: core engine (`core/`) · Sprint length: 1 week · Team: one developer + Claude · Status: **Sprints 0–7 done; Phase 2 (Sprints 8–13, pi alignment) planned 2026-11-12**
 
 Companion docs: [`ARCHITECTURE.md`](ARCHITECTURE.md) · tickets in [`tickets/`](tickets/) (one GitHub-issue-ready file per ticket).
 
@@ -18,6 +18,29 @@ Companion docs: [`ARCHITECTURE.md`](ARCHITECTURE.md) · tickets in [`tickets/`](
 | 5 | Sessions and RPC | Resume/branch/fork; engine drivable over RPC | 21 | 21 / 0 / 0 |
 | 6 | Context: compaction, system prompt, extensions | Auto-compaction, AGENTS.md prompt, extension hooks | 20 | 15 / 5 / 0 |
 | 7 | Hardening and release candidate | core/v1.0.0-rc.1 tagged; coverage and docs complete | 25 | 16 / 3 / 6 |
+
+### Phase 2: pi alignment (planned 2026-11-12)
+
+Phase 2 brings the engine in line with pi (reference: `Builders-Lodge/pi` at `ab74d4624`) and with `PLAN.md`:
+pi's message, system-prompt and session shapes; pi's RPC commands; hooks and a compaction contract for the decision
+layer; pi's edit and search behaviour; real models through Bifrost; and a usable `larp` CLI. The decisions behind it
+are D-053 to D-062 in `DECISIONS.md`. The breaking contract change (2.0.0) was approved offline by every teammate.
+
+6 sprints (8–13), 32 tickets (CORE-057…088), **118 points** (113 must-have). Same velocity assumption.
+
+| Sprint | Name | Goal (short) | Points | Must / Should / Nice |
+|---|---|---|---|---|
+| 8 | Unblock and pi message shapes | CI green; pi messages, system messages and model info; engine migrated | 20 | 20 / 0 / 0 |
+| 9 | Pi sessions and RPC shape | Session v3 opens in pi; RPC speaks pi's commands | 19 | 19 / 0 / 0 |
+| 10 | RPC parity, decision hooks, compaction contract, RC | Contract 2.0.0 complete; core/v1.0.0-rc.1 tagged | 23 | 23 / 0 / 0 |
+| 11 | Tools to pi's behaviour | Fuzzy edits; rg/fd with verified downloads; hidden files | 19 | 16 / 3 / 0 |
+| 12 | Real models through Bifrost | core/bifrostx, pi's model catalog, Go 1.27.3 | 17 | 15 / 2 / 0 |
+| 13 | Usable harness and skills | `larp -p` fixes a real bug; settings, keys, skills | 20 | 20 / 0 / 0 |
+
+**After Sprint 13 (not yet ticketed),** in `PLAN.md` order: D0 decision foundation (including the decision-model
+compactor on the CORE-070 contract, in shadow mode first), D1 routing, D2 context and caching, D3 tool, MCP and skill
+selection (with RPC `extension_ui_request`), D4 memory, S1 subagents, then L1 OAuth, L2 telemetry and F1 teams. M7
+(the full TUI) stays with the TUI teammate.
 
 ## 2. Sprints
 
@@ -1249,6 +1272,703 @@ go run ./core/examples/minimal -scenario fix-bug
 
 ---
 
+### Sprint 8: Unblock and pi message shapes
+
+**Sprint goal:** CI is green on three OSes, and the contract's messages, system prompt and model info have pi's shapes, with the whole engine migrated.
+
+**Committed points:** 20
+
+| ID | Title | Pts | Priority | Depends on |
+|---|---|---|---|---|
+| [CORE-057](tickets/CORE-057.md) | Fix CI: Windows race tests, Ubuntu flake hunt, docker-env job | 3 | Must-have | none |
+| [CORE-058](tickets/CORE-058.md) | Contract 2.0: pi message and content-block shapes | 5 | Must-have | none |
+| [CORE-059](tickets/CORE-059.md) | Migrate the engine to pi message shapes | 5 | Must-have | CORE-058 |
+| [CORE-060](tickets/CORE-060.md) | System messages in the transcript (replaces SystemPart) | 5 | Must-have | CORE-058 |
+| [CORE-061](tickets/CORE-061.md) | ModelInfo aligned with pi's Model | 2 | Must-have | CORE-058 |
+
+#### Tickets
+
+##### CORE-057: Fix CI: Windows race tests, Ubuntu flake hunt, docker-env job
+
+**Sprint:** 8 · **Points:** 3 · **Priority:** Must-have · **Area:** `ci` · **Depends on:** none
+
+CI first ran on 2026-10-23 and has failed on every run since: `test (windows-latest, go minimum)` fails in `Test (race)`, `test (ubuntu-latest, go stable)` fails in `Repeated test run (flake hunt)`, and the optional `docker env` job fails in `Test through docker exec`. Find each root cause and fix it.
+
+**Acceptance criteria**
+
+- [ ] Root cause of each failing job written in the PR (and in `DECISIONS.md` if it changes a rule)
+- [ ] Push and scheduled runs green on Linux, macOS and Windows, including the flake hunt, on two consecutive runs
+- [ ] `docker env` job green, or explicitly marked non-blocking with a written reason
+- [ ] README, `CHANGELOG.md` and the Sprint 7 review no longer say CI has never run
+
+##### CORE-058: Contract 2.0: pi message and content-block shapes
+
+**Sprint:** 8 · **Points:** 5 · **Priority:** Must-have · **Area:** `contract` · **Depends on:** none
+
+Reshape `contract/message.go` to pi's types (`packages/ai/src/types.ts`, `pi` at `ab74d4624` (`Builders-Lodge/pi`)). Field names and JSON tags match pi exactly. larp-only data stays as optional fields that pi ignores (D-053).
+
+**Acceptance criteria**
+
+- [ ] Roles `user`, `assistant`, `toolResult`, `system` (system shape lands in CORE-060)
+- [ ] Blocks: `text{text, textSignature?}`, `thinking{thinking, thinkingSignature?, redacted?}`, `image{data, mimeType}`, `toolCall{id, name, arguments, argumentsError?, thoughtSignature?, namespace?}`
+- [ ] User `content` decodes from a string or a block list; encoding follows pi
+- [ ] `StopReason` is pi's set (`stop`, `length`, `toolUse`, `error`, `aborted`, plus `pending`/`deferred` decoded)
+- [ ] `Usage{input, output, cacheRead, cacheWrite, cacheWrite1h?, reasoning?, totalTokens, cost{input, output, cacheRead, cacheWrite, total, totalFromProvider?}}`
+- [ ] Assistant: `api, provider, model, responseModel?, responseId?, thinkingLevel?, providerThinkingLevel?, usage, stopReason, errorMessage?, timestamp, durationMs?`. Tool result: `toolCallId, toolName, content, details?, isError, timestamp, durationMs?`
+- [ ] larp extras, all optional: message `id`, user `origin`, `cacheHint` on messages and blocks
+- [ ] Golden fixtures taken from pi's own message JSON decode and re-encode to the same JSON (key order aside)
+- [ ] Sealed unions, no-`any` and layering archtests still pass
+
+##### CORE-059: Migrate the engine to pi message shapes
+
+**Sprint:** 8 · **Points:** 5 · **Priority:** Must-have · **Area:** `agent` · **Depends on:** CORE-058
+
+Move every package onto the CORE-058 types in one cut-over (D-056: no deprecation window).
+
+**Acceptance criteria**
+
+- [ ] Assembler, loop, tools, compaction (digest and summary), headless, rpc, teabridge and examples compile and pass on the new types
+- [ ] `larptest.MockProvider` script format and every fixture stream regenerated; `CheckEventOrder` and `AssertConsistent` unchanged in meaning
+- [ ] `docs/events.md` examples regenerated from the fixtures
+- [ ] Coverage gates in `core/coverage.json` still met
+
+##### CORE-060: System messages in the transcript (replaces SystemPart)
+
+**Sprint:** 8 · **Points:** 5 · **Priority:** Must-have · **Area:** `prompt` · **Depends on:** CORE-058
+
+Adopt pi's `SystemMessage{content, sections, toolsAdded, toolsRemoved, timestamp}` (D-054). The system prompt and tool set live in the conversation, and changes are appended where they happen instead of rewriting the prefix.
+
+**Acceptance criteria**
+
+- [ ] `Request.System` and `SystemPart` removed; the leading system message carries the base prompt, sections and `toolsAdded`
+- [ ] Sections are keyed by the old part IDs (`base`, `tools`, `agents:<path>`, `env`, `ext:<name>`); `PromptContributor` returns sections
+- [ ] When tools or sections change between turns, an update system message is appended (section replace, `null` removes, `toolsAdded`/`toolsRemoved`); earlier request bytes stay identical (stable-prefix test)
+- [ ] `Request.Tools` is derived from the transcript, as pi's `utils/transcript.ts` does
+- [ ] Per-section cache hints as a larp extra (`sectionCacheHints`, optional map)
+- [ ] System messages are persisted in the session, so a resumed session knows what the model saw
+- [ ] contracts.md tells providers without native support how to collapse updates into the leading message
+
+##### CORE-061: ModelInfo aligned with pi's Model
+
+**Sprint:** 8 · **Points:** 2 · **Priority:** Must-have · **Area:** `provider` · **Depends on:** CORE-058
+
+Rename and extend `ModelInfo` to pi's `Model` fields so pi's catalog can be embedded (CORE-082).
+
+**Acceptance criteria**
+
+- [ ] Fields `id, name, api, provider, contextWindow, maxTokens, reasoning, input, cost{input, output, cacheRead, cacheWrite}` (per million tokens)
+- [ ] Compaction budget and cost computation use the new fields
+- [ ] Provider registry unchanged
+
+#### Teammate touchpoints
+
+| Teammate | This sprint |
+|---|---|
+| All | **Breaking:** pi-shaped messages land on `main` (approved offline, D-056). Rebuild against `main` once CORE-059 merges. |
+| Caching | Cache hints move from `SystemPart` to `sectionCacheHints` and stay on blocks and messages. |
+| TUI / Web UI | Render the new message fields; events keep their shape. |
+
+#### Definition of done
+
+- [ ] All committed tickets meet their acceptance criteria
+- [ ] `make check` and `make test` (`-race`) green on Linux, macOS, Windows
+- [ ] Pi message fixtures round-trip
+- [ ] Stable-prefix test passes with a mid-run tool change
+- [ ] Demo below runs from a clean checkout
+- [ ] `SPRINT_PLAN.md` §8 updated (done / slipped / re-estimates)
+
+#### Risks
+
+| Risk | Mitigation |
+|---|---|
+| The cut-over breaks teammates mid-sprint | Land CORE-058/059 together; announce before merging |
+| CI root causes take longer than 3 points | CI fix goes first; slip CORE-061 if needed |
+
+#### Demo
+
+```bash
+go run ./core/examples/minimal -scenario fix-bug   # pi-shaped messages end to end
+```
+
+---
+
+### Sprint 9: Pi sessions and RPC shape
+
+**Sprint goal:** Sessions use pi's v3 format and open in pi, and the RPC speaks pi's command and response shape.
+
+**Committed points:** 19
+
+| ID | Title | Pts | Priority | Depends on |
+|---|---|---|---|---|
+| [CORE-062](tickets/CORE-062.md) | Pi's coding-agent message roles | 3 | Must-have | CORE-059 |
+| [CORE-063](tickets/CORE-063.md) | Session format v3: header and entries | 5 | Must-have | CORE-062 |
+| [CORE-064](tickets/CORE-064.md) | Session projection and tree operations on v3 | 3 | Must-have | CORE-063 |
+| [CORE-065](tickets/CORE-065.md) | Pi session compatibility tests | 3 | Must-have | CORE-064 |
+| [CORE-066](tickets/CORE-066.md) | RPC: pi's command and response shape | 5 | Must-have | CORE-059 |
+
+#### Tickets
+
+##### CORE-062: Pi's coding-agent message roles
+
+**Sprint:** 9 · **Points:** 3 · **Priority:** Must-have · **Area:** `contract` · **Depends on:** CORE-059
+
+Add pi's `AgentMessage` roles from `packages/coding-agent/src/core/messages.ts` and their conversion to model messages (pi's `convertToLlm`).
+
+**Acceptance criteria**
+
+- [ ] `compactionSummary{summary, tokensBefore, timestamp}` replaces the `UserMessage` with `origin: compaction_summary`
+- [ ] `branchSummary{summary, fromId, timestamp}`
+- [ ] `bashExecution{command, output, exitCode, cancelled, truncated, fullOutputPath?, excludeFromContext?, timestamp}` (used by RPC `bash`, CORE-068)
+- [ ] `custom{customType, content, display, details?, timestamp}` for extension-injected messages
+- [ ] Conversion to provider messages matches pi's tests for each role
+
+##### CORE-063: Session format v3: header and entries
+
+**Sprint:** 9 · **Points:** 5 · **Priority:** Must-have · **Area:** `session` · **Depends on:** CORE-062
+
+Replace the larp v1 session format with pi's v3 (D-053). v1 support is dropped with no converter (D-053).
+
+**Acceptance criteria**
+
+- [ ] Header `{type: session, version: 3, id, timestamp (ISO), cwd, parentSession?}`
+- [ ] Entry base `{type, id, parentId, timestamp (ISO)}`; entries `message`, `model_change{provider, modelId}`, `thinking_level_change`, `usage`, `compaction`, `branch_summary`, `custom`, `custom_message`, `context_edit`, `label`, `session_info`, with pi's fields
+- [ ] larp's `branch` entry kept as a larp-only entry type
+- [ ] Unknown entry types preserved verbatim; files with `version` other than 3 refused with a clear error
+- [ ] Torn-line repair, 0600 permissions and single-write appends kept (D-044); fuzz and differential decoder tests updated
+
+##### CORE-064: Session projection and tree operations on v3
+
+**Sprint:** 9 · **Points:** 3 · **Priority:** Must-have · **Area:** `session` · **Depends on:** CORE-063
+
+Rebuild the in-context view from v3 entries as pi's `session-manager.ts` does, and move resume, branch, fork and list onto it.
+
+**Acceptance criteria**
+
+- [ ] Projection applies `context_edit` and `compaction` entries and restores model and thinking level on resume
+- [ ] Fork sets `parentSession` in the new header; branch keeps working within a file
+- [ ] `label` and `session_info` replace larp's `metadata` entry; listing reads names from `session_info`
+- [ ] Refuses branch points that would leave tool calls without results (as today)
+
+##### CORE-065: Pi session compatibility tests
+
+**Sprint:** 9 · **Points:** 3 · **Priority:** Must-have · **Area:** `testing` · **Depends on:** CORE-064
+
+Prove the pi-shaped goal (D-053): pi can open larp sessions and larp can load pi's.
+
+**Acceptance criteria**
+
+- [ ] Session fixtures from pi's test suite load and project in larp to the same messages
+- [ ] Sessions written by larp open in pi through a small Node script using pi's session manager, run in a CI job against the pinned pi commit
+- [ ] larp-only fields and entry types are ignored by pi without errors
+- [ ] Known gaps listed in `docs/contracts.md` (for example, pi may not rebuild a decision-compacted view)
+
+##### CORE-066: RPC: pi's command and response shape
+
+**Sprint:** 9 · **Points:** 5 · **Priority:** Must-have · **Area:** `rpc` · **Depends on:** CORE-059
+
+Adopt pi's command names, parameters and responses from `modes/rpc/rpc-types.ts` (`pi` at `ab74d4624` (`Builders-Lodge/pi`)). Events keep larp's shape (D-055).
+
+**Acceptance criteria**
+
+- [ ] `prompt{message, images?, streamingBehavior?}`, `steer`/`follow_up{message, images?}`, `set_model{provider, modelId}`, `new_session{parentSession?}`, `fork{entryId}` returning `{text, cancelled}`, `compact{customInstructions?}`
+- [ ] Responses `{type: response, id?, command, success, data?}` or `{…, success: false, error}`; larp's error `code` kept as an extra field; `id` optional
+- [ ] Event lines written bare, as pi does; the `ready` line kept as a larp extra
+- [ ] larp extras kept: `list_sessions`, `branch`, `shutdown`; `resume_session` replaced by pi's `switch_session`
+- [ ] Conformance suite in `core/rpc/testdata/conformance` rewritten; `docs/rpc.md` updated
+
+#### Teammate touchpoints
+
+| Teammate | This sprint |
+|---|---|
+| Web UI | **Breaking:** RPC commands and responses switch to pi's shape (CORE-066). |
+| TUI | Session picker reads names from `session_info`. |
+
+#### Definition of done
+
+- [ ] All committed tickets meet their acceptance criteria
+- [ ] `make check` and `make test` (`-race`) green on Linux, macOS, Windows
+- [ ] Pi compatibility CI job green
+- [ ] RPC conformance suite green
+- [ ] Demo below runs from a clean checkout
+- [ ] `SPRINT_PLAN.md` §8 updated (done / slipped / re-estimates)
+
+#### Risks
+
+| Risk | Mitigation |
+|---|---|
+| pi's session manager needs Node in CI | Separate job with pinned Node and pi commit |
+| pi ignores larp extras less gracefully than expected | CORE-065 finds it early; rename extras or move them into `custom` entries |
+
+#### Demo
+
+```bash
+go run ./core/cmd/larp-rpc --mock core/examples/scripts/hello.json --cwd . --memory
+```
+
+---
+
+### Sprint 10: RPC parity, decision hooks, compaction contract, RC
+
+**Sprint goal:** Contract 2.0.0 is complete (pi's RPC commands, decision-layer hooks, per-message compaction plans) and tagged as `core/v1.0.0-rc.1`.
+
+**Committed points:** 23
+
+| ID | Title | Pts | Priority | Depends on |
+|---|---|---|---|---|
+| [CORE-067](tickets/CORE-067.md) | RPC: pi's session, model and state commands | 5 | Must-have | CORE-066, CORE-064 |
+| [CORE-068](tickets/CORE-068.md) | RPC: queue modes, user bash, auto-compaction and auto-retry toggles | 3 | Must-have | CORE-066, CORE-062 |
+| [CORE-069](tickets/CORE-069.md) | Hooks for the decision layer | 5 | Must-have | CORE-059, CORE-060 |
+| [CORE-070](tickets/CORE-070.md) | Compaction contract: per-message plan | 5 | Must-have | CORE-064, CORE-069 |
+| [CORE-071](tickets/CORE-071.md) | Contract 2.0.0: docs, changelog and migration notes | 3 | Must-have | CORE-061, CORE-065, CORE-067, CORE-068, CORE-069, CORE-070 |
+| [CORE-072](tickets/CORE-072.md) | Release candidate core/v1.0.0-rc.1 on contract 2.0.0 | 2 | Must-have | CORE-057, CORE-071 |
+
+#### Tickets
+
+##### CORE-067: RPC: pi's session, model and state commands
+
+**Sprint:** 10 · **Points:** 5 · **Priority:** Must-have · **Area:** `rpc` · **Depends on:** CORE-066, CORE-064
+
+Add the pi commands that read or change sessions, models and thinking level.
+
+**Acceptance criteria**
+
+- [ ] `get_available_models`, `cycle_model`, `set_thinking_level`, `cycle_thinking_level`, `get_available_thinking_levels`
+- [ ] `get_session_stats`, `switch_session`, `clone`, `get_fork_messages`, `get_entries{since?}`, `get_tree`, `get_last_assistant_text`, `set_session_name`, `get_commands`
+- [ ] Thinking level persisted as `thinking_level_change` entries
+- [ ] Not added: `export_html` (PLAN non-goal) and `extension_ui_request` (comes with D3)
+
+##### CORE-068: RPC: queue modes, user bash, auto-compaction and auto-retry toggles
+
+**Sprint:** 10 · **Points:** 3 · **Priority:** Must-have · **Area:** `rpc` · **Depends on:** CORE-066, CORE-062
+
+Add the pi commands that need small engine features.
+
+**Acceptance criteria**
+
+- [ ] `set_steering_mode` / `set_follow_up_mode` (`all` or `one-at-a-time`) and `clear_queue`, in the engine and RPC
+- [ ] `bash{command, excludeFromContext?}` / `abort_bash` record a `bashExecution` message
+- [ ] `set_auto_compaction`, `set_auto_retry`, `abort_retry`
+- [ ] Abort and steering tests extended for the new queue modes
+
+##### CORE-069: Hooks for the decision layer
+
+**Sprint:** 10 · **Points:** 5 · **Priority:** Must-have · **Area:** `extension` · **Depends on:** CORE-059, CORE-060
+
+Add the seams PLAN.md §3 needs (D-062). Additive to the extension API.
+
+**Acceptance criteria**
+
+- [ ] `PrepareRequest`: may change model, thinking level, active tools and messages for one request; runs before `TransformContext`
+- [ ] `FinishTurn`: returns continue or end, and may switch the model (sticky)
+- [ ] `BeforeCompact`: may adjust the compaction input or plan; `SessionEnd`: runs once when a session closes
+- [ ] Tool `exposure` (`active`, `deferred`); activating a deferred tool appends `toolsAdded`
+- [ ] Same fail-safe rules and `error{source: hook}` events as existing hooks; abort-matrix rows added
+- [ ] `docs/extensions.md` updated
+
+##### CORE-070: Compaction contract: per-message plan
+
+**Sprint:** 10 · **Points:** 5 · **Priority:** Must-have · **Area:** `context` · **Depends on:** CORE-064, CORE-069
+
+Change `CompactionResult` from a prefix cut to a per-message plan so the decision model can keep, summarize or drop each message (D-060). The decision-model compactor itself comes with D0/D2.
+
+**Acceptance criteria**
+
+- [ ] `CompactionResult{Plan []Disposition (keep/summarize/drop), Summaries}`; each contiguous summarized run becomes one summary in place
+- [ ] Engine enforces: a tool call and its result share a disposition, the recent tail is kept, messages marked `pinned` (optional larp extra) are kept
+- [ ] Persisted as a pi `compaction` entry for the leading cut plus `context_edit` entries for the rest; resume rebuilds the same view
+- [ ] Digest and Summary compactors expressed as plans; an invalid plan falls back to the digest
+- [ ] Property test over random transcripts
+
+##### CORE-071: Contract 2.0.0: docs, changelog and migration notes
+
+**Sprint:** 10 · **Points:** 3 · **Priority:** Must-have · **Area:** `docs` · **Depends on:** CORE-061, CORE-065, CORE-067, CORE-068, CORE-069, CORE-070
+
+Close out the contract change for teammates.
+
+**Acceptance criteria**
+
+- [ ] `ContractVersion = "2.0.0"`; `CONTRACTS_CHANGELOG.md` entry with an old-to-new migration table
+- [ ] `contracts.md`, `events.md`, `rpc.md`, `extensions.md` and `ARCHITECTURE.md` updated; type-index test passes
+- [ ] Superseded decisions marked in `DECISIONS.md`
+
+##### CORE-072: Release candidate core/v1.0.0-rc.1 on contract 2.0.0
+
+**Sprint:** 10 · **Points:** 2 · **Priority:** Must-have · **Area:** `release` · **Depends on:** CORE-057, CORE-071
+
+Tag the first RC (the earlier one was never tagged).
+
+**Acceptance criteria**
+
+- [ ] Module path confirmed with the project owner before tagging (D-057)
+- [ ] `make check`, `make test`, `make cover`, `make vulncheck` green; CI green on three OSes
+- [ ] `CHANGELOG.md` updated; every teammate confirms their integration builds against the tag
+
+#### Teammate touchpoints
+
+| Teammate | This sprint |
+|---|---|
+| All | Pin `core/v1.0.0-rc.1` (contract 2.0.0). |
+| Model selector | `PrepareRequest` and `FinishTurn` are the seams for routing. |
+| Caching | `BeforeCompact` and the compaction plan affect cache prefixes; review CORE-070. |
+
+#### Definition of done
+
+- [ ] All committed tickets meet their acceptance criteria
+- [ ] `make check` and `make test` (`-race`) green on Linux, macOS, Windows
+- [ ] Compaction-plan property test passes
+- [ ] Hook failure-isolation tests cover the new hooks
+- [ ] Demo below runs from a clean checkout
+- [ ] `SPRINT_PLAN.md` §8 updated (done / slipped / re-estimates)
+
+#### Risks
+
+| Risk | Mitigation |
+|---|---|
+| Queue modes change steering semantics | Default stays `all`; abort matrix extended |
+| Module path still a placeholder at tag time | CORE-072 asks the owner before tagging |
+
+#### Demo
+
+```bash
+go run ./core/examples/minimal -scenario long-session
+```
+
+---
+
+### Sprint 11: Tools to pi's behaviour
+
+**Sprint goal:** `edit` applies pi's fuzzy matches, and `grep`/`find` use ripgrep and fd like pi, with verified downloads and the Go backend as fallback.
+
+**Committed points:** 19
+
+| ID | Title | Pts | Priority | Depends on |
+|---|---|---|---|---|
+| [CORE-073](tickets/CORE-073.md) | Edit: apply pi's fuzzy matches | 5 | Must-have | CORE-059 |
+| [CORE-074](tickets/CORE-074.md) | rg and fd downloader with pinned, verified binaries | 3 | Must-have | none |
+| [CORE-075](tickets/CORE-075.md) | grep: pi's ripgrep behaviour | 5 | Must-have | CORE-074 |
+| [CORE-076](tickets/CORE-076.md) | find: pi's fd behaviour | 3 | Must-have | CORE-074 |
+| [CORE-077](tickets/CORE-077.md) | Align read, ls, write, bash and truncate with pi's current tools | 3 | Should-have | CORE-059 |
+
+#### Tickets
+
+##### CORE-073: Edit: apply pi's fuzzy matches
+
+**Sprint:** 11 · **Points:** 5 · **Priority:** Must-have · **Area:** `tools` · **Depends on:** CORE-059
+
+Port pi's fuzzy edit (`core/tools/edit-diff.ts`) (D-058), keeping larp's hints for total misses.
+
+**Acceptance criteria**
+
+- [ ] Exact match first; otherwise match in pi's normalized space (NFKC, trailing whitespace, quotes, dashes, special spaces) and apply
+- [ ] Untouched lines copied byte-for-byte from the original, including line endings (pi `d448c51e2`), BOM and trailing newline
+- [ ] Duplicate check runs in normalized space, as pi's does
+- [ ] When even the fuzzy match fails, the error carries larp's hints (D-042)
+- [ ] `Details` records that a fuzzy match was used, for UIs
+- [ ] pi's edit-diff tests ported; existing fuzz targets still pass
+
+##### CORE-074: rg and fd downloader with pinned, verified binaries
+
+**Sprint:** 11 · **Points:** 3 · **Priority:** Must-have · **Area:** `tools` · **Depends on:** none
+
+Get `rg` and `fd` the way pi's `utils/tools-manager.ts` does, but verified (D-059).
+
+**Acceptance criteria**
+
+- [ ] Uses a system `rg`/`fd` when present; otherwise downloads pinned versions into `$LARP_HOME/bin`
+- [ ] SHA-256 of every release asset pinned in source; mismatch refuses the binary
+- [ ] macOS, Linux and Windows on x64 and arm64
+- [ ] `LARP_NO_DOWNLOAD=1` disables downloads (set in tests); on any failure the Go backend is used and one warning event is emitted
+- [ ] Docker `ExecEnv`: uses binaries inside the container, documented how to provide them
+
+##### CORE-075: grep: pi's ripgrep behaviour
+
+**Sprint:** 11 · **Points:** 5 · **Priority:** Must-have · **Area:** `tools` · **Depends on:** CORE-074
+
+Match pi's `core/tools/grep.ts` (D-059).
+
+**Acceptance criteria**
+
+- [ ] `rg --no-config --json --line-number --color=never --hidden` (`.git/` excluded)
+- [ ] Globs passed to ripgrep and matched relative to the search path (pi `6bf2ab9bb`); context lines from rg
+- [ ] Limits, truncation notices and tool description match pi
+- [ ] Go fallback follows the same rules (hidden files included); shared tests run on both backends
+
+##### CORE-076: find: pi's fd behaviour
+
+**Sprint:** 11 · **Points:** 3 · **Priority:** Must-have · **Area:** `tools` · **Depends on:** CORE-074
+
+Match pi's `core/tools/find.ts` (D-059).
+
+**Acceptance criteria**
+
+- [ ] `fd --glob --color=never --hidden`, `--no-require-git` outside git repositories, `--max-results`
+- [ ] Leading `./` in patterns ignored; Windows path patterns work
+- [ ] Go fallback follows the same rules; shared tests run on both backends
+
+##### CORE-077: Align read, ls, write, bash and truncate with pi's current tools
+
+**Sprint:** 11 · **Points:** 3 · **Priority:** Should-have · **Area:** `tools` · **Depends on:** CORE-059
+
+Compare the remaining tools with `pi` at `ab74d4624` (`Builders-Lodge/pi`) and adopt pi's limits, descriptions and notices where they don't conflict with a larp decision.
+
+**Acceptance criteria**
+
+- [ ] Differences listed in the PR; adopted ones tested
+- [ ] Kept differences recorded in `DECISIONS.md` with the reason
+
+#### Teammate touchpoints
+
+| Teammate | This sprint |
+|---|---|
+| Benchmarking | Tool behaviour changes (fuzzy edits, hidden files); re-baseline benchmarks. |
+
+#### Definition of done
+
+- [ ] All committed tickets meet their acceptance criteria
+- [ ] `make check` and `make test` (`-race`) green on Linux, macOS, Windows
+- [ ] Shared search tests pass on both backends
+- [ ] pi's edit tests pass
+- [ ] Demo below runs from a clean checkout
+- [ ] `SPRINT_PLAN.md` §8 updated (done / slipped / re-estimates)
+
+#### Risks
+
+| Risk | Mitigation |
+|---|---|
+| Fuzzy edits change bytes the model didn't target (R1) | Only touched lines change; UIs see the fuzzy flag |
+| Download hosts unreachable | Go fallback; `LARP_NO_DOWNLOAD` |
+
+#### Demo
+
+```bash
+go run ./core/examples/minimal -scenario files
+```
+
+---
+
+### Sprint 12: Real models through Bifrost
+
+**Sprint goal:** The engine talks to real models through `core/bifrostx`, with pi's model catalog, on Go 1.27.3.
+
+**Committed points:** 17
+
+| ID | Title | Pts | Priority | Depends on |
+|---|---|---|---|---|
+| [CORE-078](tickets/CORE-078.md) | Bifrost spike (PLAN M0) | 3 | Must-have | none |
+| [CORE-079](tickets/CORE-079.md) | Go 1.27.3 workspace bump | 1 | Must-have | CORE-078 |
+| [CORE-080](tickets/CORE-080.md) | core/bifrostx: streaming adapter | 5 | Must-have | CORE-078, CORE-079, CORE-060, CORE-061 |
+| [CORE-081](tickets/CORE-081.md) | bifrostx: errors, retries and caching | 3 | Must-have | CORE-080 |
+| [CORE-082](tickets/CORE-082.md) | Model catalog from pi | 3 | Must-have | CORE-061 |
+| [CORE-083](tickets/CORE-083.md) | Real-model smoke tests | 2 | Should-have | CORE-081, CORE-082 |
+
+#### Tickets
+
+##### CORE-078: Bifrost spike (PLAN M0)
+
+**Sprint:** 12 · **Points:** 3 · **Priority:** Must-have · **Area:** `provider` · **Depends on:** none
+
+Throwaway program: stream one Anthropic request through Bifrost with thinking and a tool call, replay the signed thinking block on turn two, and cancel mid-stream.
+
+**Acceptance criteria**
+
+- [ ] All four behaviours work
+- [ ] Binary size and build time measured; Bifrost version pinned
+- [ ] Findings in `DECISIONS.md` (D-061)
+
+##### CORE-079: Go 1.27.3 workspace bump
+
+**Sprint:** 12 · **Points:** 1 · **Priority:** Must-have · **Area:** `tooling` · **Depends on:** CORE-078
+
+Bifrost requires Go 1.27.3 (D-061).
+
+**Acceptance criteria**
+
+- [ ] `core/go.mod` and `go.work` (via `go work use`) at 1.27.3
+- [ ] CI Docker image no longer `golang:1.26`
+- [ ] README, D-025, `CHANGELOG.md` and risk R12 updated
+
+##### CORE-080: core/bifrostx: streaming adapter
+
+**Sprint:** 12 · **Points:** 5 · **Priority:** Must-have · **Area:** `provider` · **Depends on:** CORE-078, CORE-079, CORE-060, CORE-061
+
+The only package that imports Bifrost (D-061). Registers providers through the existing registry.
+
+**Acceptance criteria**
+
+- [ ] Bifrost stream mapped to `Stream*` events: text, thinking with signatures, tool calls, usage
+- [ ] System messages and section updates mapped to Bifrost; mid-conversation tool changes sent natively or collapsed
+- [ ] depguard rule: nothing else imports Bifrost
+- [ ] Registered names per provider (for example `anthropic`, `openai`)
+
+##### CORE-081: bifrostx: errors, retries and caching
+
+**Sprint:** 12 · **Points:** 3 · **Priority:** Must-have · **Area:** `provider` · **Depends on:** CORE-080
+
+Complete the provider contract on top of CORE-080.
+
+**Acceptance criteria**
+
+- [ ] Overflow errors mapped to `context_overflow` for each supported provider
+- [ ] Bifrost retries reported as `StreamRetry`; cancellation honoured
+- [ ] `cacheHint` mapped to Bifrost cache control
+- [ ] Conformance tests against recorded streams (provider recorder, CORE-054)
+
+##### CORE-082: Model catalog from pi
+
+**Sprint:** 12 · **Points:** 3 · **Priority:** Must-have · **Area:** `provider` · **Depends on:** CORE-061
+
+Export pi's model catalog to JSON once and embed it.
+
+**Acceptance criteria**
+
+- [ ] Export script in `scripts/` (Node or Bun) against the pinned pi commit
+- [ ] `go:embed` catalog; lookup by `provider/id`; pricing used for cost
+- [ ] Refresh procedure documented
+
+##### CORE-083: Real-model smoke tests
+
+**Sprint:** 12 · **Points:** 2 · **Priority:** Should-have · **Area:** `testing` · **Depends on:** CORE-081, CORE-082
+
+Opt-in tests against real APIs.
+
+**Acceptance criteria**
+
+- [ ] Run only when API keys are set; never in default CI
+- [ ] Cover text, thinking and parallel tool calls; recordings replayable in CI
+
+#### Teammate touchpoints
+
+| Teammate | This sprint |
+|---|---|
+| All | **Go 1.27.3** required (CORE-079). |
+| Model selector | Providers come from `bifrostx`; build routing on top. |
+| Benchmarking | Real models available to `headless.RunTask`. |
+
+#### Definition of done
+
+- [ ] All committed tickets meet their acceptance criteria
+- [ ] `make check` and `make test` (`-race`) green on Linux, macOS, Windows
+- [ ] Spike findings recorded
+- [ ] Smoke tests pass locally with keys
+- [ ] Demo below runs from a clean checkout
+- [ ] `SPRINT_PLAN.md` §8 updated (done / slipped / re-estimates)
+
+#### Risks
+
+| Risk | Mitigation |
+|---|---|
+| Bifrost size or API churn | Isolated in one package; version pinned |
+| Provider-specific signature replay bugs | Spike covers replay before the adapter |
+
+#### Demo
+
+```bash
+ANTHROPIC_API_KEY=… go test ./core/bifrostx -run Smoke
+```
+
+---
+
+### Sprint 13: Usable harness and skills
+
+**Sprint goal:** `larp -p` fixes a real bug with a real model, with settings, API keys and skills.
+
+**Committed points:** 20
+
+| ID | Title | Pts | Priority | Depends on |
+|---|---|---|---|---|
+| [CORE-084](tickets/CORE-084.md) | cmd/larp: print and JSON modes (PLAN M4) | 5 | Must-have | CORE-080 |
+| [CORE-085](tickets/CORE-085.md) | Settings, API keys and model resolver | 3 | Must-have | CORE-082 |
+| [CORE-086](tickets/CORE-086.md) | Skills (rest of PLAN M5) | 5 | Must-have | CORE-060 |
+| [CORE-087](tickets/CORE-087.md) | End to end on a real task (PLAN M4 done-when) | 2 | Must-have | CORE-084, CORE-085 |
+| [CORE-088](tickets/CORE-088.md) | Bug-bash buffer | 5 | Must-have | none |
+
+#### Tickets
+
+##### CORE-084: cmd/larp: print and JSON modes (PLAN M4)
+
+**Sprint:** 13 · **Points:** 5 · **Priority:** Must-have · **Area:** `cli` · **Depends on:** CORE-080
+
+A usable command-line harness.
+
+**Acceptance criteria**
+
+- [ ] `larp -p "…"` prints the final answer; `--mode json` streams events as JSON lines
+- [ ] Flags for model, thinking level, working directory, and continuing or resuming a session
+- [ ] Built with Fang/Cobra like `larp-rpc`
+
+##### CORE-085: Settings, API keys and model resolver
+
+**Sprint:** 13 · **Points:** 3 · **Priority:** Must-have · **Area:** `cli` · **Depends on:** CORE-082
+
+Minimal port of pi's `settings-manager.ts` and `model-resolver.ts`.
+
+**Acceptance criteria**
+
+- [ ] `$LARP_HOME/settings.json`: default model, thinking level, compaction settings
+- [ ] API keys from environment variables per provider
+- [ ] `provider/id` lookup with a suggestion on typos; shared by `larp` and `larp-rpc`
+
+##### CORE-086: Skills (rest of PLAN M5)
+
+**Sprint:** 13 · **Points:** 5 · **Priority:** Must-have · **Area:** `prompt` · **Depends on:** CORE-060
+
+Port pi's `skills.ts`.
+
+**Acceptance criteria**
+
+- [ ] Discovery from `.agents/skills` and `$LARP_HOME/skills`; `SKILL.md` front matter parsed
+- [ ] Skill descriptions in a `skills` system section; the model reads a full skill with `read`
+- [ ] RPC `get_commands` lists skills
+
+##### CORE-087: End to end on a real task (PLAN M4 done-when)
+
+**Sprint:** 13 · **Points:** 2 · **Priority:** Must-have · **Area:** `testing` · **Depends on:** CORE-084, CORE-085
+
+Use `larp -p` with a real model to fix a small real bug.
+
+**Acceptance criteria**
+
+- [ ] Run documented in the Sprint 13 review: model, cost, turns, what went wrong
+
+##### CORE-088: Bug-bash buffer
+
+**Sprint:** 13 · **Points:** 5 · **Priority:** Must-have · **Area:** `testing` · **Depends on:** none
+
+Time for integration bugs from teammates moving to contract 2.0 and from real-model use.
+
+**Acceptance criteria**
+
+- [ ] Every bug fixed has a regression test
+
+#### Teammate touchpoints
+
+| Teammate | This sprint |
+|---|---|
+| TUI | Can reuse settings and the model resolver. |
+| All | Report integration bugs into the bug-bash buffer. |
+
+#### Definition of done
+
+- [ ] All committed tickets meet their acceptance criteria
+- [ ] `make check` and `make test` (`-race`) green on Linux, macOS, Windows
+- [ ] Real-task run documented
+- [ ] Demo below runs from a clean checkout
+- [ ] `SPRINT_PLAN.md` §8 updated (done / slipped / re-estimates)
+
+#### Risks
+
+| Risk | Mitigation |
+|---|---|
+| Real-model behaviour exposes engine gaps | Bug-bash buffer |
+
+#### Demo
+
+```bash
+go run ./core/cmd/larp -p "make the failing test pass"
+```
+
+---
+
 ## 3. Ticket dependency graph
 
 Solid arrows mean "must finish first". Nodes are grouped by sprint.
@@ -1417,6 +2137,99 @@ flowchart LR
 
 **Critical path** (51 points): CORE-001 → CORE-004 → CORE-005 → CORE-007 → CORE-011 → CORE-012 → CORE-014 → CORE-023 → CORE-026 → CORE-038 → CORE-039 → CORE-040 → CORE-048 → CORE-051
 
+### Phase 2 (Sprints 8–13)
+
+```mermaid
+flowchart LR
+  subgraph S8["Sprint 8: Unblock and pi message shapes"]
+    CORE057["CORE-057<br/>Fix CI"]
+    CORE058["CORE-058<br/>Pi message shapes"]
+    CORE059["CORE-059<br/>Engine migration"]
+    CORE060["CORE-060<br/>System messages"]
+    CORE061["CORE-061<br/>Pi Model fields"]
+  end
+  subgraph S9["Sprint 9: Pi sessions and RPC shape"]
+    CORE062["CORE-062<br/>Agent message roles"]
+    CORE063["CORE-063<br/>Session v3 format"]
+    CORE064["CORE-064<br/>Projection + tree"]
+    CORE065["CORE-065<br/>Pi compat tests"]
+    CORE066["CORE-066<br/>RPC pi shape"]
+  end
+  subgraph S10["Sprint 10: RPC parity, decision hooks, compaction contract, RC"]
+    CORE067["CORE-067<br/>RPC state commands"]
+    CORE068["CORE-068<br/>RPC queue + bash"]
+    CORE069["CORE-069<br/>Decision hooks"]
+    CORE070["CORE-070<br/>Compaction plan"]
+    CORE071["CORE-071<br/>Contract 2.0 docs"]
+    CORE072["CORE-072<br/>RC tag"]
+  end
+  subgraph S11["Sprint 11: Tools to pi's behaviour"]
+    CORE073["CORE-073<br/>Fuzzy edit"]
+    CORE074["CORE-074<br/>rg/fd downloader"]
+    CORE075["CORE-075<br/>grep pi parity"]
+    CORE076["CORE-076<br/>find pi parity"]
+    CORE077["CORE-077<br/>Tool alignment"]:::should
+  end
+  subgraph S12["Sprint 12: Real models through Bifrost"]
+    CORE078["CORE-078<br/>Bifrost spike"]
+    CORE079["CORE-079<br/>Go 1.27.3"]
+    CORE080["CORE-080<br/>bifrostx stream"]
+    CORE081["CORE-081<br/>bifrostx errors"]
+    CORE082["CORE-082<br/>Model catalog"]
+    CORE083["CORE-083<br/>Smoke tests"]:::should
+  end
+  subgraph S13["Sprint 13: Usable harness and skills"]
+    CORE084["CORE-084<br/>larp CLI"]
+    CORE085["CORE-085<br/>Settings + keys"]
+    CORE086["CORE-086<br/>Skills"]
+    CORE087["CORE-087<br/>Real task E2E"]
+    CORE088["CORE-088<br/>Bug-bash"]
+  end
+  CORE058 --> CORE059
+  CORE058 --> CORE060
+  CORE058 --> CORE061
+  CORE059 --> CORE062
+  CORE062 --> CORE063
+  CORE063 --> CORE064
+  CORE064 --> CORE065
+  CORE059 --> CORE066
+  CORE066 --> CORE067
+  CORE064 --> CORE067
+  CORE066 --> CORE068
+  CORE062 --> CORE068
+  CORE059 --> CORE069
+  CORE060 --> CORE069
+  CORE064 --> CORE070
+  CORE069 --> CORE070
+  CORE061 --> CORE071
+  CORE065 --> CORE071
+  CORE067 --> CORE071
+  CORE068 --> CORE071
+  CORE069 --> CORE071
+  CORE070 --> CORE071
+  CORE057 --> CORE072
+  CORE071 --> CORE072
+  CORE059 --> CORE073
+  CORE074 --> CORE075
+  CORE074 --> CORE076
+  CORE059 --> CORE077
+  CORE078 --> CORE079
+  CORE078 --> CORE080
+  CORE079 --> CORE080
+  CORE060 --> CORE080
+  CORE061 --> CORE080
+  CORE080 --> CORE081
+  CORE061 --> CORE082
+  CORE081 --> CORE083
+  CORE082 --> CORE083
+  CORE080 --> CORE084
+  CORE082 --> CORE085
+  CORE060 --> CORE086
+  CORE084 --> CORE087
+  CORE085 --> CORE087
+  classDef should stroke-dasharray: 5 5
+```
+
 ## 4. Contract-change policy
 
 The teammate-facing contracts are everything exported from the `contract` package, plus the event semantics in
@@ -1464,25 +2277,35 @@ teammate's agreement.
 | Sprint 5 | TUI | Session picker (Bubbles `list`), resume, branch/fork |
 | Sprint 6 | Caching | Ship as an `Extension`; validate against compaction |
 | Sprint 6 | All | Extensions API stable (e.g. sandboxed bash override) |
-| Sprint 7 | All | Pin `core/v1.0.0-rc.1` |
+| Sprint 7 | All | Pin `core/v1.0.0-rc.1` (not tagged; superseded by Sprint 10) |
+| Sprint 8 | All | **Breaking:** pi-shaped messages and system messages on `main` (contract 2.0, approved offline) |
+| Sprint 9 | Web UI | RPC with pi's commands and responses; sessions in pi's v3 format |
+| **Sprint 10** | **All** | **Pin `core/v1.0.0-rc.1` on contract 2.0.0.** Model selector: routing seams (`PrepareRequest`, `FinishTurn`). Caching: compaction plans. |
+| Sprint 11 | Benchmarking | Re-baseline with fuzzy edits and hidden-file search |
+| **Sprint 12** | **All** | **Go 1.27.3.** Real models through `core/bifrostx` for benchmarks and the TUI |
+| Sprint 13 | TUI | Shared settings and model resolver; `larp -p` as a reference consumer |
 
 ## 6. Project risk register
 
 | # | Risk | Likelihood | Impact | Mitigation | Owner / trigger |
 |---|---|---|---|---|---|
-| R1 | **Edit tool correctness**: EOL/BOM/trailing-newline or multi-edit bugs silently corrupt user files | Medium | High | Pure edit engine. Property-based round trips. Byte-exact fixtures. All-or-nothing apply. Stale-write check. Never apply fuzzy matches. | Core. Any corruption bug is P0. |
+| R1 | **Edit tool correctness**: EOL/BOM/trailing-newline or multi-edit bugs silently corrupt user files | Medium | High | Pure edit engine. Property-based round trips. Byte-exact fixtures. All-or-nothing apply. Stale-write check. From Sprint 11 fuzzy matches are applied (D-058): exact match first, only touched lines change, untouched bytes copied verbatim, UIs see a fuzzy flag. | Core. Any corruption bug is P0. |
 | R2 | **Process-tree killing on Windows**: orphans, hangs, handle inheritance | High | High | Day-1 spike in Sprint 3. Grandchild-liveness tests on Windows CI. Job Objects with `KILL_ON_JOB_CLOSE` (kernel-enforced) instead of `taskkill`. `cmd.WaitDelay` against pipe hangs. | Core. Flaky Windows test 2× = stop and investigate. |
 | R3 | **Context-limit handling**: estimates wrong, overflow mid-task, compaction breaks tool pairs or cache prefix | Medium | High | Real usage over estimates. Conservative reserve. Compact + retry on `context_overflow`. Property test on cut points. Coordinate with caching. | Core + caching |
 | R4 | **Contract churn** after freeze blocks or breaks five teammates | Medium | High | Early review (Sprint 0 days 2–4). Additive-first design. `CONTRACT_VERSION` handshake. RFC + deprecation window. | Core |
 | R5 | **Abort races** leave orphaned tool calls or a wedged agent | Medium | High | One controller per run. Check after every await. `assertConsistent` everywhere. Stage-by-stage matrix. | Core |
-| R6 | **ripgrep vs Go fallback divergence** (RE2 vs Rust regex, gitignore edge cases) | Medium | Medium | One shared suite through both backends. CI legs with and without `rg`. | Core |
+| R6 | **ripgrep/fd vs Go fallback divergence** (RE2 vs Rust regex, gitignore edge cases) | Medium | Medium | One shared suite through both backends. CI legs with and without `rg`/`fd`. | Core |
 | R7 | **Event volume** overwhelms web UI socket or slow consumers | Low | Medium | Bash update coalescing. Per-consumer buffers. Throughput benchmark (CORE-049). | Core + web UI |
 | R8 | **Non-JSON-safe data** in `details` (Errors, Buffers, undefined) breaks the web UI | Medium | Medium | `JsonValue` typing on `details`. Dev-mode round-trip assertion on every event. | Core |
 | R9 | **Scope creep** from teammates (MCP, sub-agents, skills…) | High | Medium | Non-goals list. Requests go to the backlog or become extensions. | Core |
 | R10 | **Flaky timing tests** on CI | Medium | Medium | Latches and injectable clocks instead of sleeps. Weekly 20× repeat job. | Core |
 | R11 | **Dependency risk** (supply chain, size) | Low | Medium | Small, justified deps (see DECISIONS). `go.sum` pinned. `govulncheck` in CI. | Core |
-| R12 | **Go toolchain drift**: Bubble Tea v2 needs Go ≥ 1.26, and dev machines may have older Go | Medium | Low | `go 1.26.0` in go.mod plus `GOTOOLCHAIN=auto` downloads it. CI tests minimum and stable. | Core |
+| R12 | **Go toolchain drift**: Bifrost needs Go ≥ 1.27.3 (the minimum since CORE-079; Bubble Tea v2 needs 1.26), and dev machines may have older Go | Medium | Low | `go 1.27.4` in go.mod and go.work (1.27.3 for Bifrost, .4 for a `net/http` fix) plus `GOTOOLCHAIN=auto` downloads it. CI tests minimum and stable; the docker job uses `golang:1.27.4`. | Core |
 | R13 | **Goroutine leaks** from abandoned streams, subscribers or exec pipes | Medium | Medium | Every goroutine owned by a ctx. goleak in every package's `TestMain`. | Core |
+| R14 | **pi drift**: pi changes fast (~800 commits in the three weeks to 2026-11-12), so "pi-shaped" goes stale | High | Medium | Pin the reference commit (`ab74d4624`) in docs and the compatibility CI job. Re-sync deliberately, as a ticket. | Core |
+| R15 | **Downloaded binaries** (`rg`, `fd`) as a supply-chain risk | Low | High | Pinned versions and SHA-256 checksums in source. System binaries preferred. `LARP_NO_DOWNLOAD`. Go fallback. | Core |
+| R16 | **Bifrost** size, build time or API churn | Medium | Medium | Spike first (CORE-078). One importing package (`bifrostx`), version pinned. | Core |
+| R17 | **Big-bang contract 2.0 cut-over** breaks teammates mid-sprint | Medium | High | Approved offline. Engine migrated in one merge (CORE-058/059). Migration table in `CONTRACTS_CHANGELOG.md`. RC at end of Sprint 10. | Core |
 
 ## 7. Velocity assumptions and scope cuts
 
@@ -1512,6 +2335,15 @@ of EOL/BOM, cross-platform CI.
 | Should-have | 4 | 10 |
 | Nice-to-have | 3 | 6 |
 
+**Phase 2 (Sprints 8–13).** Cut order: CORE-083 (smoke tests → manual runs), CORE-077 (tool alignment → list
+differences only), then trim CORE-068 (queue modes) before moving any other must-have. Never cut: CI green (CORE-057),
+the pi compatibility tests (CORE-065), and the RC tag.
+
+| Priority | Tickets | Points |
+|---|---|---|
+| Must-have | 30 | 113 |
+| Should-have | 2 | 5 |
+
 ## 8. Progress log
 
 Updated at the end of each sprint: done, slipped, re-estimates, velocity.
@@ -1526,6 +2358,12 @@ Updated at the end of each sprint: done, slipped, re-estimates, velocity.
 | 5 | 21 | 21 (CORE-036…040) | none | Demo: `larp-rpc --mock`, conformance suite. |
 | 6 | 20 | 20 (CORE-041…046) | none (CORE-041 tokenizer check closed 2026-10-24, below) | Demo green (`long-session`, `extensions`). |
 | 7 | 19 (+6 stretch) | 25 (CORE-047…055, stretch included) | RC tag and teammate sign-offs (external, below) | Demo green from a clean clone (`make check`, `make cover`, `make vulncheck`, `-scenario fix-bug`). |
+| 8 | 20 | | | |
+| 9 | 19 | | | |
+| 10 | 23 | | | |
+| 11 | 19 | | | |
+| 12 | 17 | | | |
+| 13 | 20 | | | |
 
 ### Sprint 0 review (2026-10-22)
 
@@ -1533,7 +2371,8 @@ Updated at the end of each sprint: done, slipped, re-estimates, velocity.
 covercheck 88.9%.
 
 **Pending (not doable from the repo alone):**
-- CI has not run on GitHub yet (no remote). The workflow passes actionlint.
+- ~~CI has not run on GitHub yet (no remote).~~ Update 2026-11-12: the remote exists (`TangerineGlacier/larp`) and CI
+  has run; the failures it found are fixed in CORE-057. The workflow passes actionlint.
 - Teammate sign-offs on the contracts.
 - Module path confirmation (D-002), which blocks the `core/v0.1.0` tag.
 
@@ -1739,8 +2578,11 @@ teammate can pass extensions to `RunTask`.
 **Not done (needs people or infrastructure):**
 - **The `core/v1.0.0-rc.1` tag** waits on two things: confirming the module path (D-002) and every teammate
   confirming their integration builds against the RC.
-- **CI has never run** (no remote). The Windows tests and the optional `docker-env` job have therefore never
-  executed. Everything else was run locally, on macOS and on Linux in Docker.
+- ~~**CI has never run** (no remote).~~ Update 2026-11-12: CI ran on 2026-10-23 and 2026-10-26 and failed. Windows
+  `TestExecTimeoutKills` and `TestExecAbortKillsWholeTree` (an exit code of 1 for a terminated job, and Git Bash
+  PIDs that Windows does not know), `TestDecodeErrors` on newer Go (it pinned `encoding/json` error wording), and
+  three `docker-env` tests (root-owned files, and a test that asked the host about `rg`) are fixed in CORE-057;
+  a green CI run confirms them.
 - ~~**CORE-041's tokenizer-accuracy check** (Sprint 6).~~ Closed 2026-10-24: within ±25% of two reference
   tokenizers (see the Sprint 6 review).
 
@@ -1755,4 +2597,4 @@ teammate can pass extensions to `RunTask`.
 - **What to repeat:** whenever a test passes suspiciously fast, check that it reaches the code it claims to test.
   Coverage of `kill()` at 0% exposed one that never had.
 - **What hurt:** no remote, so no CI signal for Windows. That is the first thing to fix once the module path is
-  confirmed.
+  confirmed. (The remote arrived within days, and the first Windows run found real bugs: see the Sprint 7 update.)

@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/sreevatsansridhar/larp/core/compaction"
-	"github.com/sreevatsansridhar/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/compaction"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 // Digest replaces older messages with a deterministic summary and keeps the recent ones.
@@ -21,8 +21,15 @@ func ExampleDigest() {
 	}
 	d := &compaction.Digest{KeepRecentTokens: 1500}
 	res, _ := d.Compact(context.Background(), contract.CompactionInput{Messages: msgs})
-	summary := res.Summary.Content.Text()
-	fmt.Println("kept from message", res.KeepFromIndex)
+	summary := res.Summaries[0].Summary
+	kept := 0
+	for _, d := range res.Plan {
+		if d == contract.Keep {
+			break
+		}
+		kept++
+	}
+	fmt.Println("kept from message", kept)
 	fmt.Println(strings.SplitN(summary, "\n", 2)[0])
 	// Output:
 	// kept from message 4

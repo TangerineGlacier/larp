@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
-	"github.com/sreevatsansridhar/larp/core/execenv"
-	"github.com/sreevatsansridhar/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/execenv"
+	"github.com/TangerineGlacier/larp/core/larptest"
 )
 
 var (
@@ -195,8 +195,9 @@ func runScenario(t *testing.T, file, script string) {
 				if err := json.Unmarshal(line, &got); err != nil {
 					t.Fatalf("invalid line %s", line)
 				}
-				if got["type"] == "event" {
-					e, err := contract.UnmarshalEvent(mustMarshal(got["event"]))
+				isEvent := got["type"] != "response" && got["type"] != "ready" // events are written bare
+				if isEvent {
+					e, err := contract.UnmarshalEvent(line)
 					if err != nil {
 						t.Fatalf("event does not decode: %v", err)
 					}
@@ -208,7 +209,7 @@ func runScenario(t *testing.T, file, script string) {
 				if wantType == "response" && got["type"] == "response" && got["id"] == want.(map[string]any)["id"] {
 					t.Fatalf("step %d: response %s does not match %s", i+1, line, mustMarshal(want))
 				}
-				if wantType == "event" && got["type"] == "event" && matches(got["event"], want) {
+				if wantType == "event" && isEvent && matches(got, want) {
 					break
 				}
 			}
@@ -247,7 +248,7 @@ func TestConformanceTenThousandDeltas(t *testing.T) {
 	}
 	p := startProc(t, script)
 	p.next() // ready
-	p.write(`{"id":"1","type":"prompt","content":"go"}`)
+	p.write(`{"id":"1","type":"prompt","message":"go"}`)
 	var deltas strings.Builder
 	var lastSeq int64
 	n := 0
@@ -279,7 +280,7 @@ func TestConformanceTenThousandDeltas(t *testing.T) {
 }
 
 func TestMatches(t *testing.T) {
-	got := map[string]any{"id": "1", "ok": true, "data": map[string]any{"a": 1.0, "b": map[string]any{"c": "x"}}}
+	got := map[string]any{"id": "1", "success": true, "data": map[string]any{"a": 1.0, "b": map[string]any{"c": "x"}}}
 	cases := []struct {
 		want any
 		ok   bool
@@ -287,7 +288,7 @@ func TestMatches(t *testing.T) {
 		{map[string]any{"id": "1"}, true},
 		{map[string]any{"data": map[string]any{"b": map[string]any{"c": "x"}}}, true},
 		{map[string]any{"id": "2"}, false},
-		{map[string]any{"ok": false}, false},
+		{map[string]any{"success": false}, false},
 		{map[string]any{"data": map[string]any{"a": 2.0}}, false},
 		{map[string]any{"missing": "x"}, false},
 		{map[string]any{"id": map[string]any{"x": 1}}, false},

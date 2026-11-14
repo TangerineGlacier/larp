@@ -4,16 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 )
 
 // ModelPricing is the price of a model in US dollars per million tokens.
+// Its JSON is pi's ModelCost: input, output, cacheRead and cacheWrite.
 type ModelPricing struct {
-	InputPerMTok      float64 `json:"inputPerMTok"`
-	OutputPerMTok     float64 `json:"outputPerMTok"`
-	CacheReadPerMTok  float64 `json:"cacheReadPerMTok,omitempty"`
-	CacheWritePerMTok float64 `json:"cacheWritePerMTok,omitempty"`
+	InputPerMTok      float64 `json:"input"`
+	OutputPerMTok     float64 `json:"output"`
+	CacheReadPerMTok  float64 `json:"cacheRead"`
+	CacheWritePerMTok float64 `json:"cacheWrite"`
 }
 
 // Cost prices the token counts in u.
@@ -29,40 +31,110 @@ func (p ModelPricing) Cost(u Usage) Cost {
 	return c
 }
 
-// ModelInfo describes the model behind a Provider.
+// ModelInfo describes the model behind a Provider. Its JSON is pi's Model (id, name, api,
+// provider, contextWindow, maxTokens, reasoning, input, cost); the Go names kept their earlier
+// spelling. A nil Pricing is written as a cost of zeros and read back as nil.
 type ModelInfo struct {
 	// ID is the provider's model identifier, e.g. "claude-sonnet-5-5".
-	ID string `json:"id"`
+	ID string
 	// Provider names the provider, e.g. "anthropic". It matches the registry name.
-	Provider    string `json:"provider"`
-	DisplayName string `json:"displayName,omitempty"`
+	Provider string
+	// DisplayName is the human-readable name (JSON "name").
+	DisplayName string
+	// API names the wire API the model is reached through, pi's "api" (for example
+	// "anthropic-messages"). The engine copies it into every AssistantMessage, and providers use
+	// it to decide whether thinking blocks can be replayed to another model.
+	API string
 	// ContextWindow is the maximum input plus output tokens per request.
-	ContextWindow int `json:"contextWindow"`
-	// MaxOutputTokens is the maximum output tokens per response.
-	MaxOutputTokens  int           `json:"maxOutputTokens"`
-	SupportsImages   bool          `json:"supportsImages"`
-	SupportsThinking bool          `json:"supportsThinking"`
-	Pricing          *ModelPricing `json:"pricing,omitempty"`
+	ContextWindow int
+	// MaxOutputTokens is the maximum output tokens per response (JSON "maxTokens").
+	MaxOutputTokens int
+	// SupportsImages is true when the model takes image input (JSON "input" lists "image").
+	SupportsImages bool
+	// SupportsThinking is true when the model reasons (JSON "reasoning").
+	SupportsThinking bool
+	Pricing          *ModelPricing
 }
 
-// ToolSpec is a tool declaration sent to the model.
+// modelWire is the JSON form of a ModelInfo.
+type modelWire struct {
+	ID            string       `json:"id"`
+	Name          string       `json:"name"`
+	API           string       `json:"api"`
+	Provider      string       `json:"provider"`
+	Input         []string     `json:"input"`
+	Cost          ModelPricing `json:"cost"`
+	Reasoning     bool         `json:"reasoning"`
+	ContextWindow int          `json:"contextWindow"`
+	MaxTokens     int          `json:"maxTokens"`
+}
+
+// MarshalJSON writes pi's Model.
+func (m ModelInfo) MarshalJSON() ([]byte, error) {
+	w := modelWire{
+		ID: m.ID, Name: m.DisplayName, API: m.API, Provider: m.Provider, Input: []string{"text"},
+		Reasoning: m.SupportsThinking, ContextWindow: m.ContextWindow, MaxTokens: m.MaxOutputTokens,
+	}
+	if m.SupportsImages {
+		w.Input = append(w.Input, "image")
+	}
+	if m.Pricing != nil {
+		w.Cost = *m.Pricing
+	}
+	return json.Marshal(w)
+}
+
+// UnmarshalJSON reads pi's Model. An all-zero cost reads as nil Pricing. Fields pi has that
+// this contract does not model (baseUrl, headers, compat, …) are ignored.
+func (m *ModelInfo) UnmarshalJSON(data []byte) error {
+	var w modelWire
+	if err := json.Unmarshal(data, &w); err != nil {
+		return err
+	}
+	*m = ModelInfo{
+		ID: w.ID, Provider: w.Provider, DisplayName: w.Name, API: w.API, ContextWindow: w.ContextWindow,
+		MaxOutputTokens: w.MaxTokens, SupportsThinking: w.Reasoning,
+	}
+	for _, in := range w.Input {
+		if in == "image" {
+			m.SupportsImages = true
+		}
+	}
+	if w.Cost != (ModelPricing{}) {
+		c := w.Cost
+		m.Pricing = &c
+	}
+	return nil
+}
+
+// ToolSpec is a tool declaration sent to the model. It is pi's Tool: its JSON name for the
+// schema is "parameters".
 type ToolSpec struct {
 	Name string `json:"name"`
 	// Description is written for the model.
 	Description string `json:"description"`
-	// InputSchema is the JSON Schema of the tool's arguments (a JSON object schema).
-	InputSchema json.RawMessage `json:"inputSchema"`
-	Cache       *CacheHint      `json:"cacheHint,omitempty"`
+	// InputSchema is the JSON Schema of the tool's arguments (a JSON object schema), JSON
+	// "parameters".
+	InputSchema json.RawMessage `json:"parameters"`
+	// Cache is an optional caching hint (a larp extra).
+	Cache *CacheHint `json:"cacheHint,omitempty"`
+	// Exposure says whether the tool is declared to the model by default (a larp extra; the
+	// zero value means active). It is not part of what the model is sent.
+	Exposure ToolExposure `json:"exposure,omitempty"`
 }
 
-// SystemPart is one ordered section of the system prompt. Parts are kept separate so the
-// caching workstream can mark stable prefixes; providers concatenate Text in order.
-type SystemPart struct {
-	// ID names the part, e.g. "base", "tools", "agents:/repo/AGENTS.md", "ext:guard".
-	ID    string     `json:"id"`
-	Text  string     `json:"text"`
-	Cache *CacheHint `json:"cacheHint,omitempty"`
-}
+// ToolExposure says whether a tool is declared to the model.
+type ToolExposure string
+
+// Tool exposures.
+const (
+	// ExposureActive tools are declared to the model. This is the default.
+	ExposureActive ToolExposure = "active"
+	// ExposureDeferred tools are registered and can run, but the model is not told about
+	// them until a PrepareRequest hook activates them (adding their names to
+	// RequestState.ActiveTools). Once declared they stay declared until a hook drops them.
+	ExposureDeferred ToolExposure = "deferred"
+)
 
 // ThinkingLevel requests an amount of model reasoning. Providers map it to their own
 // settings and ignore it for models without thinking support.
@@ -70,17 +142,62 @@ type ThinkingLevel string
 
 // Thinking levels.
 const (
-	ThinkingOff    ThinkingLevel = "off"
-	ThinkingLow    ThinkingLevel = "low"
-	ThinkingMedium ThinkingLevel = "medium"
-	ThinkingHigh   ThinkingLevel = "high"
+	ThinkingOff     ThinkingLevel = "off"
+	ThinkingMinimal ThinkingLevel = "minimal"
+	ThinkingLow     ThinkingLevel = "low"
+	ThinkingMedium  ThinkingLevel = "medium"
+	ThinkingHigh    ThinkingLevel = "high"
+	ThinkingXHigh   ThinkingLevel = "xhigh"
+	ThinkingMax     ThinkingLevel = "max"
 )
 
-// Request is one provider call: the system prompt, the conversation, and the tools.
+// thinkingOrder lists the levels from least to most reasoning.
+var thinkingOrder = []ThinkingLevel{ThinkingOff, ThinkingMinimal, ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh, ThinkingMax}
+
+// ValidThinkingLevel reports whether l is one of the defined levels.
+func ValidThinkingLevel(l ThinkingLevel) bool {
+	return slices.Contains(thinkingOrder, l)
+}
+
+// SupportedThinkingLevels lists the levels a model accepts: only "off" for a model that does not
+// reason, otherwise "off" to "high". ("xhigh" and "max" need a per-model level map, which
+// ModelInfo does not carry yet.)
+func SupportedThinkingLevels(m ModelInfo) []ThinkingLevel {
+	if !m.SupportsThinking {
+		return []ThinkingLevel{ThinkingOff}
+	}
+	return slices.Clone(thinkingOrder[:5])
+}
+
+// ClampThinkingLevel returns l when the model supports it and otherwise the nearest supported
+// level, preferring a higher one, as pi does.
+func ClampThinkingLevel(m ModelInfo, l ThinkingLevel) ThinkingLevel {
+	avail := SupportedThinkingLevels(m)
+	if slices.Contains(avail, l) {
+		return l
+	}
+	at := slices.Index(thinkingOrder, l)
+	if at < 0 {
+		return avail[0]
+	}
+	for _, c := range thinkingOrder[at:] {
+		if slices.Contains(avail, c) {
+			return c
+		}
+	}
+	for i := at - 1; i >= 0; i-- {
+		if slices.Contains(avail, thinkingOrder[i]) {
+			return thinkingOrder[i]
+		}
+	}
+	return avail[0]
+}
+
+// Request is one provider call. The system prompt and the tools travel inside Messages, as
+// system messages (see SystemMessage); read them with the Tools and SystemPrompt methods, or
+// with CollapseSystemMessages for an API that has no mid-conversation system messages.
 type Request struct {
-	System   []SystemPart `json:"system"`
-	Messages Messages     `json:"messages"`
-	Tools    []ToolSpec   `json:"tools"`
+	Messages Messages `json:"messages"`
 	// MaxOutputTokens caps the response; 0 means the model's maximum.
 	MaxOutputTokens int           `json:"maxOutputTokens,omitempty"`
 	Thinking        ThinkingLevel `json:"thinking,omitempty"`
@@ -185,30 +302,46 @@ type StreamBlockEnd struct {
 	Redacted bool `json:"redacted,omitempty"`
 }
 
-// UsagePatch is a partial usage report. Non-nil fields replace earlier values.
+// UsagePatch is a partial usage report. Non-nil fields replace earlier values. Its JSON
+// uses the same names as Usage.
 type UsagePatch struct {
-	InputTokens      *int64 `json:"inputTokens,omitempty"`
-	OutputTokens     *int64 `json:"outputTokens,omitempty"`
-	CacheReadTokens  *int64 `json:"cacheReadTokens,omitempty"`
-	CacheWriteTokens *int64 `json:"cacheWriteTokens,omitempty"`
-	ReasoningTokens  *int64 `json:"reasoningTokens,omitempty"`
-	Cost             *Cost  `json:"cost,omitempty"`
+	InputTokens        *int64 `json:"input,omitempty"`
+	OutputTokens       *int64 `json:"output,omitempty"`
+	CacheReadTokens    *int64 `json:"cacheRead,omitempty"`
+	CacheWriteTokens   *int64 `json:"cacheWrite,omitempty"`
+	CacheWrite1hTokens *int64 `json:"cacheWrite1h,omitempty"`
+	ReasoningTokens    *int64 `json:"reasoning,omitempty"`
+	// TotalTokens is the provider's own total. When nil, Apply sets the total to
+	// input + output + cache read + cache write.
+	TotalTokens *int64 `json:"totalTokens,omitempty"`
+	Cost        *Cost  `json:"cost,omitempty"`
 }
 
-// Apply returns u with every non-nil field of p applied.
+// Apply returns u with every non-nil field of p applied. TotalTokens is recomputed as
+// input + output + cache read + cache write whenever a token count changed and the patch
+// has no total of its own.
 func (p UsagePatch) Apply(u Usage) Usage {
+	changed := false
 	set := func(dst *int64, src *int64) {
 		if src != nil {
 			*dst = *src
+			changed = true
 		}
 	}
 	set(&u.InputTokens, p.InputTokens)
 	set(&u.OutputTokens, p.OutputTokens)
 	set(&u.CacheReadTokens, p.CacheReadTokens)
 	set(&u.CacheWriteTokens, p.CacheWriteTokens)
+	set(&u.CacheWrite1hTokens, p.CacheWrite1hTokens)
 	if p.ReasoningTokens != nil {
 		r := *p.ReasoningTokens
 		u.ReasoningTokens = &r
+	}
+	switch {
+	case p.TotalTokens != nil:
+		u.TotalTokens = *p.TotalTokens
+	case changed:
+		u.TotalTokens = u.SumTokens()
 	}
 	if p.Cost != nil {
 		c := *p.Cost
@@ -336,6 +469,17 @@ func UnmarshalProviderEvent(data []byte) (ProviderEvent, error) {
 		return nil, fmt.Errorf("provider event %q: %w", kind, err)
 	}
 	return e, nil
+}
+
+// RetryController is implemented by providers that retry failed requests themselves (retries are
+// the provider's job; the engine only reports them, see StreamRetry). The engine passes the RPC
+// set_auto_retry and abort_retry commands on to a provider that implements it.
+type RetryController interface {
+	// SetAutoRetry turns the provider's own retrying on or off.
+	SetAutoRetry(enabled bool)
+	// AbortRetry cancels a retry that is waiting for its delay; the request then fails with
+	// the error that caused the retry.
+	AbortRetry()
 }
 
 // Provider streams model responses. The model-selector workstream implements it; the

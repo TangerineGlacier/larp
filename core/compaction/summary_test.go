@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sreevatsansridhar/larp/core/compaction"
-	"github.com/sreevatsansridhar/larp/core/contract"
-	"github.com/sreevatsansridhar/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/compaction"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/larptest"
 )
 
 func user(s string) contract.Message {
@@ -28,7 +28,19 @@ func input(p contract.Provider) contract.CompactionInput {
 	return contract.CompactionInput{Messages: history(), Provider: p, Model: larptest.DefaultModel, TargetTokens: 100_000, Reason: contract.CompactThreshold}
 }
 
-func summaryText(r *contract.CompactionResult) string { return r.Summary.Content.Text() }
+func summaryText(r *contract.CompactionResult) string { return r.Summaries[0].Summary }
+
+// cutOf is the number of leading messages a prefix plan summarizes.
+func cutOf(r *contract.CompactionResult) int {
+	n := 0
+	for _, d := range r.Plan {
+		if d != contract.Summarize {
+			break
+		}
+		n++
+	}
+	return n
+}
 
 func TestSummarySuccess(t *testing.T) {
 	m := larptest.NewMockProvider(larptest.Turn().Text("## Goal\nship it").Usage(900, 40).Build())
@@ -41,20 +53,21 @@ func TestSummarySuccess(t *testing.T) {
 	if err != nil || res == nil {
 		t.Fatalf("%v %v", res, err)
 	}
-	if res.KeepFromIndex != 5 || res.Warning != "" || res.Usage == nil || res.Usage.InputTokens != 900 || res.Usage.OutputTokens != 40 {
+	if cutOf(res) != 5 || res.Warning != "" || res.Usage == nil || res.Usage.InputTokens != 900 || res.Usage.OutputTokens != 40 {
 		t.Fatalf("result %+v", res)
 	}
 	if got := summaryText(res); !strings.HasPrefix(got, "[Earlier conversation compacted: 5 messages") || !strings.HasSuffix(got, "## Goal\nship it") {
 		t.Errorf("summary %q", got)
 	}
-	if res.Summary.Origin != contract.OriginCompactionSummary || res.Summary.Timestamp != now.UnixMilli() {
-		t.Errorf("summary message %+v", res.Summary)
+	if len(res.Summaries) != 1 || res.Summaries[0].Timestamp != now.UnixMilli() {
+		t.Errorf("summary message %+v", res.Summaries)
 	}
 	req := m.Requests()[0]
-	if req.System[0].Text != compaction.SummaryPrompt || req.MaxOutputTokens != 2000 || len(req.Tools) != 0 || len(req.Messages) != 1 {
+	sm, _ := req.Messages[0].(*contract.SystemMessage)
+	if sm == nil || sm.Text() != compaction.SummaryPrompt || req.MaxOutputTokens != 2000 || len(req.Tools()) != 0 || len(req.Messages) != 2 {
 		t.Fatalf("request %+v", req)
 	}
-	body := req.Messages[0].(*contract.UserMessage).Content.Text()
+	body := req.Messages[1].(*contract.UserMessage).Content.Text()
 	if !strings.Contains(body, strings.Repeat("e", 4000)) || strings.Contains(body, "ffff") {
 		t.Error("transcript should hold exactly the compacted messages")
 	}
@@ -63,6 +76,27 @@ func TestSummarySuccess(t *testing.T) {
 		if !strings.Contains(prompt, section) {
 			t.Errorf("prompt lacks %s", section)
 		}
+	}
+}
+
+// Instructions given with a manual compaction reach the summarizer's request.
+func TestSummaryInstructions(t *testing.T) {
+	m := larptest.NewMockProvider(larptest.Turn().Text("## Goal\nship it").Build(), larptest.Turn().Text("## Goal\nship it").Build())
+	s := &compaction.Summary{KeepRecentTokens: 600}
+	in := input(m)
+	in.Instructions = "  focus on the database migration  "
+	if _, err := s.Compact(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+	body := m.Requests()[0].Messages[1].(*contract.UserMessage).Content.Text()
+	if !strings.Contains(body, "Additional instructions from the user for this summary:\nfocus on the database migration") {
+		t.Errorf("request body lacks the instructions:\n%s", body[len(body)-300:])
+	}
+	if _, err := s.Compact(context.Background(), input(m)); err != nil {
+		t.Fatal(err)
+	}
+	if body := m.Requests()[1].Messages[1].(*contract.UserMessage).Content.Text(); strings.Contains(body, "Additional instructions") {
+		t.Error("instructions appeared without being given")
 	}
 }
 
@@ -92,7 +126,7 @@ func TestSummaryFallbacks(t *testing.T) {
 			if !strings.Contains(res.Warning, "fell back to the digest") || !strings.Contains(res.Warning, c.reason) {
 				t.Errorf("warning %q", res.Warning)
 			}
-			if !strings.Contains(summaryText(res), "User requests:") || res.KeepFromIndex != 5 {
+			if !strings.Contains(summaryText(res), "User requests:") || cutOf(res) != 5 {
 				t.Errorf("not a digest: %q", summaryText(res))
 			}
 			if (res.Usage != nil) != c.usage {
@@ -138,7 +172,7 @@ func TestSummaryNothingToCompactAndCancel(t *testing.T) {
 
 func TestTranscript(t *testing.T) {
 	msgs := contract.Messages{
-		&contract.UserMessage{Origin: contract.OriginCompactionSummary, Content: contract.Blocks{&contract.TextBlock{Text: "EARLIER"}}},
+		&contract.CompactionSummaryMessage{Summary: "EARLIER"},
 		&contract.UserMessage{Content: contract.Blocks{&contract.TextBlock{Text: "fix it"}, &contract.ImageBlock{MimeType: "image/png", Data: "AAAA"}}},
 		&contract.AssistantMessage{Content: contract.Blocks{
 			&contract.ThinkingBlock{Thinking: "SECRET"}, &contract.TextBlock{Text: "looking"},

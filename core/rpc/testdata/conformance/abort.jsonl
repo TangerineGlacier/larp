@@ -1,9 +1,9 @@
-{"send": {"id": "1", "type": "prompt", "content": "run it"}}
-{"expect": {"id": "1", "ok": true}}
+{"send": {"id": "1", "type": "prompt", "message": "run it"}}
+{"expect": {"id": "1", "success": true}}
 {"until": {"type": "tool_execution_update", "toolName": "bash"}}
 {"send": {"id": "2", "type": "abort"}}
-{"expect": {"id": "2", "ok": true, "data": {"aborted": true}}}
+{"expect": {"id": "2", "success": true, "data": {"aborted": true}}}
 {"until": {"type": "tool_execution_end", "toolName": "bash", "result": {"isError": true}}}
 {"until": {"type": "agent_end", "reason": "aborted"}}
 {"send": {"id": "3", "type": "abort"}}
-{"expect": {"id": "3", "ok": true, "data": {"aborted": false}}}
+{"expect": {"id": "3", "success": true, "data": {"aborted": false}}}

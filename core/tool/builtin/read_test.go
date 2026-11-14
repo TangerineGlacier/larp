@@ -15,8 +15,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sreevatsansridhar/larp/core/contract"
-	"github.com/sreevatsansridhar/larp/core/tool"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/tool"
 )
 
 func readArgs(path string, extra string) string {
@@ -48,7 +48,7 @@ func TestReadOffsetLimitAndContinuationNote(t *testing.T) {
 	}
 	te.write("f.txt", sb.String())
 	res := te.call(Read(), readArgs("f.txt", `,"offset":4,"limit":3`))
-	want := "     4\tl4\n     5\tl5\n     6\tl6\n\n[Showing lines 4–6 of 10. Use offset=7 to read more.]"
+	want := "     4\tl4\n     5\tl5\n     6\tl6\n\n[4 more lines in file. Use offset=7 to continue.]"
 	if res.Content.Text() != want {
 		t.Errorf("got %q", res.Content.Text())
 	}
@@ -60,7 +60,7 @@ func TestReadOffsetLimitAndContinuationNote(t *testing.T) {
 		t.Errorf("tail %q", tail.Content.Text())
 	}
 	past := te.call(Read(), readArgs("f.txt", `,"offset":11`))
-	if !past.IsError || !strings.Contains(past.Content.Text(), "past the end") || !strings.Contains(past.Content.Text(), "10 lines") {
+	if !past.IsError || !strings.Contains(past.Content.Text(), "beyond end of file") || !strings.Contains(past.Content.Text(), "10 lines") {
 		t.Errorf("past EOF: %+v", past)
 	}
 	for _, bad := range []string{`,"offset":0`, `,"limit":0`, `,"offset":"2"`} {
@@ -76,7 +76,7 @@ func TestReadDefaultLineLimit(t *testing.T) {
 	res := te.call(Read(), readArgs("big.txt", ""))
 	text := res.Content.Text()
 	if !strings.Contains(text, "  2000\tx") || strings.Contains(text, "  2001\t") ||
-		!strings.HasSuffix(text, "[Showing lines 1–2000 of 2500. Use offset=2001 to read more.]") {
+		!strings.HasSuffix(text, "[Showing lines 1-2000 of 2500. Use offset=2001 to continue.]") {
 		t.Errorf("tail of output: %q", text[len(text)-120:])
 	}
 }

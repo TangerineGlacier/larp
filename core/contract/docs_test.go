@@ -76,7 +76,7 @@ func TestContractsDocMessageExamplesAreValid(t *testing.T) {
 }
 
 // TestRPCDocExamplesAreValid checks that each JSON example in rpc.md is a server line or an
-// AgentState with no unknown fields.
+// AgentState or SessionStats with no unknown fields.
 func TestRPCDocExamplesAreValid(t *testing.T) {
 	doc := readDoc(t, "rpc.md")
 	blocks := jsonBlock.FindAllStringSubmatch(doc, -1)
@@ -87,11 +87,16 @@ func TestRPCDocExamplesAreValid(t *testing.T) {
 		if _, err := UnmarshalRPCOutLine([]byte(b[1])); err == nil {
 			continue
 		}
-		dec := json.NewDecoder(strings.NewReader(b[1]))
-		dec.DisallowUnknownFields()
-		var st AgentState
-		if err := dec.Decode(&st); err != nil {
-			t.Errorf("rpc.md example is neither a server line nor an AgentState: %v\n%s", err, b[1])
+		var err error
+		for _, into := range []any{&AgentState{}, &SessionStats{}} {
+			dec := json.NewDecoder(strings.NewReader(b[1]))
+			dec.DisallowUnknownFields()
+			if err = dec.Decode(into); err == nil {
+				break
+			}
+		}
+		if err != nil {
+			t.Errorf("rpc.md example is neither a server line, an AgentState nor a SessionStats: %v\n%s", err, b[1])
 		}
 	}
 }

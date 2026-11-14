@@ -2,11 +2,12 @@
 // stdin/stdout, so another process (such as the web UI) can drive it. The protocol is
 // documented in docs/rpc.md.
 //
-//	larp-rpc --mock script.json --cwd ./repo          # scripted model, no API key
-//	larp-rpc --provider anthropic --model claude-x    # a registered provider
+//	larp-rpc --mock script.json --cwd ./repo             # scripted model, no API key
+//	larp-rpc --model anthropic/claude-sonnet-5-5:high     # a real model (key from ANTHROPIC_API_KEY)
+//	larp-rpc                                             # the model from $LARP_HOME/settings.json
 //
-// Providers register themselves (contract.RegisterProvider); a binary that should offer
-// real models blank-imports their packages and calls rpc.Serve, like this one does.
+// Providers register themselves (contract.RegisterProvider); this binary blank-imports bifrostx,
+// which registers the real ones. Model references are resolved by the settings package, as in larp.
 package main
 
 import (
@@ -24,11 +25,13 @@ import (
 	"charm.land/log/v2"
 	"github.com/spf13/cobra"
 
-	"github.com/sreevatsansridhar/larp/core/compaction"
-	"github.com/sreevatsansridhar/larp/core/contract"
-	"github.com/sreevatsansridhar/larp/core/larptest"
-	"github.com/sreevatsansridhar/larp/core/rpc"
-	"github.com/sreevatsansridhar/larp/core/session"
+	"github.com/TangerineGlacier/larp/core/bifrostx" // registers the real providers
+	"github.com/TangerineGlacier/larp/core/compaction"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/rpc"
+	"github.com/TangerineGlacier/larp/core/session"
+	"github.com/TangerineGlacier/larp/core/settings"
 )
 
 func main() {
@@ -62,8 +65,8 @@ func newRootCmd(stdin io.Reader, stdout, stderr io.Writer) *cobra.Command {
 	}
 	fl := cmd.Flags()
 	fl.StringVar(&f.mock, "mock", "", "replay a MockProvider script (JSON) instead of a real model")
-	fl.StringVar(&f.provider, "provider", "", "registered provider name (see contract.RegisterProvider)")
-	fl.StringVar(&f.model, "model", "", "model ID for --provider")
+	fl.StringVar(&f.provider, "provider", "", "registered provider name; with it, --model is that provider's exact model ID")
+	fl.StringVar(&f.model, "model", "", `model: "provider/id", a bare id, or part of one, with an optional ":thinking-level" (default: settings.json)`)
 	fl.StringVar(&f.cwd, "cwd", ".", "working directory for tools")
 	fl.StringVar(&f.home, "home", "", "L.A.R.P. home for sessions (default $LARP_HOME or ~/.larp)")
 	fl.BoolVar(&f.memory, "memory", false, "keep sessions in memory instead of writing JSONL files")
@@ -81,7 +84,18 @@ func serve(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writ
 	}
 	logger := slog.New(log.NewWithOptions(stderr, log.Options{Level: level, Prefix: "larp-rpc"}))
 
-	provider, err := openProvider(f)
+	home := f.home
+	if home == "" {
+		var err error
+		if home, err = session.DefaultHome(); err != nil {
+			return err
+		}
+	}
+	st, err := settings.Load(home)
+	if err != nil {
+		return err
+	}
+	provider, thinking, err := openProvider(f, st, logger)
 	if err != nil {
 		return err
 	}
@@ -90,13 +104,8 @@ func serve(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writ
 		rec = larptest.Record(provider, f.record)
 		provider = rec
 	}
-	opts := rpc.Options{Provider: provider, CWD: f.cwd, MaxTurns: f.maxTurns, Logger: logger}
-	home := f.home
-	if home == "" {
-		if home, err = session.DefaultHome(); err != nil {
-			return err
-		}
-	}
+	cs := st.CompactionSettings()
+	opts := rpc.Options{Provider: provider, CWD: f.cwd, MaxTurns: f.maxTurns, Logger: logger, Compaction: &cs, Thinking: thinking}
 	opts.GlobalDir = home
 	switch f.compactor {
 	case "digest":
@@ -119,21 +128,35 @@ func serve(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writ
 	return err
 }
 
-func openProvider(f flags) (contract.Provider, error) {
+// openProvider opens the model the flags and settings choose, and returns the thinking level for
+// new sessions ("" for a mock or an exact --provider/--model, which keep the engine default).
+func openProvider(f flags, st settings.Settings, logger *slog.Logger) (contract.Provider, contract.ThinkingLevel, error) {
 	switch {
-	case f.mock != "" && f.provider != "":
-		return nil, errors.New("use either --mock or --provider, not both")
+	case f.mock != "" && (f.provider != "" || f.model != ""):
+		return nil, "", errors.New("use either --mock or --provider/--model, not both")
 	case f.mock != "":
-		return larptest.LoadScript(f.mock)
+		p, err := larptest.LoadScript(f.mock)
+		return p, "", err
 	case f.provider != "":
 		if f.model == "" {
-			return nil, errors.New("--provider needs --model")
+			return nil, "", errors.New("--provider needs --model")
 		}
-		return contract.OpenProvider(f.provider, f.model)
+		p, err := contract.OpenProvider(f.provider, f.model)
+		return p, st.DefaultThinkingLevel, err
 	}
-	names := contract.Providers()
-	if len(names) == 0 {
-		return nil, errors.New("no model: pass --mock script.json (no providers are registered in this binary)")
+	c, err := settings.NewResolver(contract.Providers(), hasKey).Pick(f.model, st)
+	if err != nil {
+		return nil, "", fmt.Errorf("%w (registered providers: %s)", err, strings.Join(contract.Providers(), ", "))
 	}
-	return nil, fmt.Errorf("no model: pass --provider (one of: %s) and --model", strings.Join(names, ", "))
+	if c.Warning != "" {
+		logger.Warn(c.Warning)
+	}
+	p, err := contract.OpenProvider(c.Model.Provider, c.Model.ID)
+	return p, c.Thinking, err
+}
+
+// hasKey reports whether a provider's API key is set in the environment.
+func hasKey(provider string) bool {
+	env := bifrostx.EnvVar(provider)
+	return env != "" && os.Getenv(env) != ""
 }

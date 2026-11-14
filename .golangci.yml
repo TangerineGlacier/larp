@@ -54,6 +54,13 @@ linters:
               desc: "tools run processes only through contract.ExecEnv"
             - pkg: "syscall"
               desc: "tools must stay OS-independent; use contract.ExecEnv"
+        bifrost-only-in-bifrostx:
+          files:
+            - "$all"
+            - "!**/core/bifrostx/**"
+          deny:
+            - pkg: "github.com/maximhq/bifrost"
+              desc: "only core/bifrostx may import Bifrost (D-061)"
         engine-no-charm:
           files:
             - "$all"
@@ -74,4 +81,4 @@ formatters:
   settings:
     goimports:
       local-prefixes:
-        - github.com/sreevatsansridhar/larp
+        - github.com/TangerineGlacier/larp

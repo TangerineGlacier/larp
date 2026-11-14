@@ -25,3 +25,8 @@ func killPID(pid int) {
 		_ = windows.CloseHandle(h)
 	}
 }
+
+// osPID turns a shell PID variable ("$!", "$$") into an expression that yields the
+// Windows PID. Git Bash (MSYS) numbers processes itself, and those numbers mean nothing to
+// OpenProcess; /proc/<pid>/winpid holds the real one.
+func osPID(v string) string { return "$(cat /proc/" + v + "/winpid)" }
