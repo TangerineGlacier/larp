@@ -103,7 +103,7 @@ func (m *tuiModel) seedHistory(msgs contract.Messages) {
 		switch msg := msg.(type) {
 		case *contract.UserMessage:
 			if text := msg.Content.Text(); text != "" {
-				m.lines = append(m.lines, tuiUserStyle.Render("you: ")+text)
+				m.lines = append(m.lines, tuiUserStyle.Render("User: ")+text)
 			}
 		case *contract.AssistantMessage:
 			if text := msg.Content.Text(); text != "" {
@@ -302,7 +302,7 @@ func (m *tuiModel) apply(e contract.Event) {
 	case *contract.MessageEnd:
 		switch msg := e.Message.(type) {
 		case *contract.UserMessage:
-			m.lines = append(m.lines, tuiUserStyle.Render("you: ")+msg.Content.Text())
+			m.lines = append(m.lines, tuiUserStyle.Render("User: ")+msg.Content.Text())
 		case *contract.AssistantMessage:
 			m.stream.Reset()
 			if text := msg.Content.Text(); text != "" {

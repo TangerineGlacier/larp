@@ -89,7 +89,7 @@ func (m *model) apply(e contract.Event) {
 	case *contract.MessageEnd:
 		switch msg := e.Message.(type) {
 		case *contract.UserMessage:
-			m.lines = append(m.lines, userStyle.Render("you: ")+msg.Content.Text())
+			m.lines = append(m.lines, userStyle.Render("User: ")+msg.Content.Text())
 		case *contract.AssistantMessage:
 			m.stream.Reset()
 			if text := msg.Content.Text(); text != "" {

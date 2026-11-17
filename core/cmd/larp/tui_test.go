@@ -49,7 +49,7 @@ func TestTUIRendersRun(t *testing.T) {
 	drainRun(t, m)
 
 	view := m.View().Content
-	for _, want := range []string{"you: What's here?", "→ ls", "✗", "Done.", "completed"} {
+	for _, want := range []string{"User: What's here?", "→ ls", "✗", "Done.", "completed"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("view missing %q:\n%s", want, view)
 		}
@@ -146,7 +146,7 @@ func TestTUISeedsHistory(t *testing.T) {
 	m := newTUIModel(context.Background(), a, nil, nil, nil)
 	defer m.sub.Close()
 	view := m.View().Content
-	if !strings.Contains(view, "you: prior question") || !strings.Contains(view, "ok") {
+	if !strings.Contains(view, "User: prior question") || !strings.Contains(view, "ok") {
 		t.Errorf("seeded history missing from view:\n%s", view)
 	}
 }
