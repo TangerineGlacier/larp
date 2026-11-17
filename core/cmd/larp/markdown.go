@@ -35,12 +35,43 @@ func (m *markdownRenderer) SetWidth(width int) {
 }
 
 func (m *markdownRenderer) Render(src string) string {
-	if strings.TrimSpace(src) == "" || m.renderer == nil {
-		return src
+	rendered, _ := m.RenderWithBlocks(src, 0)
+	return rendered
+}
+
+func (m *markdownRenderer) RenderWithBlocks(src string, baseIndex int) (string, []codeBlock) {
+	if strings.TrimSpace(src) == "" {
+		return src, nil
 	}
-	out, err := m.renderer.Render(src)
-	if err != nil {
-		return src
+	replaced, blocks := splitFencedCodeBlocks(src)
+	out := replaced
+	if m.renderer != nil {
+		if r, err := m.renderer.Render(replaced); err == nil {
+			out = r
+		}
 	}
-	return strings.Trim(out, "\n")
+	for i, blk := range blocks {
+		idx := 0
+		if baseIndex > 0 {
+			idx = baseIndex + i
+		}
+		formatted := formatCodeBlock(blk.code, blk.lang, idx)
+		token := codePlaceholder(i)
+		// Replace whole placeholder line (Glamour indents paragraph lines by 2 spaces).
+		replacedLine := false
+		lines := strings.Split(out, "\n")
+		for li, l := range lines {
+			if strings.Contains(l, token) {
+				lines[li] = formatted
+				replacedLine = true
+				break
+			}
+		}
+		if replacedLine {
+			out = strings.Join(lines, "\n")
+		} else {
+			out = strings.ReplaceAll(out, token, formatted)
+		}
+	}
+	return strings.Trim(out, "\n"), blocks
 }

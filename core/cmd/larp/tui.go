@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/atotto/clipboard"
 
 	"github.com/TangerineGlacier/larp/core/agent"
 	"github.com/TangerineGlacier/larp/core/contract"
@@ -26,6 +28,17 @@ var (
 	tuiOkStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("#81C784"))
 )
 
+type mdLineEntry struct {
+	raw       string
+	baseIndex int
+}
+
+type clipboardCopiedMsg struct {
+	index int
+	lines int
+	err   error
+}
+
 type tuiModel struct {
 	ctx    context.Context
 	agent  *agent.Agent
@@ -38,7 +51,9 @@ type tuiModel struct {
 	spin  spinner.Model
 
 	lines       []string
-	mdLines     map[int]string // line index -> raw markdown for resize re-wrapping
+	mdLines     map[int]mdLineEntry // line index -> raw markdown for resize re-wrapping
+	codeBlocks  []codeBlock
+	copyFn      func(string) error
 	stream      strings.Builder
 	activeTools map[string]int
 	pendingMsgs []string
@@ -65,7 +80,8 @@ func newTUIModel(ctx context.Context, a *agent.Agent, skills []prompt.Skill, env
 		input:       ti,
 		spin:        spinner.New(),
 		activeTools: make(map[string]int),
-		mdLines:     make(map[int]string),
+		mdLines:     make(map[int]mdLineEntry),
+		copyFn:      clipboard.WriteAll,
 		md:          newMarkdownRenderer(78),
 		pendingMsgs: append([]string(nil), initial...),
 		status:      "ready",
@@ -91,8 +107,7 @@ func (m *tuiModel) seedHistory(msgs contract.Messages) {
 			}
 		case *contract.AssistantMessage:
 			if text := msg.Content.Text(); text != "" {
-				m.mdLines[len(m.lines)] = text
-				m.lines = append(m.lines, m.md.Render(text))
+				m.appendAssistantMarkdown(text)
 			}
 		case *contract.ToolResultMessage:
 			mark := tuiOkStyle.Render("✓")
@@ -122,12 +137,21 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.view.SetHeight(max(msg.Height-3, 1))
 		m.input.SetWidth(max(msg.Width-4, 10))
 		m.md.SetWidth(max(msg.Width-2, 20))
-		for idx, raw := range m.mdLines {
+		for idx, entry := range m.mdLines {
 			if idx < len(m.lines) {
-				m.lines[idx] = m.md.Render(raw)
+				rendered, _ := m.md.RenderWithBlocks(entry.raw, entry.baseIndex)
+				m.lines[idx] = rendered
 			}
 		}
 		m.refresh()
+		return m, nil
+
+	case clipboardCopiedMsg:
+		if msg.err != nil {
+			m.status = fmt.Sprintf("copied code #%d via terminal (system clipboard: %v)", msg.index, msg.err)
+		} else {
+			m.status = fmt.Sprintf("copied code #%d (%d lines)", msg.index, msg.lines)
+		}
 		return m, nil
 
 	case teabridge.EventMsg:
@@ -165,6 +189,8 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.status = "aborting..."
 			}
 			return m, nil
+		case "ctrl+y":
+			return m, m.copyCodeBlock(0)
 		case "enter":
 			return m, m.handleSubmit()
 		case "pgup", "pgdown", "up", "down":
@@ -190,6 +216,18 @@ func (m *tuiModel) handleSubmit() tea.Cmd {
 		m.agent.Abort()
 		m.sub.Close()
 		return tea.Quit
+	}
+	if text == "/copy" || strings.HasPrefix(text, "/copy ") {
+		idx := 0
+		if rest := strings.TrimSpace(strings.TrimPrefix(text, "/copy")); rest != "" {
+			n, err := strconv.Atoi(rest)
+			if err != nil || n < 1 {
+				m.status = "usage: /copy [block-number]"
+				return nil
+			}
+			idx = n
+		}
+		return m.copyCodeBlock(idx)
 	}
 	if m.running {
 		if _, _, err := m.agent.Steer(m.ctx, contract.Blocks{&contract.TextBlock{Text: text}}); err != nil {
@@ -268,8 +306,7 @@ func (m *tuiModel) apply(e contract.Event) {
 		case *contract.AssistantMessage:
 			m.stream.Reset()
 			if text := msg.Content.Text(); text != "" {
-				m.mdLines[len(m.lines)] = text
-				m.lines = append(m.lines, m.md.Render(text))
+				m.appendAssistantMarkdown(text)
 			}
 		}
 	case *contract.ProviderRetry:
@@ -290,13 +327,54 @@ func (m *tuiModel) apply(e contract.Event) {
 	}
 }
 
+func (m *tuiModel) appendAssistantMarkdown(text string) {
+	base := len(m.codeBlocks) + 1
+	rendered, blocks := m.md.RenderWithBlocks(text, base)
+	m.mdLines[len(m.lines)] = mdLineEntry{raw: text, baseIndex: base}
+	m.codeBlocks = append(m.codeBlocks, blocks...)
+	m.lines = append(m.lines, rendered)
+}
+
+func (m *tuiModel) copyCodeBlock(index int) tea.Cmd {
+	all := m.codeBlocks
+	if m.stream.Len() > 0 {
+		_, streaming := splitFencedCodeBlocks(m.stream.String())
+		if len(streaming) > 0 {
+			all = append(append([]codeBlock(nil), all...), streaming...)
+		}
+	}
+	if len(all) == 0 {
+		m.status = "no code blocks to copy"
+		return nil
+	}
+	if index == 0 {
+		index = len(all)
+	}
+	if index < 1 || index > len(all) {
+		m.status = fmt.Sprintf("code block #%d not found (1..%d)", index, len(all))
+		return nil
+	}
+	code := all[index-1].code
+	lineCount := strings.Count(code, "\n") + 1
+	copyFn := m.copyFn
+	sysCmd := func() tea.Msg {
+		var err error
+		if copyFn != nil {
+			err = copyFn(code)
+		}
+		return clipboardCopiedMsg{index: index, lines: lineCount, err: err}
+	}
+	return tea.Batch(tea.SetClipboard(code), sysCmd)
+}
+
 func (m *tuiModel) refresh() {
 	content := strings.Join(m.lines, "\n")
 	if m.stream.Len() > 0 {
 		if content != "" {
 			content += "\n"
 		}
-		content += m.md.Render(m.stream.String())
+		rendered, _ := m.md.RenderWithBlocks(m.stream.String(), len(m.codeBlocks)+1)
+		content += rendered
 	}
 	m.view.SetContent(content)
 	m.view.GotoBottom()
