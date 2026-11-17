@@ -38,9 +38,11 @@ type tuiModel struct {
 	spin  spinner.Model
 
 	lines       []string
+	mdLines     map[int]string // line index -> raw markdown for resize re-wrapping
 	stream      strings.Builder
 	activeTools map[string]int
 	pendingMsgs []string
+	md          *markdownRenderer
 
 	status   string
 	running  bool
@@ -63,6 +65,8 @@ func newTUIModel(ctx context.Context, a *agent.Agent, skills []prompt.Skill, env
 		input:       ti,
 		spin:        spinner.New(),
 		activeTools: make(map[string]int),
+		mdLines:     make(map[int]string),
+		md:          newMarkdownRenderer(78),
 		pendingMsgs: append([]string(nil), initial...),
 		status:      "ready",
 	}
@@ -87,7 +91,8 @@ func (m *tuiModel) seedHistory(msgs contract.Messages) {
 			}
 		case *contract.AssistantMessage:
 			if text := msg.Content.Text(); text != "" {
-				m.lines = append(m.lines, text)
+				m.mdLines[len(m.lines)] = text
+				m.lines = append(m.lines, m.md.Render(text))
 			}
 		case *contract.ToolResultMessage:
 			mark := tuiOkStyle.Render("✓")
@@ -116,6 +121,12 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.view.SetWidth(msg.Width)
 		m.view.SetHeight(max(msg.Height-3, 1))
 		m.input.SetWidth(max(msg.Width-4, 10))
+		m.md.SetWidth(max(msg.Width-2, 20))
+		for idx, raw := range m.mdLines {
+			if idx < len(m.lines) {
+				m.lines[idx] = m.md.Render(raw)
+			}
+		}
 		m.refresh()
 		return m, nil
 
@@ -257,7 +268,8 @@ func (m *tuiModel) apply(e contract.Event) {
 		case *contract.AssistantMessage:
 			m.stream.Reset()
 			if text := msg.Content.Text(); text != "" {
-				m.lines = append(m.lines, text)
+				m.mdLines[len(m.lines)] = text
+				m.lines = append(m.lines, m.md.Render(text))
 			}
 		}
 	case *contract.ProviderRetry:
@@ -284,7 +296,7 @@ func (m *tuiModel) refresh() {
 		if content != "" {
 			content += "\n"
 		}
-		content += m.stream.String()
+		content += m.md.Render(m.stream.String())
 	}
 	m.view.SetContent(content)
 	m.view.GotoBottom()
