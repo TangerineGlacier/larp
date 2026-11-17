@@ -10,7 +10,7 @@
 // Each message is sent in turn, as pi's print mode does. The model comes from --model, else the
 // resumed session, else $LARP_HOME/settings.json, else pi's default for the first provider with an
 // API key (see the settings package). Sessions are saved under $LARP_HOME/sessions unless
-// --no-session is given. The interactive TUI is not part of this binary yet; -p is required.
+// --no-session is given. The interactive TUI runs by default when -p is omitted.
 package main
 
 import (
@@ -101,7 +101,7 @@ func newRootCmd(stdin io.Reader, piped bool, stdout, stderr io.Writer, code *int
 		},
 	}
 	fl := cmd.Flags()
-	fl.BoolVarP(&f.print, "print", "p", false, "run non-interactively and exit (required; the TUI is not in this binary yet)")
+	fl.BoolVarP(&f.print, "print", "p", false, "run non-interactively and exit")
 	fl.StringVar(&f.mode, "mode", "text", `output: "text" (the final answer) or "json" (every event as a JSON line)`)
 	fl.StringVarP(&f.model, "model", "m", "", `model: "provider/id", a bare id, or part of one, with an optional ":thinking-level"`)
 	fl.StringVar(&f.thinking, "thinking", "", "thinking level: off, minimal, low, medium, high, xhigh or max")
@@ -124,8 +124,6 @@ func run(ctx context.Context, f flags, args []string, stdin io.Reader, piped boo
 	}
 	logger := slog.New(log.NewWithOptions(stderr, log.Options{Level: level, Prefix: "larp"}))
 	switch {
-	case !f.print:
-		return errors.New("interactive mode is not in this binary yet; pass -p (print mode)")
 	case f.mode != "text" && f.mode != "json":
 		return fmt.Errorf(`--mode must be "text" or "json", not %q`, f.mode)
 	case f.cont && f.resume != "":
@@ -135,7 +133,7 @@ func run(ctx context.Context, f flags, args []string, stdin io.Reader, piped boo
 	case f.thinking != "" && !contract.ValidThinkingLevel(contract.ThinkingLevel(f.thinking)):
 		return fmt.Errorf("unknown --thinking level %q", f.thinking)
 	}
-	messages, err := readMessages(args, stdin, piped)
+	messages, err := readMessages(args, stdin, piped, f.print)
 	if err != nil {
 		return err
 	}
@@ -181,13 +179,16 @@ func run(ctx context.Context, f flags, args []string, stdin io.Reader, piped boo
 	}
 	defer a.Close()
 
+	skills := prompt.DiscoverSkills(ctx, contract.PromptContext{Env: env, CWD: env.CWD(), GlobalDir: home}, func(msg string) { logger.Warn(msg) })
+	if !f.print {
+		return runTUI(ctx, a, skills, env, messages)
+	}
 	enc := json.NewEncoder(stdout)
 	if f.mode == "json" {
 		if err := enc.Encode(sess.Header()); err != nil {
 			return err
 		}
 	}
-	skills := prompt.DiscoverSkills(ctx, contract.PromptContext{Env: env, CWD: env.CWD(), GlobalDir: home}, func(msg string) { logger.Warn(msg) })
 	var last agent.RunResult
 	for _, msg := range messages {
 		// "/skill:<name> args" sends the skill's instructions, as in pi.
@@ -215,7 +216,7 @@ func run(ctx context.Context, f flags, args []string, stdin io.Reader, piped boo
 
 // readMessages returns the messages to send: the arguments, with piped stdin added to the first
 // (or as the only message when there are no arguments).
-func readMessages(args []string, stdin io.Reader, piped bool) ([]string, error) {
+func readMessages(args []string, stdin io.Reader, piped, requireOne bool) ([]string, error) {
 	messages := append([]string(nil), args...)
 	if piped && stdin != nil {
 		data, err := io.ReadAll(stdin)
@@ -230,7 +231,7 @@ func readMessages(args []string, stdin io.Reader, piped bool) ([]string, error) 
 			}
 		}
 	}
-	if len(messages) == 0 {
+	if requireOne && len(messages) == 0 {
 		return nil, errors.New(`no message: larp -p "your task" (or pipe it on stdin)`)
 	}
 	return messages, nil
