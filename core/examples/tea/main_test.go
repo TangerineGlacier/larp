@@ -32,7 +32,7 @@ func TestModelRendersRun(t *testing.T) {
 		m.Update(msg)
 	}
 	view := m.View().Content
-	for _, want := range []string{"you:", "What's in this project?", "→ ls", "✗", "Unknown tool", "completed", "q to quit"} {
+	for _, want := range []string{"User:", "What's in this project?", "→ ls", "✗", "Unknown tool", "completed", "q to quit"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("view missing %q:\n%s", want, view)
 		}
