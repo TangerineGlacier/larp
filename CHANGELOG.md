@@ -3,6 +3,15 @@
 Changes to the L.A.R.P. core engine (`core/`). Contract changes (the `contract` package, events, RPC, session
 format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md).
 
+## Unreleased
+
+- **Interactive TUI** (M7, first cut; D-071): `larp` without `-p` opens a Bubble Tea TUI in `core/cmd/larp` with
+  streamed markdown replies (glamour), highlighted code blocks (`ctrl+y` copies the last one), tool calls with live
+  output, steering while the agent runs, `esc` to abort, and a status bar with the model, turns and tokens.
+  `larp -p` is unchanged. This supersedes D-069's "`-p` is required".
+- **Fixes:** the TUI tests strip ANSI codes before asserting and ignore fasthttp's and regexp2's background goroutines
+  in their leak checks; they had failed on `main` since the TUI merged.
+
 ## core/v1.0.0-rc.1 (2026-11-15; contract 2.0.0)
 
 The release candidate on the pi-shaped contract. The section below it describes the engine as it was at the end of Sprint 7: that candidate was never tagged, so this one replaces it.

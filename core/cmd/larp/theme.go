@@ -1,0 +1,168 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"image/color"
+	"sort"
+	"strings"
+
+	"charm.land/lipgloss/v2"
+)
+
+// The TUI's palette. Mid-saturation colours that read on dark and light terminals; glamour and the
+// code blocks keep their own dark styles.
+var (
+	colAccent  = lipgloss.Color("#7D7CF9") // larp, the input frame, the user bar
+	colUser    = lipgloss.Color("#5FAFD7")
+	colTool    = lipgloss.Color("#E5A55B")
+	colOK      = lipgloss.Color("#73C991")
+	colErr     = lipgloss.Color("#F0626E")
+	colMuted   = lipgloss.Color("#7A7F8C")
+	colFaint   = lipgloss.Color("#4A4F5C")
+	colPillTxt = lipgloss.Color("#16161E")
+)
+
+var (
+	tuiBrandStyle  = lipgloss.NewStyle().Foreground(colAccent).Bold(true)
+	tuiUserStyle   = lipgloss.NewStyle().Foreground(colUser).Bold(true)
+	tuiUserBar     = lipgloss.NewStyle().Foreground(colUser)
+	tuiToolStyle   = lipgloss.NewStyle().Foreground(colTool)
+	tuiToolName    = lipgloss.NewStyle().Foreground(colTool).Bold(true)
+	tuiErrorStyle  = lipgloss.NewStyle().Foreground(colErr)
+	tuiStatusStyle = lipgloss.NewStyle().Foreground(colMuted)
+	tuiFaintStyle  = lipgloss.NewStyle().Foreground(colFaint)
+	tuiOkStyle     = lipgloss.NewStyle().Foreground(colOK)
+	tuiKeyStyle    = lipgloss.NewStyle().Foreground(colMuted).Bold(true)
+
+	tuiInputFrame = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colAccent).Padding(0, 1)
+	tuiPill       = lipgloss.NewStyle().Foreground(colPillTxt).Bold(true).Padding(0, 1)
+)
+
+// inputFrameHeight is the framed input's height: the border above and below one line of text.
+const inputFrameHeight = 3
+
+// renderUser renders a user message as a labelled block behind a coloured bar.
+func renderUser(text string, width int) string {
+	bar := tuiUserBar.Render("▌ ")
+	wrap := lipgloss.NewStyle().Width(max(width-2, 10))
+	lines := []string{bar + tuiUserStyle.Render("you")}
+	for _, l := range strings.Split(wrap.Render(text), "\n") {
+		lines = append(lines, bar+strings.TrimRight(l, " "))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// assistantLabel heads each assistant reply.
+func assistantLabel() string { return tuiBrandStyle.Render("◆ larp") }
+
+// renderToolStart renders a tool call: its name and a compact form of its arguments.
+func renderToolStart(name string, args json.RawMessage, width int) string {
+	line := "  " + tuiToolStyle.Render("⏺ ") + tuiToolName.Render(name)
+	if a := compactArgs(args, width-lipgloss.Width(line)-2); a != "" {
+		line += "  " + tuiStatusStyle.Render(a)
+	}
+	return line
+}
+
+// renderToolProgress renders the line under a running tool call.
+func renderToolProgress(preview string, width int) string {
+	text := "…"
+	if preview != "" {
+		text = "… " + preview
+	}
+	return tuiFaintStyle.Render("  ⎿ ") + tuiStatusStyle.Render(truncate(text, width-6))
+}
+
+// renderToolEnd renders a finished tool call's result line.
+func renderToolEnd(isErr bool, summary string, durationMs int64, width int) string {
+	mark := tuiOkStyle.Render("✓")
+	if isErr {
+		mark = tuiErrorStyle.Render("✗")
+	}
+	tail := ""
+	if durationMs > 0 {
+		tail = fmt.Sprintf(" · %dms", durationMs)
+	}
+	return tuiFaintStyle.Render("  ⎿ ") + mark + " " + tuiStatusStyle.Render(truncate(summary, width-10-len(tail))+tail)
+}
+
+// renderError renders an error line.
+func renderError(label, msg string) string {
+	return tuiErrorStyle.Bold(true).Render("✗ "+label) + " " + tuiErrorStyle.Render(msg)
+}
+
+// compactArgs turns a tool call's JSON arguments into "key=value" pairs, sorted by key, that fit in
+// width. Arguments that are not a JSON object are shown as they are.
+func compactArgs(raw json.RawMessage, width int) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return truncate(oneLine(string(raw)), width)
+	}
+	keys := make([]string, 0, len(obj))
+	for k := range obj {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		v := obj[k]
+		var s string
+		if str, ok := v.(string); ok {
+			s = str
+		} else {
+			b, _ := json.Marshal(v)
+			s = string(b)
+		}
+		parts = append(parts, k+"="+oneLine(s))
+	}
+	return truncate(strings.Join(parts, " "), width)
+}
+
+// statusBar renders the bottom line: a state pill, the status, and key hints on the right.
+func statusBar(state string, pillColor color.Color, status, hints string, width int) string {
+	pill := tuiPill.Background(pillColor).Render(state)
+	left := pill + " " + tuiStatusStyle.Render(status)
+	gap := width - lipgloss.Width(left) - lipgloss.Width(hints) - 1
+	if gap < 1 {
+		return left
+	}
+	return left + strings.Repeat(" ", gap) + hints
+}
+
+// keyHints renders "key action" pairs separated by dots.
+func keyHints(pairs ...string) string {
+	var parts []string
+	for i := 0; i+1 < len(pairs); i += 2 {
+		parts = append(parts, tuiKeyStyle.Render(pairs[i])+" "+tuiStatusStyle.Render(pairs[i+1]))
+	}
+	return strings.Join(parts, tuiFaintStyle.Render(" · "))
+}
+
+// shortTokens formats a token count compactly: 950, 2.1k, 1.3M.
+func shortTokens(n int64) string {
+	switch {
+	case n >= 1_000_000:
+		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
+	case n >= 1_000:
+		return fmt.Sprintf("%.1fk", float64(n)/1_000)
+	}
+	return fmt.Sprint(n)
+}
+
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// truncate shortens plain text to width runes, ending in "…" when cut.
+func truncate(s string, width int) string {
+	if width <= 1 {
+		return ""
+	}
+	r := []rune(s)
+	if len(r) <= width {
+		return s
+	}
+	return string(r[:width-1]) + "…"
+}

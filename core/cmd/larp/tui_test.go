@@ -7,7 +7,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"go.uber.org/goleak"
 
 	"github.com/TangerineGlacier/larp/core/agent"
 	"github.com/TangerineGlacier/larp/core/contract"
@@ -27,7 +26,7 @@ func drainRun(t *testing.T, m *tuiModel) {
 }
 
 func TestTUIRendersRun(t *testing.T) {
-	defer goleak.VerifyNone(t)
+	defer verifyNoLeaks(t)
 
 	p := larptest.NewMockProvider(
 		larptest.Turn().Delay(5*time.Millisecond).Chunk(4).
@@ -48,8 +47,8 @@ func TestTUIRendersRun(t *testing.T) {
 
 	drainRun(t, m)
 
-	view := m.View().Content
-	for _, want := range []string{"User: What's here?", "→ ls", "✗", "Done.", "completed"} {
+	view := plain(m.View().Content)
+	for _, want := range []string{"◆ larp", "you", "What's here?", "⏺ ls", "path=.", "✗", "Done.", "completed", "READY"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("view missing %q:\n%s", want, view)
 		}
@@ -68,7 +67,7 @@ func TestTUIRendersRun(t *testing.T) {
 }
 
 func TestTUIInteractiveSubmitAndQuit(t *testing.T) {
-	defer goleak.VerifyNone(t)
+	defer verifyNoLeaks(t)
 
 	p := larptest.NewMockProvider(
 		larptest.Turn().Text("First reply.").Build(),
@@ -92,7 +91,7 @@ func TestTUIInteractiveSubmitAndQuit(t *testing.T) {
 
 	drainRun(t, m)
 
-	if !strings.Contains(m.View().Content, "First reply.") {
+	if !strings.Contains(plain(m.View().Content), "First reply.") {
 		t.Errorf("missing reply in view:\n%s", m.View().Content)
 	}
 
@@ -104,10 +103,10 @@ func TestTUIInteractiveSubmitAndQuit(t *testing.T) {
 }
 
 func TestTUIAbortWithEsc(t *testing.T) {
-	defer goleak.VerifyNone(t)
+	defer verifyNoLeaks(t)
 
 	p := larptest.NewMockProvider(
-		larptest.Turn().Delay(200*time.Millisecond).Text("slow response").Build(),
+		larptest.Turn().Delay(200 * time.Millisecond).Text("slow response").Build(),
 	)
 	a, err := agent.New(agent.Options{Provider: p})
 	if err != nil {
@@ -125,10 +124,13 @@ func TestTUIAbortWithEsc(t *testing.T) {
 	if !strings.Contains(m.status, string(contract.EndAborted)) {
 		t.Errorf("expected aborted status, got %q", m.status)
 	}
+	if label, _ := m.pill(); label != "ABORTED" {
+		t.Errorf("pill %q after abort", label)
+	}
 }
 
 func TestTUISeedsHistory(t *testing.T) {
-	defer goleak.VerifyNone(t)
+	defer verifyNoLeaks(t)
 
 	p := larptest.NewMockProvider(larptest.Turn().Text("ok").Build())
 	a, err := agent.New(agent.Options{Provider: p})
@@ -145,8 +147,8 @@ func TestTUISeedsHistory(t *testing.T) {
 
 	m := newTUIModel(context.Background(), a, nil, nil, nil)
 	defer m.sub.Close()
-	view := m.View().Content
-	if !strings.Contains(view, "User: prior question") || !strings.Contains(view, "ok") {
+	view := plain(m.View().Content)
+	if !strings.Contains(view, "▌ prior question") || !strings.Contains(view, "ok") {
 		t.Errorf("seeded history missing from view:\n%s", view)
 	}
 }

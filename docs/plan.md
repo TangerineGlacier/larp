@@ -93,7 +93,7 @@ internal/
   auth/              API keys now; OAuth credential store and flows later (L1)
   telemetry/         small span/metric interface; no-op now, OpenTelemetry later (L2)
   modes/             print, json, rpc
-  tui/               Bubble Tea app: chat view, editor, selectors (M7)
+  tui/               Bubble Tea app (M7): built as core/cmd/larp's interactive mode instead (D-071)
 ```
 
 The TUI is just another consumer of the agent's event channel, like print, JSON and RPC modes. Nothing under `agent/`, `session/` or `decide/` imports Charm packages.
@@ -539,4 +539,4 @@ M6 can move earlier if you want an eval driver before D1. M7 can start as soon a
 - Bifrost: pinned version, binary size and build time (answered by M0).
 - Subscription logins: check each provider's terms for third-party harness use before building L1.
 - Subagent writes: when children may edit files, do they get git worktrees, or a lock on the parent's working tree?
-- Bubble Tea version: pick one major version at M7 and pin it.
+- Bubble Tea version: v2 (`charm.land/bubbletea/v2`), pinned at M7.

@@ -609,6 +609,7 @@ exits 1, or 130 after an interrupt. `-c` continues the newest session for the wo
 ID or `.jsonl` path; a resumed session keeps its model and thinking level unless `--model`/`--thinking` say otherwise.
 `-p` is required: the interactive TUI belongs to the M7 teammate, and running without `-p` says so instead of
 guessing. `--mock` replays a script, for tests and demos.
+*Superseded in part by D-071:* running without `-p` now opens the interactive TUI.
 
 ### D-070 Skills as in pi, from `.agents/skills` and `$LARP_HOME/skills` (CORE-086, 2026-11-13)
 A port of pi's `skills.ts` in `core/prompt`. Skills are found in `$LARP_HOME/skills` (read from the local disk) and in
@@ -627,6 +628,16 @@ prompt cache key, so adding or editing a skill rebuilds the prompt and nothing e
 `read`. `/skill:<name> args` expands to the skill's body as pi does, in RPC `prompt`/`steer`/`follow_up` and in
 `larp` messages; RPC `get_commands` lists `skill:<name>`. `prompt.Options.NoSkills` turns discovery off.
 
+### D-071 The interactive TUI lives in `core/cmd/larp` (PR #3, 2026-11-19)
+M7's first cut is the `larp` binary's interactive mode, in `core/cmd/larp/tui.go`, instead of a separate `tui/` module
+in the workspace: it needs the same agent setup as print mode (D-069), and keeping it in one binary avoids a second
+module to version against the contracts. Running `larp` without `-p` opens it; `-p` keeps print and JSON modes as in
+D-069. The TUI consumes the event stream through `teabridge` like any other consumer, and archtest already allows
+`charm.land/...` in `cmd/` (layer 7). New dependencies, all in `cmd/larp` only: `bubbles/v2` (viewport, text input,
+spinner), `glamour/v2` (markdown), `chroma/v2` (code highlighting; already a glamour dependency), `atotto/clipboard`
+(`ctrl+y` copies the last code block), and `charmbracelet/x/ansi` in tests. The TUI teammate keeps owning M7, now in
+this module. Tool-call approvals (Phase 3) need an approval dialog here, not only over RPC.
+
 ## Dependencies
 
 | Module | Used in | Justification |
@@ -637,7 +648,12 @@ prompt cache key, so adding or editing a skill rebuilds the prompt and nothing e
 | `github.com/bmatcuk/doublestar/v4` (as the engine of `internal/ignore`) | `internal/ignore` | gitignore matching is our own ~150-line package on top of doublestar, tested against real `git check-ignore`. The existing Go gitignore libraries either lack nesting/negation or pull in all of go-git (CORE-032 spike). |
 | `golang.org/x/sys` | `execenv` | Windows Job Objects |
 | `golang.org/x/text` | `internal/textedit` | NFKC for fuzzy edit matching (D-058) and edit hints |
-| `charm.land/bubbletea/v2` | `teabridge` | TUI integration point |
+| `charm.land/bubbletea/v2` | `teabridge`, `cmd/larp` | TUI integration point and the interactive TUI (D-071) |
+| `charm.land/bubbles/v2` | `cmd/larp` | Viewport, text input and spinner (D-071) |
+| `charm.land/glamour/v2` | `cmd/larp` | Markdown rendering (D-071) |
+| `github.com/alecthomas/chroma/v2` | `cmd/larp` | Code-block highlighting; already a glamour dependency (D-071) |
+| `github.com/atotto/clipboard` | `cmd/larp` | Copying the last code block (D-071) |
+| `github.com/charmbracelet/x/ansi` | `cmd/larp` tests | Stripping ANSI codes in view assertions (D-071) |
 | `charm.land/lipgloss/v2` | `examples`, `cmd` | Styled output |
 | `charm.land/log/v2` | `examples`, `cmd` | `slog.Handler` for the binaries |
 | `charm.land/fang/v2`, `github.com/spf13/cobra` | `cmd/larp`, `cmd/larp-rpc` | CLI with Charm styling |

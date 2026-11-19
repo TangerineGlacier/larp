@@ -40,7 +40,7 @@ are D-053 to D-062 in `DECISIONS.md`. The breaking contract change (2.0.0) was a
 **After Sprint 13 (not yet ticketed),** in `PLAN.md` order: D0 decision foundation (including the decision-model
 compactor on the CORE-070 contract, in shadow mode first), D1 routing, D2 context and caching, D3 tool, MCP and skill
 selection (with RPC `extension_ui_request`), D4 memory, S1 subagents, then L1 OAuth, L2 telemetry and F1 teams. M7
-(the full TUI) stays with the TUI teammate.
+(the full TUI) stays with the TUI teammate; its first cut is `larp`'s interactive mode in `core/cmd/larp` (D-071).
 
 ## 2. Sprints
 
