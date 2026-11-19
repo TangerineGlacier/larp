@@ -1,6 +1,6 @@
 # L.A.R.P. core engine: sprint plan
 
-Owner: core engine (`core/`) · Sprint length: 1 week · Team: one developer + Claude · Status: **Sprints 0–7 done; Phase 2 (Sprints 8–13, pi alignment) planned 2026-11-12**
+Owner: core engine (`core/`) · Sprint length: 1 week · Team: one developer + Claude · Status: **Sprints 0–13 done (merged to `main` 2026-11-15); Phase 3 (Sprints 14–20, decision layer D0–D3 with auto mode) planned 2026-11-15**
 
 Companion docs: [`ARCHITECTURE.md`](ARCHITECTURE.md) · tickets in [`tickets/`](tickets/) (one GitHub-issue-ready file per ticket).
 
@@ -37,10 +37,30 @@ are D-053 to D-062 in `DECISIONS.md`. The breaking contract change (2.0.0) was a
 | 12 | Real models through Bifrost | core/bifrostx, pi's model catalog, Go 1.27.3 | 17 | 15 / 2 / 0 |
 | 13 | Usable harness and skills | `larp -p` fixes a real bug; settings, keys, skills | 20 | 20 / 0 / 0 |
 
-**After Sprint 13 (not yet ticketed),** in `PLAN.md` order: D0 decision foundation (including the decision-model
-compactor on the CORE-070 contract, in shadow mode first), D1 routing, D2 context and caching, D3 tool, MCP and skill
-selection (with RPC `extension_ui_request`), D4 memory, S1 subagents, then L1 OAuth, L2 telemetry and F1 teams. M7
+### Phase 3: decision layer and auto mode (planned 2026-11-15)
+
+Phase 3 builds `PLAN.md` D0 to D3 on the hooks from Phase 2 (D-062): classifier backends, a policy file and a decision
+log (D0), routing (D1), context and caching (D2), and tool, skill and MCP selection (D3). Every decision hook starts in
+shadow mode and is measured by an eval before it acts.
+
+Auto mode for tool calls is part of it: an "ask" verdict that hosts answer (TUI, RPC with pi's `extension_ui_request`,
+terminal), permission modes (`ask`, `auto`, `off`) with hard deny and allow rules, and a risk-tier classifier (`read`,
+`edit`, `exec`, `external`, `destructive`) plus an intent check. PLAN puts the risk tiers in D3; they are pulled forward to Sprints
+15 and 16 because they need only D0, and every later hook benefits from an approval path.
+
+36 tickets (CORE-089…124), **130 points** (111 must-have). Same velocity assumption. Contract changes are additive
+(contract 2.1.0). D4 (memory), S1, L1, L2 and F1 are not ticketed yet. M7
 (the full TUI) stays with the TUI teammate; its first cut is `larp`'s interactive mode in `core/cmd/larp` (D-071).
+
+| Sprint | Name | Goal (short) | Points | Must / Should / Nice |
+|---|---|---|---|---|
+| 14 | Decision foundation: classifiers, policy, log | Classifier backends, policy and decision log in place, tested on mocks | 20 | 20 / 0 / 0 |
+| 15 | Shadow mode and the approval contract | Every decision hook runs in shadow on replayed sessions; hosts can answer an "ask" | 19 | 14 / 5 / 0 |
+| 16 | Auto mode: permission rules and risk tiers | Decision backends chosen by a bake-off; `--permission-mode auto` classifies tool calls by risk tier, gated by an eval set | 21 | 19 / 2 / 0 |
+| 17 | Routing (PLAN D1) | Verify-then-escalate and a request router, measured against single-model runs | 18 | 18 / 0 / 0 |
+| 18 | Context management (PLAN D2) | Relevance eviction and the decision-model compactor; cache breakpoints sent | 19 | 16 / 3 / 0 |
+| 19 | Caching and tool selection (PLAN D2, D3) | Deferred tools with search and a decision-made shortlist | 17 | 8 / 6 / 3 |
+| 20 | MCP and Phase 3 close (PLAN D3) | MCP tools through the same permission gate; Phase 3 release | 16 | 16 / 0 / 0 |
 
 ## 2. Sprints
 
@@ -1969,6 +1989,222 @@ go run ./core/cmd/larp -p "make the failing test pass"
 
 ---
 
+---
+
+### Sprint 14: Decision foundation: classifiers, policy, log
+
+**Sprint goal:** Classifier backends, policy and decision log in place, tested on mocks.
+
+**Committed points:** 20
+
+| ID | Title | Pts | Priority | Depends on |
+|---|---|---|---|---|
+| [CORE-089](tickets/CORE-089.md) | Classifier types in the contract | 3 | Must-have | CORE-069 |
+| [CORE-090](tickets/CORE-090.md) | decide/classify: System One client | 5 | Must-have | CORE-089 |
+| [CORE-091](tickets/CORE-091.md) | decide/classify: chat-model fallback backend | 3 | Must-have | CORE-089 |
+| [CORE-092](tickets/CORE-092.md) | decide/classify: tiered classifier, confidence floors and a mock | 3 | Must-have | CORE-089 |
+| [CORE-093](tickets/CORE-093.md) | decide/policy: hooks.json | 3 | Must-have | CORE-089 |
+| [CORE-094](tickets/CORE-094.md) | decide/decisionlog: decision records | 3 | Must-have | CORE-089 |
+
+Full ticket text is in [`tickets/`](tickets/); Phase 3 sprints do not repeat it here.
+
+#### Risks
+
+| Risk | Mitigation |
+|---|---|
+| No decision-model server available | The chat-model fallback (CORE-091) on Ollama keeps every later ticket unblocked |
+
+#### Demo
+
+```bash
+go test ./core/decide/... -run Example
+```
+
+---
+
+### Sprint 15: Shadow mode and the approval contract
+
+**Sprint goal:** Every decision hook runs in shadow on replayed sessions; hosts can answer an "ask".
+
+**Committed points:** 19
+
+| ID | Title | Pts | Priority | Depends on |
+|---|---|---|---|---|
+| [CORE-095](tickets/CORE-095.md) | decide/classify: llama-server backend (on-device) | 5 | Should-have | CORE-089 |
+| [CORE-096](tickets/CORE-096.md) | Decision wiring: the decide extension and the `decision` event | 3 | Must-have | CORE-092, CORE-093, CORE-094 |
+| [CORE-097](tickets/CORE-097.md) | Shadow replay (PLAN D0 done-when) | 3 | Must-have | CORE-096 |
+| [CORE-098](tickets/CORE-098.md) | Contract: an "ask" verdict and the Approver | 5 | Must-have | CORE-069 |
+| [CORE-099](tickets/CORE-099.md) | Approvals over RPC, in the CLI, in teabridge and in the TUI | 3 | Must-have | CORE-098 |
+
+Full ticket text is in [`tickets/`](tickets/); Phase 3 sprints do not repeat it here.
+
+#### Risks
+
+| Risk | Mitigation |
+|---|---|
+| Approval UX differs per host | One Approver contract; RPC reuses pi's extension UI messages |
+
+#### Demo
+
+```bash
+go run ./core/cmd/larp replay ~/.larp/sessions/<id>.jsonl --policy hooks.json > decisions.jsonl
+```
+
+---
+
+### Sprint 16: Auto mode: permission rules and risk tiers
+
+**Sprint goal:** Decision backends chosen by a bake-off; `--permission-mode auto` classifies tool calls by risk tier, gated by an eval set.
+
+**Committed points:** 21
+
+| ID | Title | Pts | Priority | Depends on |
+|---|---|---|---|---|
+| [CORE-100](tickets/CORE-100.md) | Bash command analysis | 3 | Must-have | none |
+| [CORE-101](tickets/CORE-101.md) | Permission modes and rules | 5 | Must-have | CORE-098, CORE-100 |
+| [CORE-102](tickets/CORE-102.md) | Auto mode: risk-tier classification of tool calls | 5 | Must-have | CORE-092, CORE-093, CORE-094, CORE-096, CORE-101 |
+| [CORE-124](tickets/CORE-124.md) | Decision backend bake-off | 3 | Must-have | CORE-090, CORE-091, CORE-097, CORE-102 |
+| [CORE-103](tickets/CORE-103.md) | Auto mode eval set and the gate | 3 | Must-have | CORE-102, CORE-097, CORE-124 |
+| [CORE-104](tickets/CORE-104.md) | Permission docs and examples | 2 | Should-have | CORE-101, CORE-102 |
+
+Full ticket text is in [`tickets/`](tickets/); Phase 3 sprints do not repeat it here.
+
+#### Risks
+
+| Risk | Mitigation |
+|---|---|
+| Classifier allows something harmful (including through prompt injection) | Hard deny rules in every mode; classifier never sees tool output; eval gate with injection cases; default stays `ask` |
+| No System One key by Sprint 16 | The bake-off runs on llama-server and Ollama and records the missing candidate; rerun when a key arrives |
+| Too many asks make auto mode useless | Rules settle reads and known commands without the classifier; needless-ask rate tracked in CORE-103 |
+
+#### Demo
+
+```bash
+go run ./core/cmd/larp --permission-mode auto --model ollama/qwen3.5 -p "clean up the build directory" --approve-tty
+```
+
+---
+
+### Sprint 17: Routing (PLAN D1)
+
+**Sprint goal:** Verify-then-escalate and a request router, measured against single-model runs.
+
+**Committed points:** 18
+
+| ID | Title | Pts | Priority | Depends on |
+|---|---|---|---|---|
+| [CORE-105](tickets/CORE-105.md) | Model tiers in settings | 2 | Must-have | CORE-085 |
+| [CORE-106](tickets/CORE-106.md) | Verify-then-escalate (FinishTurn) | 5 | Must-have | CORE-096, CORE-105 |
+| [CORE-107](tickets/CORE-107.md) | Request router (PrepareRequest) | 5 | Must-have | CORE-096, CORE-105 |
+| [CORE-108](tickets/CORE-108.md) | Routing eval | 3 | Must-have | CORE-106, CORE-107, CORE-097 |
+| [CORE-109](tickets/CORE-109.md) | Bug-bash buffer (Sprint 17) | 3 | Must-have | none |
+
+Full ticket text is in [`tickets/`](tickets/); Phase 3 sprints do not repeat it here.
+
+#### Risks
+
+| Risk | Mitigation |
+|---|---|
+| Routing breaks the prompt cache | Escalation is sticky; router prefers the current model within a run |
+
+#### Demo
+
+```bash
+go run ./core/cmd/larp --model tier:mid -p "make the failing test pass"   # watch for an escalation decision
+```
+
+---
+
+### Sprint 18: Context management (PLAN D2)
+
+**Sprint goal:** Relevance eviction and the decision-model compactor; cache breakpoints sent.
+
+**Committed points:** 19
+
+| ID | Title | Pts | Priority | Depends on |
+|---|---|---|---|---|
+| [CORE-110](tickets/CORE-110.md) | Relevance-based eviction of old tool output | 5 | Must-have | CORE-096 |
+| [CORE-111](tickets/CORE-111.md) | Decision-model compactor | 5 | Must-have | CORE-096 |
+| [CORE-112](tickets/CORE-112.md) | Context eval | 3 | Must-have | CORE-110, CORE-111 |
+| [CORE-113](tickets/CORE-113.md) | Cache breakpoints through bifrostx | 3 | Must-have | none |
+| [CORE-114](tickets/CORE-114.md) | Cache stats | 3 | Should-have | none |
+
+Full ticket text is in [`tickets/`](tickets/); Phase 3 sprints do not repeat it here.
+
+#### Risks
+
+| Risk | Mitigation |
+|---|---|
+| Eviction moves the cached prefix every turn | Batch evictions; never above the last breakpoint mid-run |
+| Overlap with the caching teammate | Agree the split before CORE-113 |
+
+#### Demo
+
+```bash
+go run ./core/cmd/larp-rpc ... < long-session.jsonl   # context size per turn in the decision log
+```
+
+---
+
+### Sprint 19: Caching and tool selection (PLAN D2, D3)
+
+**Sprint goal:** Deferred tools with search and a decision-made shortlist.
+
+**Committed points:** 17
+
+| ID | Title | Pts | Priority | Depends on |
+|---|---|---|---|---|
+| [CORE-115](tickets/CORE-115.md) | Cache warmer | 3 | Nice-to-have | CORE-113 |
+| [CORE-116](tickets/CORE-116.md) | tool_search over deferred tools (BM25) | 3 | Must-have | none |
+| [CORE-117](tickets/CORE-117.md) | Tool shortlist (PrepareRequest) | 5 | Must-have | CORE-096, CORE-116 |
+| [CORE-118](tickets/CORE-118.md) | Skill selection | 3 | Should-have | CORE-096 |
+| [CORE-119](tickets/CORE-119.md) | Error classes for tool results (AfterToolCall) | 3 | Should-have | CORE-096 |
+
+Full ticket text is in [`tickets/`](tickets/); Phase 3 sprints do not repeat it here.
+
+#### Risks
+
+| Risk | Mitigation |
+|---|---|
+| Shortlist hides a needed tool | `tool_search` always available; add-only within a run |
+
+#### Demo
+
+```bash
+go run ./core/cmd/larp -p "find the tool that lists open issues and use it"
+```
+
+---
+
+### Sprint 20: MCP and Phase 3 close (PLAN D3)
+
+**Sprint goal:** MCP tools through the same permission gate; Phase 3 release.
+
+**Committed points:** 16
+
+| ID | Title | Pts | Priority | Depends on |
+|---|---|---|---|---|
+| [CORE-120](tickets/CORE-120.md) | MCP client | 5 | Must-have | CORE-116, CORE-101, CORE-102 |
+| [CORE-121](tickets/CORE-121.md) | Tool selection eval | 3 | Must-have | CORE-117, CORE-120 |
+| [CORE-122](tickets/CORE-122.md) | Phase 3 docs and release | 3 | Must-have | CORE-104, CORE-121 |
+| [CORE-123](tickets/CORE-123.md) | Bug-bash buffer (Sprint 20) | 5 | Must-have | none |
+
+Full ticket text is in [`tickets/`](tickets/); Phase 3 sprints do not repeat it here.
+
+#### Risks
+
+| Risk | Mitigation |
+|---|---|
+| MCP servers are untrusted code | Project MCP servers need approval; every call goes through the permission gate |
+
+#### Demo
+
+```bash
+go run ./core/cmd/larp --permission-mode auto -p "use the github MCP server to list my open PRs"
+```
+
+---
+
 ## 3. Ticket dependency graph
 
 Solid arrows mean "must finish first". Nodes are grouped by sprint.
@@ -2230,6 +2466,116 @@ flowchart LR
   classDef should stroke-dasharray: 5 5
 ```
 
+### Phase 3 (Sprints 14–20)
+
+```mermaid
+flowchart LR
+  subgraph S14["Sprint 14: Decision foundation: classifiers, policy, log"]
+    CORE089["CORE-089<br/>Classifier types in the cont"]
+    CORE090["CORE-090<br/>System One client"]
+    CORE091["CORE-091<br/>chat-model fallback backend"]
+    CORE092["CORE-092<br/>tiered classifier, confidenc"]
+    CORE093["CORE-093<br/>policy: hooks.json"]
+    CORE094["CORE-094<br/>decisionlog: decision record"]
+  end
+  subgraph S15["Sprint 15: Shadow mode and the approval contract"]
+    CORE095["CORE-095<br/>llama-server backend (on-dev"]:::should
+    CORE096["CORE-096<br/>Decision wiring: the decide "]
+    CORE097["CORE-097<br/>Shadow replay (PLAN D0 done-"]
+    CORE098["CORE-098<br/>Contract: an "ask" verdict a"]
+    CORE099["CORE-099<br/>Approvals over RPC, in the C"]
+  end
+  subgraph S16["Sprint 16: Auto mode: permission rules and risk tiers"]
+    CORE100["CORE-100<br/>Bash command analysis"]
+    CORE101["CORE-101<br/>Permission modes and rules"]
+    CORE102["CORE-102<br/>Auto mode: risk-tier classif"]
+    CORE124["CORE-124<br/>Decision backend bake-off"]
+    CORE103["CORE-103<br/>Auto mode eval set and the g"]
+    CORE104["CORE-104<br/>Permission docs and examples"]:::should
+  end
+  subgraph S17["Sprint 17: Routing (PLAN D1)"]
+    CORE105["CORE-105<br/>Model tiers in settings"]
+    CORE106["CORE-106<br/>Verify-then-escalate (Finish"]
+    CORE107["CORE-107<br/>Request router (PrepareReque"]
+    CORE108["CORE-108<br/>Routing eval"]
+    CORE109["CORE-109<br/>Bug-bash buffer (Sprint 17)"]
+  end
+  subgraph S18["Sprint 18: Context management (PLAN D2)"]
+    CORE110["CORE-110<br/>Relevance-based eviction of "]
+    CORE111["CORE-111<br/>Decision-model compactor"]
+    CORE112["CORE-112<br/>Context eval"]
+    CORE113["CORE-113<br/>Cache breakpoints through bi"]
+    CORE114["CORE-114<br/>Cache stats"]:::should
+  end
+  subgraph S19["Sprint 19: Caching and tool selection (PLAN D2, D3)"]
+    CORE115["CORE-115<br/>Cache warmer"]:::should
+    CORE116["CORE-116<br/>tool_search over deferred to"]
+    CORE117["CORE-117<br/>Tool shortlist (PrepareReque"]
+    CORE118["CORE-118<br/>Skill selection"]:::should
+    CORE119["CORE-119<br/>Error classes for tool resul"]:::should
+  end
+  subgraph S20["Sprint 20: MCP and Phase 3 close (PLAN D3)"]
+    CORE120["CORE-120<br/>MCP client"]
+    CORE121["CORE-121<br/>Tool selection eval"]
+    CORE122["CORE-122<br/>Phase 3 docs and release"]
+    CORE123["CORE-123<br/>Bug-bash buffer (Sprint 20)"]
+  end
+  CORE069 --> CORE089
+  CORE089 --> CORE090
+  CORE089 --> CORE091
+  CORE089 --> CORE092
+  CORE089 --> CORE093
+  CORE089 --> CORE094
+  CORE089 --> CORE095
+  CORE092 --> CORE096
+  CORE093 --> CORE096
+  CORE094 --> CORE096
+  CORE096 --> CORE097
+  CORE069 --> CORE098
+  CORE098 --> CORE099
+  CORE098 --> CORE101
+  CORE100 --> CORE101
+  CORE092 --> CORE102
+  CORE093 --> CORE102
+  CORE101 --> CORE102
+  CORE094 --> CORE102
+  CORE096 --> CORE102
+  CORE090 --> CORE124
+  CORE091 --> CORE124
+  CORE097 --> CORE124
+  CORE102 --> CORE124
+  CORE124 --> CORE103
+  CORE102 --> CORE103
+  CORE097 --> CORE103
+  CORE101 --> CORE104
+  CORE102 --> CORE104
+  CORE085 --> CORE105
+  CORE096 --> CORE106
+  CORE105 --> CORE106
+  CORE096 --> CORE107
+  CORE105 --> CORE107
+  CORE106 --> CORE108
+  CORE107 --> CORE108
+  CORE097 --> CORE108
+  CORE096 --> CORE110
+  CORE096 --> CORE111
+  CORE110 --> CORE112
+  CORE111 --> CORE112
+  CORE113 --> CORE115
+  CORE096 --> CORE117
+  CORE116 --> CORE117
+  CORE096 --> CORE118
+  CORE096 --> CORE119
+  CORE116 --> CORE120
+  CORE101 --> CORE120
+  CORE102 --> CORE120
+  CORE117 --> CORE121
+  CORE120 --> CORE121
+  CORE104 --> CORE122
+  CORE121 --> CORE122
+  classDef should stroke-dasharray: 5 5
+```
+
 ## 4. Contract-change policy
 
 The teammate-facing contracts are everything exported from the `contract` package, plus the event semantics in
@@ -2284,6 +2630,11 @@ teammate's agreement.
 | Sprint 11 | Benchmarking | Re-baseline with fuzzy edits and hidden-file search |
 | **Sprint 12** | **All** | **Go 1.27.3.** Real models through `core/bifrostx` for benchmarks and the TUI |
 | Sprint 13 | TUI | Shared settings and model resolver; `larp -p` as a reference consumer |
+| Sprint 15 | TUI / Web UI | TUI (in `core/cmd/larp`, D-071): the approval dialog (CORE-099) and `decision` events (CORE-096). Web UI: answer RPC `extension_ui_request` and show `decision` events |
+| Sprint 16 | All | `--permission-mode` and `permissions` settings; auto mode behind the eval gate |
+| Sprint 17 | Benchmarking | Routing eval task set reusable for benchmarks |
+| Sprint 18 | Caching | Agree the CORE-113/114 split; eviction respects breakpoints |
+| Sprint 20 | All | MCP servers in settings; Phase 3 release candidate |
 
 ## 6. Project risk register
 
@@ -2364,6 +2715,13 @@ Updated at the end of each sprint: done, slipped, re-estimates, velocity.
 | 11 | 19 | | | |
 | 12 | 17 | | | |
 | 13 | 20 | | | |
+| 14 | 20 | | | |
+| 15 | 19 | | | |
+| 16 | 18 | | | |
+| 17 | 18 | | | |
+| 18 | 19 | | | |
+| 19 | 17 | | | |
+| 20 | 16 | | | |
 
 ### Sprint 0 review (2026-10-22)
 

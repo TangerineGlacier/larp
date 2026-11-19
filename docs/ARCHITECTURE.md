@@ -1,15 +1,15 @@
 # L.A.R.P. core engine: architecture
 
-Status: **Implemented** (Sprints 0–7, then pi parity in Sprints 8–10; release candidate `core/v1.0.0-rc.1` on contract 2.0.0) · Module: `github.com/TangerineGlacier/larp/core` (D-067) ·
+Status: **Implemented** (Sprints 0–7, pi parity in Sprints 8–10, real providers, the `larp` CLI and skills in Sprints 11–13; release candidate `core/v1.0.0-rc.1` on contract 2.0.0) · Module: `github.com/TangerineGlacier/larp/core` (D-067) ·
 Language: **Go 1.27.4+** · Terminal stack: **Charm** (charm.sh) · Contract version: `2.0.0` (pi-shaped messages, sessions and RPC; `0.1.0` was frozen at the end of Sprint 0, `1.0.0` was never tagged)
 
 L.A.R.P. is a minimal, extensible coding-agent harness, written in Go on the Charm ecosystem. This document covers
-`core/`, the engine that every other part plugs into. The interactive TUI (Bubble Tea, in `core/cmd/larp`, D-071) is
-built by the TUI teammate inside this module; prompt caching, benchmarking and the web UI are built by teammates
-against the contracts defined here.
+`core/`, the engine that every other part plugs into. Real model providers live in core too, behind one package
+(`bifrostx`, D-061). The interactive TUI (Bubble Tea, in `core/cmd/larp`, D-071) is built by the TUI teammate inside
+this module; prompt caching, benchmarking and the web UI are built by teammates against the contracts defined here.
 
-The design draws on Pi (`earendil-works/pi`, studied at commit `bd3c9b8`). No Pi code is copied, and Pi is TypeScript,
-so nothing could be anyway. Deviations are recorded in `DECISIONS.md`.
+The design draws on Pi (`earendil-works/pi`, studied at commit `bd3c9b8`, and since Phase 2 at `ab74d4624`, 11 Nov
+2026). No Pi code is copied, and Pi is TypeScript, so nothing could be anyway. Deviations are recorded in `DECISIONS.md`.
 
 ---
 
@@ -31,12 +31,14 @@ so nothing could be anyway. Deviations are recorded in `DECISIONS.md`.
 
 **Non-goals for `core/`**
 
-- Real provider adapters (Anthropic, OpenAI, …). The model-selector teammate owns them. Core ships only `MockProvider`.
 - A TUI library for other programs. The engine packages ship only the `teabridge` adapter; the TUI itself is the
   `larp` binary's interactive mode (`cmd/larp`, D-071), owned by the TUI teammate.
 - Cache-breakpoint placement. Core carries `CacheHint` through untouched.
 - Benchmark suites and scoring. Core ships `headless.RunTask`.
-- MCP, skills, sub-agents, OAuth. These can be built later as extensions.
+- MCP, sub-agents, OAuth and telemetry, for now. `PLAN.md` schedules them (D3, S1, L1, L2).
+
+**Not built yet, but planned for core:** the decision layer (`PLAN.md` D0 to D4). Its hooks are already in the contract:
+`PrepareRequest`, `FinishTurn`, `BeforeCompact`, `SessionEnd` and deferred tools (D-062, §3.6).
 
 ---
 
@@ -66,6 +68,9 @@ larp/
     │   ├── rpc.go                RPC command/response/event line types
     │   └── version.go            const ContractVersion
     ├── event/                    Bus: Subscribe, Events (iter.Seq), Chan; seq/ts stamping
+    ├── catalog/                  pi's model catalog (models.json, embedded; D-066)
+    ├── bifrostx/                 real providers through Bifrost (the ONLY importer of Bifrost; D-061)
+    ├── settings/                 $LARP_HOME/settings.json and provider/id:level model resolution (D-068)
     ├── execenv/                  LocalEnv, path resolution, process-tree kill, FileTracker
     │   └── docker/               ExecEnv inside a container via docker exec (reference implementation)
     ├── tool/                     Registry, argument validation, truncation helpers, typed-tool helper
@@ -208,7 +213,7 @@ The leading system message declares the prompt and tools; the engine appends a p
 at the start of a turn) and nothing otherwise, so the start of every request stays byte-identical and the cached prefix
 survives. Replaying all system messages (`CurrentSystemMessage`, `CurrentTools`) gives what the model has now.
 
-### 3.2 `Provider` (model-selector teammate)
+### 3.2 `Provider` (implemented by `bifrostx` and `larptest.MockProvider`)
 
 ```go
 type ModelPricing struct { InputPerMTok, OutputPerMTok, CacheReadPerMTok, CacheWritePerMTok float64 }
@@ -604,9 +609,9 @@ in each direction, in pi's command and response shape (events are written bare).
 `list_sessions`, `branch`, `fork`, `compact`, `set_model`, `shutdown`, and pi's session, model, queue, bash and toggle commands (the full list is in `docs/rpc.md`).
 
 **Providers for the binary**: Go has no dynamic imports. `contract.RegisterProvider(name, factory)` works like
-`database/sql` drivers. `bifrostx` registers the real providers in `init()`, and `larp-rpc` and `larp` blank-import
-it (`--mock script.json` replays a script instead). Another integrator `main` blank-imports its provider package and
-calls `rpc.Serve`. `set_model` resolves through the registry.
+`database/sql` drivers. `bifrostx` registers the real providers in `init()`, and `cmd/larp` and `cmd/larp-rpc`
+blank-import it; `larp-rpc --mock script.json` replays a scripted model instead. Another integrator `main` does the
+same and calls `rpc.Serve`. `set_model` resolves through the registry and `settings` (D-068).
 
 ---
 
@@ -759,18 +764,18 @@ again"*. **Writes outside CWD** are refused by default (D-012). Reads are allowe
 
 ---
 
-## 8. Dependencies (proposed; justified in `DECISIONS.md`)
+## 8. Dependencies (justified in `DECISIONS.md`)
 
 | Module | Used by | Why |
 |---|---|---|
 | `github.com/santhosh-tekuri/jsonschema/v6` | `tool` | Full JSON Schema validation with clear error paths |
 | `github.com/aymanbagabas/go-udiff` | `tool/builtin` | Unified diffs. No dependencies. Maintained by a Charm developer. |
-| `github.com/bmatcuk/doublestar/v4` | `tool/builtin` | `**` globs for `find` and `grep --glob` |
-| gitignore matcher (chosen in CORE-032 spike) | `tool/builtin` | `.gitignore` semantics for the Go fallback walker |
+| `github.com/bmatcuk/doublestar/v4` | `tool/builtin`, `internal/ignore` | `**` globs for `find` and `grep --glob`, and the engine of larp's own gitignore matcher (CORE-032) |
+| `github.com/maximhq/bifrost/core` | `bifrostx` only | Provider wire code for Anthropic, OpenAI, Google and others (D-061) |
 | `golang.org/x/sys` | `execenv` | Windows Job Objects |
 | `golang.org/x/text` | `internal/textedit` | NFKC normalization for edit hints |
-| `charm.land/bubbletea/v2` | `teabridge`, `cmd/larp` | The TUI integration point, and the interactive TUI |
-| `charm.land/bubbles/v2` | `cmd/larp` | Viewport, text input and spinner for the TUI |
+| `charm.land/bubbletea/v2` | `teabridge`, `cmd/larp`, `examples/tea` | The TUI integration point, and the interactive TUI |
+| `charm.land/bubbles/v2` | `cmd/larp`, `examples/tea` | Viewport, text input and spinner for the TUI |
 | `charm.land/glamour/v2` | `cmd/larp` | Markdown rendering of assistant replies |
 | `github.com/alecthomas/chroma/v2` | `cmd/larp` | Syntax highlighting of code blocks (glamour already depends on it) |
 | `github.com/atotto/clipboard` | `cmd/larp` | Copying the last code block (`ctrl+y`) |
