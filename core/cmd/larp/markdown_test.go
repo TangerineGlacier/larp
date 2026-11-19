@@ -31,9 +31,10 @@ Paragraph with **bold** and ` + "`inline`" + ` text.
 ---`
 
 	out := md.Render(src)
+	text := plain(out)
 	for _, want := range []string{"Heading", "bold", "inline", "item one", "quoted line", "Col A", "1"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("rendered markdown missing %q:\n%s", want, out)
+		if !strings.Contains(text, want) {
+			t.Errorf("rendered markdown missing %q:\n%s", want, text)
 		}
 	}
 	if strings.HasSuffix(out, "\n") {

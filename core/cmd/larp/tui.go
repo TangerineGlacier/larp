@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"image/color"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -20,14 +22,6 @@ import (
 	"github.com/TangerineGlacier/larp/core/teabridge"
 )
 
-var (
-	tuiUserStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("#3FA7D6")).Bold(true)
-	tuiToolStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("#FFB74D"))
-	tuiErrorStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("#EF5350"))
-	tuiStatusStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#7A7A7A"))
-	tuiOkStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("#81C784"))
-)
-
 type mdLineEntry struct {
 	raw       string
 	baseIndex int
@@ -38,6 +32,26 @@ type clipboardCopiedMsg struct {
 	lines int
 	err   error
 }
+
+// tuiState is what the status bar's pill shows.
+type tuiState int
+
+const (
+	stateReady tuiState = iota
+	stateWorking
+	stateAborted
+	stateError
+)
+
+// block is the kind of the last thing appended to the transcript, which decides spacing and labels.
+type block int
+
+const (
+	blockNone block = iota
+	blockUser
+	blockAssistant
+	blockOther
+)
 
 type tuiModel struct {
 	ctx    context.Context
@@ -58,8 +72,11 @@ type tuiModel struct {
 	activeTools map[string]int
 	pendingMsgs []string
 	md          *markdownRenderer
+	last        block
 
+	width    int
 	status   string
+	state    tuiState
 	running  bool
 	quitting bool
 }
@@ -67,8 +84,14 @@ type tuiModel struct {
 func newTUIModel(ctx context.Context, a *agent.Agent, skills []prompt.Skill, env contract.ExecEnv, initial []string) *tuiModel {
 	ti := textinput.New()
 	ti.Placeholder = "Ask anything, or /quit to exit..."
+	ti.Prompt = "❯ "
+	st := ti.Styles()
+	st.Focused.Prompt = tuiBrandStyle
+	st.Focused.Placeholder = tuiFaintStyle
+	st.Blurred.Prompt = tuiFaintStyle
+	st.Cursor.Color = colAccent
+	ti.SetStyles(st)
 	ti.Focus()
-	ti.Prompt = "> "
 
 	m := &tuiModel{
 		ctx:         ctx,
@@ -78,12 +101,13 @@ func newTUIModel(ctx context.Context, a *agent.Agent, skills []prompt.Skill, env
 		env:         env,
 		view:        viewport.New(viewport.WithWidth(80), viewport.WithHeight(20)),
 		input:       ti,
-		spin:        spinner.New(),
+		spin:        spinner.New(spinner.WithSpinner(spinner.MiniDot), spinner.WithStyle(lipgloss.NewStyle().Foreground(colTool))),
 		activeTools: make(map[string]int),
 		mdLines:     make(map[int]mdLineEntry),
 		copyFn:      clipboard.WriteAll,
-		md:          newMarkdownRenderer(78),
+		md:          newMarkdownRenderer(76),
 		pendingMsgs: append([]string(nil), initial...),
+		width:       80,
 		status:      "ready",
 	}
 	m.seedHistory(a.Messages())
@@ -103,18 +127,15 @@ func (m *tuiModel) seedHistory(msgs contract.Messages) {
 		switch msg := msg.(type) {
 		case *contract.UserMessage:
 			if text := msg.Content.Text(); text != "" {
-				m.lines = append(m.lines, tuiUserStyle.Render("User: ")+text)
+				m.appendUser(text)
 			}
 		case *contract.AssistantMessage:
 			if text := msg.Content.Text(); text != "" {
 				m.appendAssistantMarkdown(text)
 			}
 		case *contract.ToolResultMessage:
-			mark := tuiOkStyle.Render("✓")
-			if msg.IsError {
-				mark = tuiErrorStyle.Render("✗")
-			}
-			m.lines = append(m.lines, tuiToolStyle.Render(fmt.Sprintf("  %s %s: %s", mark, msg.ToolName, firstLine(msg.Content.Text()))))
+			m.startAssistantBlock()
+			m.lines = append(m.lines, renderToolEnd(msg.IsError, msg.ToolName+": "+firstLine(msg.Content.Text()), 0, m.width))
 		}
 	}
 }
@@ -133,10 +154,11 @@ func (m *tuiModel) Init() tea.Cmd {
 func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
+		m.width = msg.Width
 		m.view.SetWidth(msg.Width)
-		m.view.SetHeight(max(msg.Height-3, 1))
-		m.input.SetWidth(max(msg.Width-4, 10))
-		m.md.SetWidth(max(msg.Width-2, 20))
+		m.view.SetHeight(max(msg.Height-2-inputFrameHeight, 1)) // header, frame, status bar
+		m.input.SetWidth(max(msg.Width-8, 10))
+		m.md.SetWidth(max(msg.Width-4, 20))
 		for idx, entry := range m.mdLines {
 			if idx < len(m.lines) {
 				rendered, _ := m.md.RenderWithBlocks(entry.raw, entry.baseIndex)
@@ -231,7 +253,7 @@ func (m *tuiModel) handleSubmit() tea.Cmd {
 	}
 	if m.running {
 		if _, _, err := m.agent.Steer(m.ctx, contract.Blocks{&contract.TextBlock{Text: text}}); err != nil {
-			m.lines = append(m.lines, tuiErrorStyle.Render("steer error: "+err.Error()))
+			m.appendError("steer error", err.Error())
 			m.refresh()
 		}
 		return nil
@@ -246,16 +268,18 @@ func (m *tuiModel) handleSubmit() tea.Cmd {
 func (m *tuiModel) sendPrompt(text string) {
 	expanded, _, err := prompt.ExpandSkillCommand(m.ctx, text, m.skills, m.env)
 	if err != nil {
-		m.lines = append(m.lines, tuiErrorStyle.Render("skill error: "+err.Error()))
+		m.appendError("skill error", err.Error())
 		m.refresh()
 		return
 	}
 	m.running = true
+	m.state = stateWorking
 	m.status = "starting"
 	if _, err := m.agent.PromptText(m.ctx, expanded); err != nil {
 		m.running = false
+		m.state = stateError
 		m.status = "error"
-		m.lines = append(m.lines, tuiErrorStyle.Render("error: "+err.Error()))
+		m.appendError("error", err.Error())
 		m.refresh()
 	}
 }
@@ -264,6 +288,7 @@ func (m *tuiModel) apply(e contract.Event) {
 	switch e := e.(type) {
 	case *contract.AgentStart:
 		m.running = true
+		m.state = stateWorking
 		m.status = "starting"
 	case *contract.TurnStart:
 		m.status = fmt.Sprintf("turn %d", e.Turn)
@@ -274,8 +299,9 @@ func (m *tuiModel) apply(e contract.Event) {
 		m.status = "writing"
 	case *contract.ToolExecutionStart:
 		m.status = "running " + e.ToolName
-		m.lines = append(m.lines, tuiToolStyle.Render(fmt.Sprintf("→ %s %s", e.ToolName, e.Args)))
-		m.lines = append(m.lines, tuiStatusStyle.Render("  …"))
+		m.startAssistantBlock()
+		m.lines = append(m.lines, renderToolStart(e.ToolName, e.Args, m.width))
+		m.lines = append(m.lines, renderToolProgress("", m.width))
 		m.activeTools[e.ToolCallID] = len(m.lines) - 1
 	case *contract.ToolExecutionUpdate:
 		if idx, ok := m.activeTools[e.ToolCallID]; ok && idx < len(m.lines) {
@@ -284,15 +310,11 @@ func (m *tuiModel) apply(e contract.Event) {
 				text = e.Update.Message
 			}
 			if preview := lastNonEmptyLine(text); preview != "" {
-				m.lines[idx] = tuiStatusStyle.Render("  … " + preview)
+				m.lines[idx] = renderToolProgress(preview, m.width)
 			}
 		}
 	case *contract.ToolExecutionEnd:
-		mark := tuiOkStyle.Render("✓")
-		if e.Result.IsError {
-			mark = tuiErrorStyle.Render("✗")
-		}
-		summary := tuiToolStyle.Render(fmt.Sprintf("  %s %s (%dms)", mark, firstLine(e.Result.Content.Text()), e.DurationMs))
+		summary := renderToolEnd(e.Result.IsError, firstLine(e.Result.Content.Text()), e.DurationMs, m.width)
 		if idx, ok := m.activeTools[e.ToolCallID]; ok && idx < len(m.lines) {
 			m.lines[idx] = summary
 			delete(m.activeTools, e.ToolCallID)
@@ -302,7 +324,7 @@ func (m *tuiModel) apply(e contract.Event) {
 	case *contract.MessageEnd:
 		switch msg := e.Message.(type) {
 		case *contract.UserMessage:
-			m.lines = append(m.lines, tuiUserStyle.Render("User: ")+msg.Content.Text())
+			m.appendUser(msg.Content.Text())
 		case *contract.AssistantMessage:
 			m.stream.Reset()
 			if text := msg.Content.Text(); text != "" {
@@ -314,11 +336,19 @@ func (m *tuiModel) apply(e contract.Event) {
 	case *contract.CompactionStart:
 		m.status = "compacting"
 	case *contract.ErrorEvent:
-		m.lines = append(m.lines, tuiErrorStyle.Render("error: "+e.Message))
+		m.appendError("error", e.Message)
 	case *contract.AgentEnd:
 		m.running = false
 		clear(m.activeTools)
-		m.status = fmt.Sprintf("%s · %d turns · %d in / %d out", e.Reason, e.Turns, e.Usage.InputTokens, e.Usage.OutputTokens)
+		switch e.Reason {
+		case contract.EndAborted:
+			m.state = stateAborted
+		case contract.EndError:
+			m.state = stateError
+		default:
+			m.state = stateReady
+		}
+		m.status = fmt.Sprintf("%s · %d turns · %s in / %s out", e.Reason, e.Turns, shortTokens(e.Usage.InputTokens), shortTokens(e.Usage.OutputTokens))
 		if len(m.pendingMsgs) > 0 && e.Reason == contract.EndCompleted {
 			next := m.pendingMsgs[0]
 			m.pendingMsgs = m.pendingMsgs[1:]
@@ -327,12 +357,50 @@ func (m *tuiModel) apply(e contract.Event) {
 	}
 }
 
+// gap separates a new block from the one before it.
+func (m *tuiModel) gap() {
+	if len(m.lines) > 0 {
+		m.lines = append(m.lines, "")
+	}
+}
+
+func (m *tuiModel) appendUser(text string) {
+	m.gap()
+	m.lines = append(m.lines, renderUser(text, m.width))
+	m.last = blockUser
+}
+
+// startAssistantBlock labels the reply the first time something of it (text or a tool call) appears.
+func (m *tuiModel) startAssistantBlock() {
+	if m.last == blockAssistant {
+		return
+	}
+	m.gap()
+	m.lines = append(m.lines, assistantLabel())
+	m.last = blockAssistant
+}
+
+func (m *tuiModel) appendError(label, msg string) {
+	m.gap()
+	m.lines = append(m.lines, renderError(label, msg))
+	m.last = blockOther
+}
+
 func (m *tuiModel) appendAssistantMarkdown(text string) {
+	m.startAssistantBlock()
+	if !m.afterLabel() {
+		m.lines = append(m.lines, "") // text after this reply's tool calls
+	}
 	base := len(m.codeBlocks) + 1
 	rendered, blocks := m.md.RenderWithBlocks(text, base)
 	m.mdLines[len(m.lines)] = mdLineEntry{raw: text, baseIndex: base}
 	m.codeBlocks = append(m.codeBlocks, blocks...)
 	m.lines = append(m.lines, rendered)
+}
+
+// afterLabel reports whether the transcript ends with the assistant label.
+func (m *tuiModel) afterLabel() bool {
+	return len(m.lines) > 0 && m.lines[len(m.lines)-1] == assistantLabel()
 }
 
 func (m *tuiModel) copyCodeBlock(index int) tea.Cmd {
@@ -370,11 +438,22 @@ func (m *tuiModel) copyCodeBlock(index int) tea.Cmd {
 func (m *tuiModel) refresh() {
 	content := strings.Join(m.lines, "\n")
 	if m.stream.Len() > 0 {
+		// Laid out as appendAssistantMarkdown will lay out the finished message.
+		var head []string
+		switch {
+		case m.last != blockAssistant:
+			if content != "" {
+				head = append(head, "")
+			}
+			head = append(head, assistantLabel())
+		case !m.afterLabel():
+			head = append(head, "")
+		}
+		rendered, _ := m.md.RenderWithBlocks(m.stream.String(), len(m.codeBlocks)+1)
 		if content != "" {
 			content += "\n"
 		}
-		rendered, _ := m.md.RenderWithBlocks(m.stream.String(), len(m.codeBlocks)+1)
-		content += rendered
+		content += strings.Join(append(head, rendered), "\n")
 	}
 	m.view.SetContent(content)
 	m.view.GotoBottom()
@@ -384,13 +463,58 @@ func (m *tuiModel) View() tea.View {
 	if m.quitting {
 		return tea.NewView("")
 	}
+	frame := tuiInputFrame.Width(max(m.width, 12))
+	var hints string
+	if m.running {
+		frame = frame.BorderForeground(colFaint)
+		hints = keyHints("enter", "steer", "esc", "abort", "^c", "quit")
+	} else {
+		hints = keyHints("enter", "send", "^y", "copy", "^c", "quit")
+	}
 	status := m.status
-	hint := "enter: send · /quit or ctrl+c: quit"
 	if m.running {
 		status = m.spin.View() + " " + status
-		hint = "enter: steer · esc: abort · ctrl+c: quit"
 	}
-	return tea.NewView(m.view.View() + "\n" + m.input.View() + "\n" + tuiStatusStyle.Render(status+" · "+hint))
+	label, color := m.pill()
+	return tea.NewView(strings.Join([]string{
+		m.header(),
+		m.view.View(),
+		frame.Render(m.input.View()),
+		statusBar(label, color, status, hints, m.width),
+	}, "\n"))
+}
+
+func (m *tuiModel) pill() (string, color.Color) {
+	switch {
+	case m.running:
+		return "WORKING", colTool
+	case m.state == stateAborted:
+		return "ABORTED", colErr
+	case m.state == stateError:
+		return "ERROR", colErr
+	}
+	return "READY", colOK
+}
+
+// header shows the brand, the model and the working directory.
+func (m *tuiModel) header() string {
+	var parts []string
+	if p := m.agent.Provider(); p != nil {
+		info := p.Info()
+		parts = append(parts, info.Provider+"/"+info.ID)
+	}
+	if m.env != nil {
+		cwd := m.env.CWD()
+		if home, err := os.UserHomeDir(); err == nil && home != "" && strings.HasPrefix(cwd, home) {
+			cwd = "~" + strings.TrimPrefix(cwd, home)
+		}
+		parts = append(parts, cwd)
+	}
+	brand := " " + tuiBrandStyle.Render("◆ larp")
+	if len(parts) == 0 {
+		return brand
+	}
+	return brand + "  " + tuiStatusStyle.Render(truncate(strings.Join(parts, " · "), m.width-lipgloss.Width(brand)-3))
 }
 
 func firstLine(s string) string {
