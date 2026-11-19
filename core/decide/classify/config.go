@@ -1,0 +1,110 @@
+package classify
+
+import (
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/TangerineGlacier/larp/core/contract"
+)
+
+// Backend types of BackendConfig.Type.
+const (
+	// TypeSystemOne is a TypeSafe System One compatible server (SystemOne).
+	TypeSystemOne = "system-one"
+	// TypeChat is a chat model prompted for JSON (Chat).
+	TypeChat = "chat"
+)
+
+// BackendConfig describes one classifier backend, as written under decide.backends in
+// settings.json. The policy file (hooks.json) names backends and holds no URLs or keys.
+//
+//	"decide": {"backends": {
+//	  "jev":   {"type": "system-one", "url": "https://api.typesafe.ai/v1/", "apiKeyEnv": "TYPESAFE_API_KEY", "model": "jev-latest"},
+//	  "local": {"type": "chat", "provider": "ollama", "model": "qwen3.5"}
+//	}}
+type BackendConfig struct {
+	// Type is "system-one" or "chat".
+	Type string `json:"type"`
+	// URL is the API root of a system-one backend.
+	URL string `json:"url,omitempty"`
+	// APIKey is the API key of a system-one backend. Prefer APIKeyEnv, which keeps the key
+	// out of the file.
+	APIKey string `json:"apiKey,omitempty"`
+	// APIKeyEnv names an environment variable that holds the API key; it is used when APIKey
+	// is empty.
+	APIKeyEnv string `json:"apiKeyEnv,omitempty"`
+	// Model is the model ID the backend is asked for.
+	Model string `json:"model"`
+	// Provider is, for a chat backend, the registered provider to open the model on; for a
+	// system-one backend it names the backend in results (default "typesafe").
+	Provider string `json:"provider,omitempty"`
+	// Images says that a system-one model takes images.
+	Images bool `json:"images,omitempty"`
+	// ImageInput is how a system-one server takes images: "assets", "images" or
+	// "state-image-urls". Empty detects it from the provider and URL.
+	ImageInput ImageInput `json:"imageInput,omitempty"`
+	// Cost prices a system-one backend's usage, in US dollars per million tokens.
+	Cost *contract.ModelPricing `json:"cost,omitempty"`
+	// Headers are extra headers for a system-one backend.
+	Headers map[string]string `json:"headers,omitempty"`
+}
+
+// Validate reports whether the configuration is complete, without opening anything.
+func (c BackendConfig) Validate() error {
+	switch c.Type {
+	case TypeSystemOne:
+		if c.URL == "" || c.Model == "" {
+			return fmt.Errorf("system-one backend needs url and model")
+		}
+		switch c.ImageInput {
+		case "", ImagesAsAssets, ImagesAsList, ImagesInState:
+		default:
+			return fmt.Errorf("unknown imageInput %q", c.ImageInput)
+		}
+	case TypeChat:
+		if c.Provider == "" || c.Model == "" {
+			return fmt.Errorf("chat backend needs provider and model")
+		}
+	case "":
+		return fmt.Errorf("backend has no type (want %q or %q)", TypeSystemOne, TypeChat)
+	default:
+		return fmt.Errorf("unknown backend type %q (want %q or %q)", c.Type, TypeSystemOne, TypeChat)
+	}
+	return nil
+}
+
+// Open builds the classifier a configuration describes. A chat backend opens its model on
+// the registered provider now, so an unknown provider is an error here. A system-one backend
+// with no key is an error here too, so a missing key shows up at start-up.
+func Open(c BackendConfig) (contract.Classifier, error) {
+	if err := c.Validate(); err != nil {
+		return nil, err
+	}
+	if c.Type == TypeChat {
+		return OpenChat(c.Provider, c.Model)
+	}
+	key := c.APIKey
+	if key == "" && c.APIKeyEnv != "" {
+		key = os.Getenv(c.APIKeyEnv)
+		if key == "" {
+			return nil, fmt.Errorf("system-one backend: environment variable %s is empty", c.APIKeyEnv)
+		}
+	}
+	if key == "" {
+		return nil, fmt.Errorf("system-one backend: no apiKey or apiKeyEnv")
+	}
+	return &SystemOne{
+		BaseURL: c.URL, APIKey: key, Model: c.Model, Provider: c.Provider, SupportsImages: c.Images,
+		ImageInput: c.ImageInput, Pricing: c.Cost, Headers: c.Headers,
+	}, nil
+}
+
+// OpenTimeout is Open followed by WithTimeout.
+func OpenTimeout(c BackendConfig, timeout time.Duration) (contract.Classifier, error) {
+	cl, err := Open(c)
+	if err != nil {
+		return nil, err
+	}
+	return WithTimeout(cl, timeout), nil
+}

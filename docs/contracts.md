@@ -393,6 +393,43 @@ the model instead and falls back to the digest; a compactor reports such a fallb
 model usage in `CompactionResult.Usage` (emitted as `usage` with `purpose: "compaction"`). The decision-model compactor
 (D0/D2) is a `Compactor` that returns richer plans; it comes after this contract.
 
+## Classifiers (decision layer)
+
+```go
+type Classifier interface {
+    Classify(ctx context.Context, req *contract.ClassifyRequest) (*contract.ClassifyResult, error)
+}
+```
+
+The decision layer (PLAN D0) asks closed questions about a state and gets probabilities back, with no generated
+text. The types are pi's classifier types (`pi/packages/ai/src/types.ts` at `ab74d4624`) with the same JSON, so a
+decision record reads the same in both.
+
+A `ClassifyRequest` (pi's `ClassifierContext`) has a `State` (a JSON object), optional `Images`, and `Questions`, a map
+from question ID to a `Question`. There are three kinds:
+
+| Question | `criteria` | Answer |
+|---|---|---|
+| `ChoiceQuestion` (`choice`) | option name to description | `ChoiceAnswer`: `choice`, `probabilities` per option, `confidence` |
+| `ScoreQuestion` (`score`) | the levels, lowest first | `ScoreAnswer`: `score` (a position on the levels from 0, may be fractional), `confidence` |
+| `BoolQuestion` (`bool`) | `BoolCriteria` (`true` and `false` descriptions) | `BoolAnswer`: `probability` of true |
+
+`Question` and `Answer` are closed unions discriminated by `type` (`QuestionType`); `Questions` and `Answers` decode
+themselves, and `UnmarshalQuestion` and `UnmarshalAnswer` decode one. `contract.Confidence(a)` gives one number in
+[0, 1] for any answer, for comparing with a policy's confidence floor: the stated confidence for choice and score, and
+`max(p, 1-p)` for bool.
+
+A backend checks its request with `ClassifyRequest.Validate` and its answers with `ClassifyRequest.CheckAnswers` (every
+question answered, with the right type and values in range). On success it returns a `ClassifyResult` (pi's
+`ClassifierResult`: `api`, `provider`, `model`, `answers`, `usage`, `stopReason`, `timestamp`) whose answers pass that
+check; every failure, including a cancelled `ctx`, is an error and a nil result. `ClassifierStopReason` keeps pi's
+`error` and `aborted` only so stored records decode.
+
+Larp's extras, all optional: `durationMs`; `uncalibrated`, set when the probabilities are a model's own stated numbers
+rather than measured ones (the chat-model fallback), so policy can apply a stricter floor; and `sources`, which names
+the `AnswerSource` (tier, API, provider, model, `uncalibrated`) for each question of a tiered classification.
+`ClassifyResult.Calibrated(question)` combines the two.
+
 ## Headless API (benchmarking)
 
 ```go
@@ -465,6 +502,10 @@ these docs).
 | `MessageEntry`, `ModelChangeEntry`, `ThinkingLevelChangeEntry`, `UsageEntry`, `CompactionEntry`, `BranchSummaryEntry`, `CustomEntry`, `CustomMessageEntry`, `ContextEditEntry`, `LabelEntry`, `SessionInfoEntry`, `BranchEntry`, `UnknownEntry` | session.go | Entry variants |
 | `ContextEditReplacement` | session.go | The content a `context_edit` puts in an entry's place |
 | `ModelRef`, `CreateOptions`, `ListFilter` | session.go | Session helpers |
+| `Classifier`, `ClassifyRequest`, `ClassifyResult`, `ClassifierStopReason` | classifier.go | The decision-layer classifier interface, its input and output (pi's classifier types) |
+| `Question`, `Questions`, `QuestionType`, `ChoiceQuestion`, `ScoreQuestion`, `BoolQuestion`, `BoolCriteria` | classifier.go | Classifier question union, self-decoding map, discriminator and variants |
+| `Answer`, `Answers`, `ChoiceAnswer`, `ScoreAnswer`, `BoolAnswer` | classifier.go | Classifier answer union, self-decoding map and variants |
+| `AnswerSource` | classifier.go | Which backend of a tiered classifier answered a question |
 | `TaskOptions`, `TaskResult` | headless.go | `headless.RunTask` input and output |
 | `RPCCommand`, `RPCReady`, `RPCResponse`, `RPCEventLine`, `RPCOutLine` | rpc.go | RPC protocol lines (pi's command and response shape; events are written bare) |
 | `AgentState` | rpc.go | Agent snapshot (`get_state`) |

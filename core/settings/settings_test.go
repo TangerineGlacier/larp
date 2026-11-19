@@ -195,3 +195,25 @@ func TestPick(t *testing.T) {
 		t.Errorf("no keys: %v", err)
 	}
 }
+
+func TestLoadDecideBackends(t *testing.T) {
+	home := writeSettings(t, `{"decide":{"backends":{
+		"jev":{"type":"system-one","url":"https://api.typesafe.ai/v1/","apiKeyEnv":"TYPESAFE_API_KEY","model":"jev-latest"},
+		"local":{"type":"chat","provider":"ollama","model":"qwen3.5"}}}}`)
+	s, err := Load(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := s.DecideBackends()
+	if len(b) != 2 || b["jev"].APIKeyEnv != "TYPESAFE_API_KEY" || b["local"].Provider != "ollama" {
+		t.Errorf("%+v", b)
+	}
+	if (Settings{}).DecideBackends() != nil {
+		t.Error("backends without settings")
+	}
+
+	_, err = Load(writeSettings(t, `{"decide":{"backends":{"broken":{"type":"system-one","model":"m"}}}}`))
+	if err == nil || !strings.Contains(err.Error(), "decide.backends.broken") || !strings.Contains(err.Error(), FileName) {
+		t.Errorf("invalid backend: %v", err)
+	}
+}

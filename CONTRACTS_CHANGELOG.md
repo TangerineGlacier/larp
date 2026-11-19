@@ -16,6 +16,20 @@ line.
 No breaking changes in the last two days of a sprint, and none after `1.0.0-rc.1` without every teammate's
 agreement. Every change under `core/contract/` needs an entry here.
 
+## 2.1.0 (unreleased; Phase 3, decision layer)
+
+Additive only. `ContractVersion` stays `2.0.0` until Phase 3 closes (CORE-122), when it moves to `2.1.0` with the
+fixtures that carry it.
+
+### Additions (no migration needed)
+
+- **Classifiers** (CORE-089): `Classifier`, `ClassifyRequest`, `ClassifyResult`, `ClassifierStopReason`; the question
+  union `Question` (`ChoiceQuestion`, `ScoreQuestion`, `BoolQuestion` with `BoolCriteria`) and answer union `Answer`
+  (`ChoiceAnswer`, `ScoreAnswer`, `BoolAnswer`), with self-decoding `Questions` and `Answers`; `UnmarshalQuestion`,
+  `UnmarshalAnswer`, `Confidence`, `ClassifyRequest.Validate`, `ClassifyRequest.CheckAnswers`,
+  `ClassifyResult.Calibrated`. JSON is pi's classifier JSON (`ai/src/types.ts` at `ab74d4624`). Larp extras:
+  `durationMs`, `uncalibrated` and `sources` (`AnswerSource`) on the result.
+
 ## 2.0.0 (pi parity; release candidate `core/v1.0.0-rc.1` once tagged)
 
 A breaking release, approved offline by the teammates (D-056): there was no deprecation window, because the message, session and RPC shapes cannot

@@ -10,11 +10,14 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/TangerineGlacier/larp/core/compaction"
 	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/decide/classify"
 )
 
 // FileName is the settings file inside the L.A.R.P. home directory.
@@ -33,6 +36,16 @@ type Settings struct {
 	DefaultThinkingLevel contract.ThinkingLevel `json:"defaultThinkingLevel,omitempty"`
 	// Compaction overrides the engine's compaction settings; unset fields keep the defaults.
 	Compaction *Compaction `json:"compaction,omitempty"`
+	// Decide configures the decision layer (a larp extra pi ignores).
+	Decide *Decide `json:"decide,omitempty"`
+}
+
+// Decide is the "decide" object of the settings file. It says what classifier backends exist
+// and how to reach them (secrets live here); the policy file (hooks.json) says how each
+// decision hook uses them, by backend name.
+type Decide struct {
+	// Backends maps a backend name to its configuration. See classify.BackendConfig.
+	Backends map[string]classify.BackendConfig `json:"backends,omitempty"`
 }
 
 // Compaction is the "compaction" object of the settings file.
@@ -67,7 +80,23 @@ func Load(home string) (Settings, error) {
 			}
 		}
 	}
+	if s.Decide != nil {
+		for _, name := range slices.Sorted(maps.Keys(s.Decide.Backends)) {
+			if err := s.Decide.Backends[name].Validate(); err != nil {
+				return Settings{}, fmt.Errorf("settings: %s: decide.backends.%s: %w", path, name, err)
+			}
+		}
+	}
 	return s, nil
+}
+
+// DecideBackends returns the classifier backends the settings define, by name. It is nil
+// when there are none.
+func (s Settings) DecideBackends() map[string]classify.BackendConfig {
+	if s.Decide == nil {
+		return nil
+	}
+	return s.Decide.Backends
 }
 
 // CompactionSettings returns the engine's compaction settings with the user's overrides applied.

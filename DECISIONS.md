@@ -638,6 +638,60 @@ spinner), `glamour/v2` (markdown), `chroma/v2` (code highlighting; already a gla
 (`ctrl+y` copies the last code block), and `charmbracelet/x/ansi` in tests. The TUI teammate keeps owning M7, now in
 this module. Tool-call approvals (Phase 3) need an approval dialog here, not only over RPC.
 
+### D-072 Classifier types follow pi's; larp's extras are optional fields **[contract]** (CORE-089, 2026-11-20)
+`contract.Classifier`, `ClassifyRequest`, `ClassifyResult` and the three question and answer types have pi's JSON
+(`ClassifierQuestion`, `ClassifierContext`, `ClassifierAnswer`, `ClassifierResult` at `ab74d4624`), so pi's fixtures
+decode and re-encode unchanged. Differences from the ticket's sketch: `Classify` takes and returns pointers, like
+`Provider.Stream`; the confidence helper is the function `contract.Confidence(a)`, because `ChoiceAnswer` needs a
+`confidence` field and Go will not allow a method of the same name; the calibration flag is `Uncalibrated`, so the
+zero value is the common, calibrated case. Every backend checks its answers with `ClassifyRequest.CheckAnswers`.
+The contract version stays 2.0.0 until Phase 3 closes (CORE-122): bumping it earlier would regenerate every fixture
+that carries it, and the additions are optional fields.
+
+### D-073 Classifier backends and the tiered classifier (CORE-090 to CORE-092, 2026-11-20)
+Backends are named in `settings.json` under `decide.backends` (`classify.BackendConfig`: type, URL, key or the name of
+an environment variable that holds it, model), because that file already holds what a user keeps private; the policy
+file refers to backends by name only (D-074). `settings` imports `decide/classify` for the shape and nothing under
+`decide/` imports `settings`, as the layering requires.
+- **System One** (`classify.SystemOne`) is pi's `typesafe-system-one` protocol, including its three image forms
+  (TypeSafe `assets` with the opt-in header, Clef's `images` list, OpenRouter's `image_url` parts). Bool questions go
+  out as the wire's `noul` type. Cloudflare's Workers AI envelope is not ported; the ticket named TypeSafe-compatible
+  servers. There are no retries inside the client: the tiered classifier moves on to the next backend, and a caller
+  that wants a retry has the error's `Retryable` flag.
+- **Chat** (`classify.Chat`) asks any registered provider for one JSON object that answers every question, retries
+  once with the problem named, then fails. Its answers are marked `Uncalibrated`. It reads leniently (prose or a code
+  fence around the object, an option in the wrong case, a missing probabilities map) and strictly about values.
+- **Errors** are `*contract.ProviderError` with bifrostx's codes; a timeout is a retryable network error. A caller's
+  cancelled context returns an error that wraps `ctx.Err()`. `classify.WithTimeout` gives any backend the per-call
+  timeout from policy.
+- **Tiered** sends only the questions below a tier's floor to the next tier. A tier that fails is skipped. When a later
+  tier fails, the best answer found so far for a question is kept with its low confidence: the policy compares
+  confidence with its own thresholds and resolves a doubtful case as "ask", so keeping the answer is no less safe than
+  failing the whole classification. The error appears only when a question gets no answer at all, as a `*TiersError`
+  that names each tier and why. The last tier's floor is ignored.
+
+### D-074 `hooks.json`: JSON, backend names only, a project can only tighten (CORE-093, 2026-11-20)
+PLAN D0 said `hooks.yaml`; the policy file is JSON like `settings.json`, which avoids a YAML dependency and a second
+syntax. It is `{"hooks": {"<hook>": {mode, tiers, floors, thresholds, timeout, actions}}}`, read from
+`$LARP_HOME/hooks.json` and `<project>/.larp/hooks.json` over built-in defaults (every hook in `shadow`; the
+permission hook's default is CORE-101's to set). Unknown keys are errors with the file and line.
+A repository must not be able to switch off checks its user turned on, so the project file may only tighten: a lower
+`mode` (off, shadow, on: `on` is a hook acting by itself), higher `floors`, lower `thresholds` (every threshold means
+"act when the probability is at least this"), a shorter `timeout`, and `actions` at least as strict (block, ask,
+allow). A project cannot change `tiers`. A threshold or action the user's policy does not set cannot be tightened
+either, because the hook's built-in level is unknown to the policy package. A looser value is ignored with a warning;
+`larp --show-policy` prints the resolved policy, the files read and the warnings.
+
+### D-075 Decisions are `custom` session entries, outcomes are separate entries (CORE-094, 2026-11-20)
+A decision is a `custom` entry with `customType: "larp.decision"` whose data is a `decisionlog.Record`: hook, whether
+it acted, the action, a one-line reason, the subject (turn, tool call, compaction entry or model-change entry), the
+classifier's whole `ClassifyResult` (backend, model, answers with probabilities, usage, which tier answered what), the
+error when the backend failed, and the latency. Pi ignores `custom` entries; the picompat test opens such a session
+with pi's own `SessionManager`. Session entries are never rewritten, so what is learned later (the tool failed, the
+user overrode an ask, the escalated turn passed) is a second entry, `larp.decision.outcome`, that names the decision's
+ID; `decisionlog.Read` joins them. The classifier's input state is not stored, because it can hold file contents and
+commands. `larp decisions <session>` exports the records as JSON lines.
+
 ## Dependencies
 
 | Module | Used in | Justification |

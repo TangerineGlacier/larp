@@ -20,9 +20,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -34,6 +36,7 @@ import (
 	"github.com/TangerineGlacier/larp/core/bifrostx"
 	"github.com/TangerineGlacier/larp/core/compaction"
 	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/decide/policy"
 	"github.com/TangerineGlacier/larp/core/execenv"
 	"github.com/TangerineGlacier/larp/core/larptest"
 	"github.com/TangerineGlacier/larp/core/prompt"
@@ -68,6 +71,7 @@ type flags struct {
 	cwd, home, resume, mock  string
 	compactor                string
 	cont, noSession, verbose bool
+	showPolicy               bool
 	maxTurns                 int
 }
 
@@ -113,8 +117,43 @@ func newRootCmd(stdin io.Reader, piped bool, stdout, stderr io.Writer, code *int
 	fl.IntVar(&f.maxTurns, "max-turns", 0, "maximum turns per message (0 = default)")
 	fl.StringVar(&f.compactor, "compactor", "digest", `context compaction: "digest" or "summary"`)
 	fl.StringVar(&f.mock, "mock", "", "replay a MockProvider script instead of a real model (testing)")
+	fl.BoolVar(&f.showPolicy, "show-policy", false, "print the decision-layer policy (hooks.json) as loaded, and exit")
 	fl.BoolVarP(&f.verbose, "verbose", "v", false, "log engine diagnostics to stderr")
+	cmd.AddCommand(newDecisionsCmd(stdout))
 	return cmd
+}
+
+// larpHome is --home, else $LARP_HOME or ~/.larp.
+func larpHome(f flags) (string, error) {
+	if f.home != "" {
+		return f.home, nil
+	}
+	return session.DefaultHome()
+}
+
+// showPolicy prints the decision-layer policy as the agent would load it: $LARP_HOME/hooks.json
+// and the working directory's .larp/hooks.json over the defaults, checked against the backends
+// in settings.json.
+func showPolicy(f flags, stdout io.Writer) error {
+	home, err := larpHome(f)
+	if err != nil {
+		return err
+	}
+	st, err := settings.Load(home)
+	if err != nil {
+		return err
+	}
+	cwd, err := filepath.Abs(f.cwd)
+	if err != nil {
+		return err
+	}
+	names := slices.Sorted(maps.Keys(st.DecideBackends()))
+	l, err := policy.Load(policy.LoadOptions{Home: home, Project: cwd, Backends: names})
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(stdout, l.Describe())
+	return err
 }
 
 func run(ctx context.Context, f flags, args []string, stdin io.Reader, piped bool, stdout, stderr io.Writer) error {
@@ -133,15 +172,16 @@ func run(ctx context.Context, f flags, args []string, stdin io.Reader, piped boo
 	case f.thinking != "" && !contract.ValidThinkingLevel(contract.ThinkingLevel(f.thinking)):
 		return fmt.Errorf("unknown --thinking level %q", f.thinking)
 	}
+	if f.showPolicy {
+		return showPolicy(f, stdout)
+	}
 	messages, err := readMessages(args, stdin, piped, f.print)
 	if err != nil {
 		return err
 	}
-	home := f.home
-	if home == "" {
-		if home, err = session.DefaultHome(); err != nil {
-			return err
-		}
+	home, err := larpHome(f)
+	if err != nil {
+		return err
 	}
 	st, err := settings.Load(home)
 	if err != nil {

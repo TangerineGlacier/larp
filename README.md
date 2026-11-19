@@ -39,6 +39,13 @@ Skills (the Agent Skills format) are found in `$LARP_HOME/skills` and `.agents/s
 to the working directory; the model sees their names and descriptions and reads a skill with `read` when it needs it,
 and `larp -p "/skill:<name> …"` sends one directly.
 
+The decision layer (Phase 3, under construction) is configured in two files. `$LARP_HOME/settings.json` names the
+classifier backends under `decide.backends` (a System One server or a chat model, with its URL and key), and
+`$LARP_HOME/hooks.json` says, per hook, its mode (`off`, `shadow`, `on`), which backends to try and the confidence
+floors; a project's `.larp/hooks.json` can only make that stricter. `larp --show-policy` prints the policy as loaded,
+and `larp decisions <session>` exports a session's decision records as JSON lines. Nothing acts on decisions yet:
+the hooks arrive in Sprints 15 and 16 (`docs/SPRINT_PLAN.md`, D-072 to D-075).
+
 The model is `--model` (`provider/id`, a bare id or part of one, with an optional `:thinking-level`), else the resumed
 session's, else `$LARP_HOME/settings.json`, else pi's default for the first provider with a key. Using the engine from
 Go takes a provider and a prompt:

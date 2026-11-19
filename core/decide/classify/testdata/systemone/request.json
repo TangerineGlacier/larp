@@ -1,0 +1,9 @@
+{
+  "model": "jev-latest",
+  "state": {"text": "The deployment succeeded, thank you."},
+  "questions": {
+    "approved": {"type": "noul", "instructions": "Does the user approve?", "criteria": {"true": "Approval", "false": "No approval"}},
+    "category": {"type": "choice", "instructions": "Classify the message", "criteria": {"success": "Successful", "failure": "Failed"}},
+    "satisfaction": {"type": "score", "instructions": "Score satisfaction", "criteria": ["low", "neutral", "high"]}
+  }
+}

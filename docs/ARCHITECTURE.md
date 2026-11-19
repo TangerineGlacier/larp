@@ -37,8 +37,11 @@ The design draws on Pi (`earendil-works/pi`, studied at commit `bd3c9b8`, and si
 - Benchmark suites and scoring. Core ships `headless.RunTask`.
 - MCP, sub-agents, OAuth and telemetry, for now. `PLAN.md` schedules them (D3, S1, L1, L2).
 
-**Not built yet, but planned for core:** the decision layer (`PLAN.md` D0 to D4). Its hooks are already in the contract:
-`PrepareRequest`, `FinishTurn`, `BeforeCompact`, `SessionEnd` and deferred tools (D-062, §3.6).
+**Being built (Phase 3):** the decision layer (`PLAN.md` D0 to D3, D-072 to D-075). Its foundation is in place:
+classifier backends and the tiered classifier (`decide/classify`), the policy file (`decide/policy`) and the decision
+log (`decide/decisionlog`). The hooks that use them are not wired yet (CORE-096). Its hooks are already in the
+contract: `PrepareRequest`, `FinishTurn`, `BeforeCompact`, `SessionEnd` and deferred tools (D-062, §3.6). Memory (D4)
+is not ticketed.
 
 ---
 
@@ -71,6 +74,10 @@ larp/
     ├── catalog/                  pi's model catalog (models.json, embedded; D-066)
     ├── bifrostx/                 real providers through Bifrost (the ONLY importer of Bifrost; D-061)
     ├── settings/                 $LARP_HOME/settings.json and provider/id:level model resolution (D-068)
+    ├── decide/                   the decision layer (PLAN D0 to D3; D-072 to D-075)
+    │   ├── classify/             classifier backends: System One, chat model, tiered; WithTimeout
+    │   ├── policy/               hooks.json: modes, backend tiers, floors, thresholds; a project can only tighten
+    │   └── decisionlog/          decision records as larp.decision session entries, and their outcomes
     ├── execenv/                  LocalEnv, path resolution, process-tree kill, FileTracker
     │   └── docker/               ExecEnv inside a container via docker exec (reference implementation)
     ├── tool/                     Registry, argument validation, truncation helpers, typed-tool helper

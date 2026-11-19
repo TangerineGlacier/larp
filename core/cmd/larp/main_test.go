@@ -14,6 +14,7 @@ import (
 
 	"github.com/TangerineGlacier/larp/core/bifrostx"
 	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/decide/decisionlog"
 	"github.com/TangerineGlacier/larp/core/session"
 )
 
@@ -243,4 +244,107 @@ func firstUser(msgs contract.Messages) string {
 		}
 	}
 	return ""
+}
+
+func TestShowPolicy(t *testing.T) {
+	home, cwd := t.TempDir(), t.TempDir()
+	r := larp(t, home, "", "--show-policy", "-C", cwd)
+	if r.err != nil || !strings.Contains(r.out, "built-in defaults") || !strings.Contains(r.out, `"permission"`) {
+		t.Fatalf("defaults: %+v", r)
+	}
+
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(home, "settings.json"), `{"decide":{"backends":{"local":{"type":"chat","provider":"ollama","model":"qwen3.5"}}}}`)
+	write(filepath.Join(home, "hooks.json"), `{"hooks":{"permission":{"mode":"on","tiers":["local"],"timeout":"2s"}}}`)
+	write(filepath.Join(cwd, ".larp", "hooks.json"), `{"hooks":{"permission":{"mode":"shadow"},"route":{"mode":"on"}}}`)
+	r = larp(t, home, "", "--show-policy", "-C", cwd)
+	if r.err != nil {
+		t.Fatalf("%+v", r)
+	}
+	for _, want := range []string{
+		filepath.Join(home, "hooks.json"), filepath.Join(cwd, ".larp", "hooks.json"),
+		`"local"`, `"timeout": "2s"`, "# warning: ", `mode "on" is looser than the user's "shadow"`,
+	} {
+		if !strings.Contains(r.out, want) {
+			t.Errorf("output lacks %q:\n%s", want, r.out)
+		}
+	}
+	// The project's shadow replaced the user's on.
+	var body strings.Builder
+	for _, line := range strings.Split(r.out, "\n") {
+		if !strings.HasPrefix(line, "#") {
+			body.WriteString(line + "\n")
+		}
+	}
+	var got struct {
+		Hooks map[string]struct{ Mode string } `json:"hooks"`
+	}
+	if err := json.Unmarshal([]byte(body.String()), &got); err != nil || got.Hooks["permission"].Mode != "shadow" || got.Hooks["route"].Mode != "shadow" {
+		t.Errorf("%+v %v", got, err)
+	}
+
+	// An unknown backend name in the policy is an error.
+	write(filepath.Join(home, "hooks.json"), `{"hooks":{"permission":{"tiers":["ghost"]}}}`)
+	if r := larp(t, home, "", "--show-policy", "-C", cwd); r.err == nil || !strings.Contains(r.err.Error(), "ghost") {
+		t.Errorf("unknown backend: %+v", r)
+	}
+	// And so is an invalid backend in settings.json.
+	write(filepath.Join(home, "settings.json"), `{"decide":{"backends":{"bad":{"type":"system-one"}}}}`)
+	if r := larp(t, home, "", "--show-policy"); r.err == nil || !strings.Contains(r.err.Error(), "decide.backends.bad") {
+		t.Errorf("invalid backend: %+v", r)
+	}
+}
+
+func TestDecisionsExport(t *testing.T) {
+	home, cwd := t.TempDir(), t.TempDir()
+	store := session.NewJSONL(home, session.Options{})
+	s, err := store.Create(context.Background(), contract.CreateOptions{CWD: cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := decisionlog.New(s)
+	id, err := log.Record(context.Background(), &decisionlog.Record{Hook: "permission", Action: "ask", Reason: "external", Subject: decisionlog.Subject{ToolCallID: "c1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := log.Outcome(context.Background(), decisionlog.Outcome{DecisionID: id, Kind: decisionlog.OutcomeUserApproved}); err != nil {
+		t.Fatal(err)
+	}
+
+	check := func(r result) {
+		t.Helper()
+		if r.err != nil {
+			t.Fatalf("%+v", r)
+		}
+		lines := strings.Split(strings.TrimSpace(r.out), "\n")
+		var got struct {
+			ID, Hook, Action string
+			Subject          struct{ ToolCallID string }
+			Outcomes         []struct{ Kind string }
+		}
+		if len(lines) != 1 || json.Unmarshal([]byte(lines[0]), &got) != nil || got.ID != id || got.Hook != "permission" ||
+			got.Subject.ToolCallID != "c1" || len(got.Outcomes) != 1 || got.Outcomes[0].Kind != "user_approved" {
+			t.Errorf("output %q", r.out)
+		}
+	}
+	check(larp(t, home, "", "decisions", s.Header().ID))
+	check(larp(t, home, "", "decisions", session.Path(s)))
+
+	for name, args := range map[string][]string{
+		"no argument":     {"decisions"},
+		"unknown session": {"decisions", "no-such-session"},
+		"missing file":    {"decisions", filepath.Join(home, "missing.jsonl")},
+	} {
+		if r := larp(t, home, "", args...); r.err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
 }

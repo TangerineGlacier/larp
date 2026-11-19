@@ -8,11 +8,15 @@ Labels: `core`, `area:decide`, `sprint-14`, `must-have`, `points:3`
 
 ## Acceptance criteria
 
-- [ ] `classify.Tiered{Tiers []contract.Classifier; Floors []float64}`; only the questions below the floor go to the next tier
-- [ ] A tier that errors is skipped; when every tier fails the error says which and why
-- [ ] The result records which tier answered each question
-- [ ] `larptest.MockClassifier`: scripted answers per question name, optional latency and errors, and a record of every request
-- [ ] Table tests for escalation, partial escalation, failure and cancellation
+- [x] `classify.Tiered{Tiers []contract.Classifier; Floors []float64}`; only the questions below the floor go to the next tier
+- [x] A tier that errors is skipped; when every tier fails the error says which and why
+- [x] The result records which tier answered each question
+- [x] `larptest.MockClassifier`: scripted answers per question name, optional latency and errors, and a record of every request
+- [x] Table tests for escalation, partial escalation, failure and cancellation
+
+## Design notes
+
+- **As built:** `classify.Tiered` (`core/decide/classify/tiered.go`): one floor fewer than tiers is fine and the last tier's answers are always kept. When a later tier fails, the best answer so far is kept with its low confidence; `*TiersError` is returned only when a question gets no answer, and names each tier and why. The result's `API` is `"tiered"`, its `Provider` and `Model` are those of the highest tier that answered, and `Sources` has every question. `larptest.MockClassifier` scripts answers with `Choice`, `Score`, `Bool` and `Answer`, and has `WithLatency`, `WithError`, `FailFirst` and `Requests`. See D-073.
 
 ## Details
 

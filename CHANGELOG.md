@@ -5,6 +5,13 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **Decision layer foundation** (Phase 3, Sprint 14, CORE-089 to CORE-094; D-072 to D-075; contract additions in
+  [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md), contract version still 2.0.0): classifier backends in
+  `core/decide/classify` (a TypeSafe System One client, a chat-model fallback that asks for JSON, and a tiered
+  classifier with confidence floors), the policy file `hooks.json` in `core/decide/policy` (user and project files, a
+  project can only tighten), and decision records as `larp.decision` session entries in `core/decide/decisionlog`.
+  `settings.json` takes `decide.backends`; `larp --show-policy` and `larp decisions <session>` are new; `larptest`
+  has `MockClassifier`. No hook uses them yet (Sprint 15), so behaviour is unchanged.
 - **Interactive TUI** (M7, first cut; D-071): `larp` without `-p` opens a Bubble Tea TUI in `core/cmd/larp` with
   streamed markdown replies (glamour), highlighted code blocks (`ctrl+y` copies the last one), tool calls with live
   output, steering while the agent runs, `esc` to abort, and a status bar with the model, turns and tokens.

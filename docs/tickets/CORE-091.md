@@ -8,11 +8,15 @@ A classifier that asks any registered chat model (through `contract.OpenProvider
 
 ## Acceptance criteria
 
-- [ ] One request per `Classify` call answers every question; the prompt states each question's criteria and the exact JSON to return
-- [ ] Answers are validated against the questions; a malformed reply is retried once, then returned as an error
-- [ ] Probabilities for choice and bool come from the model's stated values, marked `calibrated: false` in the result so policy can apply a stricter floor
-- [ ] Usage and cost are reported like any provider call
-- [ ] Tests on `MockProvider` scripts, including malformed replies
+- [x] One request per `Classify` call answers every question; the prompt states each question's criteria and the exact JSON to return
+- [x] Answers are validated against the questions; a malformed reply is retried once, then returned as an error
+- [x] Probabilities for choice and bool come from the model's stated values, marked `calibrated: false` in the result so policy can apply a stricter floor
+- [x] Usage and cost are reported like any provider call
+- [x] Tests on `MockProvider` scripts, including malformed replies
+
+## Design notes
+
+- **As built:** `classify.Chat` (`core/decide/classify/chat.go`) takes any `contract.Provider`; `classify.OpenChat(provider, model)` opens one from the registry. The flag is `Uncalibrated: true` on the result, as decided in CORE-089, not `calibrated: false`. A reply may carry prose or a code fence around the JSON object; a missing probabilities map is filled from the confidence. The retry shows the model its own reply and what was wrong with it, and both requests' usage is summed. See D-073.
 
 ## Details
 
