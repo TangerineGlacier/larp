@@ -4,8 +4,9 @@ Status: **Implemented** (Sprints 0–7, then pi parity in Sprints 8–10; releas
 Language: **Go 1.27.4+** · Terminal stack: **Charm** (charm.sh) · Contract version: `2.0.0` (pi-shaped messages, sessions and RPC; `0.1.0` was frozen at the end of Sprint 0, `1.0.0` was never tagged)
 
 L.A.R.P. is a minimal, extensible coding-agent harness, written in Go on the Charm ecosystem. This document covers
-`core/`, the engine that every other part plugs into. The TUI (Bubble Tea), the model selector/provider layer, prompt
-caching, benchmarking and the web UI are built by teammates against the contracts defined here.
+`core/`, the engine that every other part plugs into. The interactive TUI (Bubble Tea, in `core/cmd/larp`, D-071) is
+built by the TUI teammate inside this module; prompt caching, benchmarking and the web UI are built by teammates
+against the contracts defined here.
 
 The design draws on Pi (`earendil-works/pi`, studied at commit `bd3c9b8`). No Pi code is copied, and Pi is TypeScript,
 so nothing could be anyway. Deviations are recorded in `DECISIONS.md`.
@@ -31,7 +32,8 @@ so nothing could be anyway. Deviations are recorded in `DECISIONS.md`.
 **Non-goals for `core/`**
 
 - Real provider adapters (Anthropic, OpenAI, …). The model-selector teammate owns them. Core ships only `MockProvider`.
-- The TUI itself (Bubble Tea models, views, keybindings). Core ships only the `teabridge` adapter.
+- A TUI library for other programs. The engine packages ship only the `teabridge` adapter; the TUI itself is the
+  `larp` binary's interactive mode (`cmd/larp`, D-071), owned by the TUI teammate.
 - Cache-breakpoint placement. Core carries `CacheHint` through untouched.
 - Benchmark suites and scoring. Core ships `headless.RunTask`.
 - MCP, skills, sub-agents, OAuth. These can be built later as extensions.
@@ -42,7 +44,7 @@ so nothing could be anyway. Deviations are recorded in `DECISIONS.md`.
 
 ```
 larp/
-├── go.work                       Go workspace: core/ plus teammates' modules (tui/, providers/, …)
+├── go.work                       Go workspace: only ./core today; teammates' separate modules join it if any are added
 ├── .golangci.yml                 golangci-lint v2: gofumpt, revive (doc comments), depguard (layering), …
 ├── Makefile                      make check | test | cover | build (thin wrappers around go commands)
 ├── DECISIONS.md
@@ -78,7 +80,7 @@ larp/
     ├── rpc/                      JSON-lines server (stdin/stdout)
     ├── teabridge/                Bubble Tea adapter (the ONLY core package importing bubbletea)
     ├── larptest/                 MockProvider, script builders, fixture streams, AssertConsistent, goleak helpers
-    ├── cmd/larp/                 the CLI: print and JSON modes (Fang + Cobra)
+    ├── cmd/larp/                 the CLI: interactive TUI (Bubble Tea) by default, print and JSON modes with -p
     ├── cmd/larp-rpc/             RPC binary (Fang + Cobra)
     ├── examples/minimal/         engine + MockProvider; prints events with Lip Gloss (not the TUI)
     └── examples/extensions/      bashguard, cachebreak (see docs/extensions.md)
@@ -602,9 +604,9 @@ in each direction, in pi's command and response shape (events are written bare).
 `list_sessions`, `branch`, `fork`, `compact`, `set_model`, `shutdown`, and pi's session, model, queue, bash and toggle commands (the full list is in `docs/rpc.md`).
 
 **Providers for the binary**: Go has no dynamic imports. `contract.RegisterProvider(name, factory)` works like
-`database/sql` drivers. The model-selector teammate's package registers its providers in `init()`. `larp-rpc` ships
-with only `--mock script.json`. An integrator `main` (e.g. `cmd/larp` in the TUI module) blank-imports the provider
-package and calls `rpc.Serve`. `set_model` resolves through the registry.
+`database/sql` drivers. `bifrostx` registers the real providers in `init()`, and `larp-rpc` and `larp` blank-import
+it (`--mock script.json` replays a script instead). Another integrator `main` blank-imports its provider package and
+calls `rpc.Serve`. `set_model` resolves through the registry.
 
 ---
 
@@ -767,7 +769,12 @@ again"*. **Writes outside CWD** are refused by default (D-012). Reads are allowe
 | gitignore matcher (chosen in CORE-032 spike) | `tool/builtin` | `.gitignore` semantics for the Go fallback walker |
 | `golang.org/x/sys` | `execenv` | Windows Job Objects |
 | `golang.org/x/text` | `internal/textedit` | NFKC normalization for edit hints |
-| `charm.land/bubbletea/v2` | `teabridge` only | The TUI integration point |
+| `charm.land/bubbletea/v2` | `teabridge`, `cmd/larp` | The TUI integration point, and the interactive TUI |
+| `charm.land/bubbles/v2` | `cmd/larp` | Viewport, text input and spinner for the TUI |
+| `charm.land/glamour/v2` | `cmd/larp` | Markdown rendering of assistant replies |
+| `github.com/alecthomas/chroma/v2` | `cmd/larp` | Syntax highlighting of code blocks (glamour already depends on it) |
+| `github.com/atotto/clipboard` | `cmd/larp` | Copying the last code block (`ctrl+y`) |
+| `github.com/charmbracelet/x/ansi` | `cmd/larp` tests | Stripping ANSI codes before asserting on rendered views |
 | `charm.land/lipgloss/v2`, `charm.land/log/v2` | `examples`, `cmd` | Styled output and logging (`log` is a `slog.Handler`; engine packages take `*slog.Logger`) |
 | `charm.land/fang/v2` (+ `spf13/cobra`) | `cmd/larp`, `cmd/larp-rpc` | The CLIs |
 | test: `github.com/google/go-cmp`, `go.uber.org/goleak` | tests | Readable diffs, goroutine leak checks |
