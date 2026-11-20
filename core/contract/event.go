@@ -19,6 +19,9 @@ const (
 	EventToolCallArgsDelta   EventType = "tool_call_args_delta"
 	EventToolCallEnd         EventType = "tool_call_end"
 	EventMessageEnd          EventType = "message_end"
+	EventDecision            EventType = "decision"
+	EventApprovalRequest     EventType = "approval_request"
+	EventApprovalResolved    EventType = "approval_resolved"
 	EventToolExecutionStart  EventType = "tool_execution_start"
 	EventToolExecutionUpdate EventType = "tool_execution_update"
 	EventToolExecutionEnd    EventType = "tool_execution_end"
@@ -158,6 +161,68 @@ type ToolCallEnd struct {
 type MessageEnd struct {
 	EventMeta
 	Message Message `json:"message"`
+}
+
+// DecisionMade reports what a decision hook (the decision layer, PLAN D0-D3) decided, so UIs
+// can show it: "routed to frontier: test failure ignored, p=0.82". A hook in shadow mode
+// decides and reports too, with Acted false; it did not act. The full record, with the
+// classifier's answers, is a larp.decision entry in the session (ID names it).
+//
+// It can arrive anywhere inside a run where a hook runs.
+type DecisionMade struct {
+	EventMeta
+	// ID is the decision record's ID in the session; it may be empty.
+	ID string `json:"id,omitempty"`
+	// Hook names the decision hook: "permission", "route", "escalate", "evict", "compact",
+	// "tools", "skills" or "errors".
+	Hook string `json:"hook"`
+	// Action is what the hook decided or, in shadow mode, would have done ("allow", "ask",
+	// "block", "escalate", "route:mid", ...).
+	Action string `json:"action"`
+	// Acted is true when the hook acted on the decision, and false in shadow mode.
+	Acted bool `json:"acted"`
+	// Reason is a one-line explanation for people.
+	Reason string `json:"reason,omitempty"`
+	// Probability is the top probability among the classifier's answers, in [0, 1]. Zero when
+	// no classifier ran.
+	Probability float64 `json:"probability,omitempty"`
+	// Error is set when the classifier failed and the hook fell back to its no-decision
+	// behaviour.
+	Error string `json:"error,omitempty"`
+}
+
+// ApprovalRequested reports that a tool call is waiting for the user's approval: a
+// BeforeToolCall hook asked and an Approver is set. It comes after the assistant message
+// that made the call and before the call's tool_execution_start, and is always followed by an
+// ApprovalResolved for the same call. UIs that answer through the Approver need not use it;
+// it is for observers, logs and UIs that mirror another client's dialog.
+type ApprovalRequested struct {
+	EventMeta
+	ToolCallID string          `json:"toolCallId"`
+	ToolName   string          `json:"toolName"`
+	Args       json.RawMessage `json:"args,omitempty"`
+	Title      string          `json:"title,omitempty"`
+	Message    string          `json:"message,omitempty"`
+	Tier       string          `json:"tier,omitempty"`
+	// Options are the choices offered (ApprovalRequest.Offers).
+	Options []ApprovalChoice `json:"options"`
+	Rule    string           `json:"rule,omitempty"`
+	// TimeoutMs is the approval timeout; zero means none.
+	TimeoutMs int64 `json:"timeoutMs,omitempty"`
+}
+
+// ApprovalResolved reports how an approval request ended. It is also sent, with no
+// approval_request before it, when the call could not be put to anyone (By "no_ui").
+type ApprovalResolved struct {
+	EventMeta
+	ToolCallID string         `json:"toolCallId"`
+	ToolName   string         `json:"toolName"`
+	Choice     ApprovalChoice `json:"choice"`
+	By         ApprovalBy     `json:"by"`
+	// Rule is the rule to add, for allow_always.
+	Rule string `json:"rule,omitempty"`
+	// Message is the note to the model that came with a denial.
+	Message string `json:"message,omitempty"`
 }
 
 // ToolExecutionStart announces that a tool call is about to execute.

@@ -8,6 +8,7 @@
     "github.com/TangerineGlacier/larp/core/cmd/larp-rpc": 85,
     "github.com/TangerineGlacier/larp/core/compaction": 90,
     "github.com/TangerineGlacier/larp/core/contract": 90,
+    "github.com/TangerineGlacier/larp/core/decide": 90,
     "github.com/TangerineGlacier/larp/core/decide/classify": 90,
     "github.com/TangerineGlacier/larp/core/decide/decisionlog": 90,
     "github.com/TangerineGlacier/larp/core/decide/policy": 90,

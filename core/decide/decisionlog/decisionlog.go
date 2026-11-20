@@ -58,6 +58,31 @@ type Record struct {
 	Error string `json:"error,omitempty"`
 	// LatencyMs is how long the decision took, classifier included.
 	LatencyMs int64 `json:"latencyMs"`
+	// Probability is the probability the decision rests on, in [0, 1], for the decision event
+	// and for plots. Zero means the hook did not say: the event then carries TopProbability of
+	// the classification.
+	Probability float64 `json:"probability,omitempty"`
+}
+
+// TopProbability is the highest probability among a classification's answers: the chosen
+// option's probability for a choice, max(p, 1-p) for a bool, and the confidence for a score.
+// It is 0 for no classification.
+func TopProbability(c *contract.ClassifyResult) float64 {
+	if c == nil {
+		return 0
+	}
+	top := 0.0
+	for _, a := range c.Answers {
+		p := 0.0
+		switch a := a.(type) {
+		case *contract.ChoiceAnswer:
+			p = a.Probabilities[a.Choice]
+		default:
+			p = contract.Confidence(a)
+		}
+		top = max(top, p)
+	}
+	return top
 }
 
 // Outcome kinds. A hook may use its own too.
@@ -97,12 +122,27 @@ type Appender interface {
 type Log struct {
 	s     Appender
 	newID func() string
+	emit  func(*contract.DecisionMade)
 
 	mu sync.Mutex // keeps a decision's entry and its outcomes in call order
 }
 
+// Option configures a Log.
+type Option func(*Log)
+
+// WithEvents makes the Log report every recorded decision to emit as a decision event
+// (contract.DecisionMade), so UIs can show it. emit is called after the record is written,
+// or after the write failed.
+func WithEvents(emit func(*contract.DecisionMade)) Option { return func(l *Log) { l.emit = emit } }
+
 // New returns a Log that writes to s.
-func New(s Appender) *Log { return &Log{s: s, newID: randomID} }
+func New(s Appender, opts ...Option) *Log {
+	l := &Log{s: s, newID: randomID}
+	for _, o := range opts {
+		o(l)
+	}
+	return l
+}
 
 func randomID() string {
 	var b [6]byte
@@ -120,7 +160,17 @@ func (l *Log) Record(ctx context.Context, rec *Record) (string, error) {
 	if r.Hook == "" {
 		return "", errors.New("decision log: record has no hook")
 	}
-	if err := l.append(ctx, CustomType, &r); err != nil {
+	err := l.append(ctx, CustomType, &r)
+	if l.emit != nil {
+		p := r.Probability
+		if p == 0 {
+			p = TopProbability(r.Classification)
+		}
+		l.emit(&contract.DecisionMade{
+			ID: r.ID, Hook: r.Hook, Action: r.Action, Acted: r.Acted, Reason: r.Reason, Probability: p, Error: r.Error,
+		})
+	}
+	if err != nil {
 		return "", err
 	}
 	return r.ID, nil

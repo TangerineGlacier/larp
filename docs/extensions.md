@@ -47,6 +47,8 @@ rpc.Serve(ctx, stdin, stdout, rpc.Options{..., Extensions: exts})
 | `Tools()` | The agent's tool registry. `Add` a tool, `Replace` one (built-ins included; it keeps its position), or `Remove` one. |
 | `CWD()`, `Env()` | The working directory and the execution backend the tools use |
 | `OnEvent(fn)` | Receive every event (see [events.md](events.md)). Returns an unsubscribe function. Keep `fn` fast: it runs on the emitting goroutine. A panic in `fn` is caught and reported once. |
+| `AppendEntry(ctx, customType, data)` | Write a `custom` entry to the session (pi's `appendEntry`); it does not take part in the context |
+| `EmitDecision(d)` | Report a decision as a `decision` event of the active run (the decision layer's hooks use it) |
 | `BeforeToolCall(hook)` | Block or rewrite tool calls |
 | `AfterToolCall(hook)` | Change tool results |
 | `TransformContext(hook)` | Rewrite the request sent to the provider |
@@ -74,6 +76,7 @@ calls run one call at a time, in the order the model made the calls.
 |---|---|
 | `BeforeDecision{}` | The call proceeds. |
 | `Block: true, Reason: "..."` | The call does not run. The model gets an `IsError` result with `Reason` (or `Blocked by extension "<name>".`). **Later hooks are not called.** |
+| `Ask: &contract.ApprovalRequest{...}` | The user is asked before the call runs (see [contracts.md](contracts.md#approvals)). Later hooks still run. If any hook blocks, the block wins and nobody is asked. Several asks for one call become one request. With no `Approver` (headless runs) the call is blocked, and the model is told that the action needs the user's approval. |
 | `ModifyArgs: json.RawMessage(...)` | The arguments are replaced. They are validated against the tool's schema again; invalid arguments block the call. Later hooks see the new arguments, and the tool runs with them. |
 
 The `tool_execution_start` event carries the final arguments. The assistant message keeps what the model sent.

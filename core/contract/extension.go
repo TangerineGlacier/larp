@@ -22,6 +22,11 @@ type BeforeDecision struct {
 	Reason string
 	// ModifyArgs, when non-nil, replaces the arguments. They are validated again.
 	ModifyArgs json.RawMessage
+	// Ask, when non-nil, asks the user before the call runs (see ApprovalRequest). A Block
+	// from any hook wins over an Ask. When several hooks ask about one call, their requests
+	// are merged into one. With no Approver the call is blocked, with a reason that tells the
+	// model the action needs the user's approval.
+	Ask *ApprovalRequest
 }
 
 // ResultOverride changes a tool result in an AfterToolCallHook. Nil fields keep the
@@ -193,7 +198,8 @@ type PromptContributor func(ctx context.Context, pc PromptContext) ([]Section, e
 // ExtensionAPI is what an extension can use and hook into.
 //
 // Hooks run in registration order. A BeforeToolCall Block stops the chain; ModifyArgs
-// results chain. AfterToolCall overrides apply in order. TransformContext hooks chain.
+// results chain; an Ask does not stop the chain, and is dropped if a later hook blocks.
+// AfterToolCall overrides apply in order. TransformContext hooks chain.
 // A hook that returns an error or panics fails safe — BeforeToolCall blocks the call,
 // AfterToolCall keeps the original result, TransformContext sends the untransformed
 // request, PrepareRequest, FinishTurn and BeforeCompact are skipped — and an ErrorEvent with
@@ -205,6 +211,13 @@ type ExtensionAPI interface {
 	Env() ExecEnv
 	// OnEvent subscribes to every event; it returns an unsubscribe function.
 	OnEvent(fn func(Event)) (unsubscribe func())
+	// AppendEntry appends a custom entry (pi's appendEntry) to the agent's session. It takes no
+	// part in the model's context, and pi ignores it. It does nothing when the agent has no
+	// session. Decision hooks write their records with it.
+	AppendEntry(ctx context.Context, customType string, data json.RawMessage) error
+	// EmitDecision reports a decision as a decision event of the run that is active. It does
+	// nothing when no run is active.
+	EmitDecision(d *DecisionMade)
 	BeforeToolCall(hook BeforeToolCallHook)
 	AfterToolCall(hook AfterToolCallHook)
 	TransformContext(hook TransformContextHook)

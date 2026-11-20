@@ -14,6 +14,8 @@ const (
 	TypeSystemOne = "system-one"
 	// TypeChat is a chat model prompted for JSON (Chat).
 	TypeChat = "chat"
+	// TypeLlama is a running llama.cpp llama-server, read through log-probabilities (Llama).
+	TypeLlama = "llama-server"
 )
 
 // BackendConfig describes one classifier backend, as written under decide.backends in
@@ -21,20 +23,22 @@ const (
 //
 //	"decide": {"backends": {
 //	  "jev":   {"type": "system-one", "url": "https://api.typesafe.ai/v1/", "apiKeyEnv": "TYPESAFE_API_KEY", "model": "jev-latest"},
-//	  "local": {"type": "chat", "provider": "ollama", "model": "qwen3.5"}
+//	  "local": {"type": "chat", "provider": "ollama", "model": "qwen3.5"},
+//	  "device": {"type": "llama-server", "url": "http://127.0.0.1:8080"}
 //	}}
 type BackendConfig struct {
-	// Type is "system-one" or "chat".
+	// Type is "system-one", "chat" or "llama-server".
 	Type string `json:"type"`
-	// URL is the API root of a system-one backend.
+	// URL is the API root of a system-one backend, or the server root of a llama-server one.
 	URL string `json:"url,omitempty"`
-	// APIKey is the API key of a system-one backend. Prefer APIKeyEnv, which keeps the key
-	// out of the file.
+	// APIKey is the API key of a system-one backend, or the --api-key of a llama-server one
+	// (optional there). Prefer APIKeyEnv, which keeps the key out of the file.
 	APIKey string `json:"apiKey,omitempty"`
 	// APIKeyEnv names an environment variable that holds the API key; it is used when APIKey
 	// is empty.
 	APIKeyEnv string `json:"apiKeyEnv,omitempty"`
-	// Model is the model ID the backend is asked for.
+	// Model is the model ID the backend is asked for. Optional for a llama-server backend
+	// that serves one model; it selects the model in router mode.
 	Model string `json:"model"`
 	// Provider is, for a chat backend, the registered provider to open the model on; for a
 	// system-one backend it names the backend in results (default "typesafe").
@@ -66,15 +70,20 @@ func (c BackendConfig) Validate() error {
 		if c.Provider == "" || c.Model == "" {
 			return fmt.Errorf("chat backend needs provider and model")
 		}
+	case TypeLlama:
+		if c.URL == "" {
+			return fmt.Errorf("llama-server backend needs url")
+		}
 	case "":
-		return fmt.Errorf("backend has no type (want %q or %q)", TypeSystemOne, TypeChat)
+		return fmt.Errorf("backend has no type (want %q, %q or %q)", TypeSystemOne, TypeChat, TypeLlama)
 	default:
-		return fmt.Errorf("unknown backend type %q (want %q or %q)", c.Type, TypeSystemOne, TypeChat)
+		return fmt.Errorf("unknown backend type %q (want %q, %q or %q)", c.Type, TypeSystemOne, TypeChat, TypeLlama)
 	}
 	return nil
 }
 
-// Open builds the classifier a configuration describes. A chat backend opens its model on
+// Open builds the classifier a configuration describes. A llama-server backend is not
+// contacted until its first call. A chat backend opens its model on
 // the registered provider now, so an unknown provider is an error here. A system-one backend
 // with no key is an error here too, so a missing key shows up at start-up.
 func Open(c BackendConfig) (contract.Classifier, error) {
@@ -88,8 +97,11 @@ func Open(c BackendConfig) (contract.Classifier, error) {
 	if key == "" && c.APIKeyEnv != "" {
 		key = os.Getenv(c.APIKeyEnv)
 		if key == "" {
-			return nil, fmt.Errorf("system-one backend: environment variable %s is empty", c.APIKeyEnv)
+			return nil, fmt.Errorf("%s backend: environment variable %s is empty", c.Type, c.APIKeyEnv)
 		}
+	}
+	if c.Type == TypeLlama {
+		return &Llama{BaseURL: c.URL, Model: c.Model, Provider: c.Provider, APIKey: key, Headers: c.Headers}, nil
 	}
 	if key == "" {
 		return nil, fmt.Errorf("system-one backend: no apiKey or apiKeyEnv")

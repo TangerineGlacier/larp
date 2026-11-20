@@ -43,8 +43,15 @@ The decision layer (Phase 3, under construction) is configured in two files. `$L
 classifier backends under `decide.backends` (a System One server or a chat model, with its URL and key), and
 `$LARP_HOME/hooks.json` says, per hook, its mode (`off`, `shadow`, `on`), which backends to try and the confidence
 floors; a project's `.larp/hooks.json` can only make that stricter. `larp --show-policy` prints the policy as loaded,
-and `larp decisions <session>` exports a session's decision records as JSON lines. Nothing acts on decisions yet:
-the hooks arrive in Sprints 15 and 16 (`docs/SPRINT_PLAN.md`, D-072 to D-075).
+and `larp decisions <session>` exports a session's decision records as JSON lines. `larp replay <session> --policy
+hooks.json` runs the hooks in shadow mode over a recorded session, with the recorded replies as the model and the
+recorded tool results as the tools, and writes the decisions as JSON lines for `scripts/plot-decisions.py`. A backend can
+also be a running `llama-server` (`"type": "llama-server"`). Nothing acts on decisions yet: the hooks arrive in
+Sprint 16 (`docs/SPRINT_PLAN.md`, D-072 to D-079).
+
+A hook can ask the user before a tool call runs. The interactive TUI shows a dialog (allow once, allow always, deny with
+a note), `larp-rpc` sends pi's `extension_ui_request` (see `docs/rpc.md`), `larp -p --approve-tty` asks on the
+terminal, and with none of those the call is refused and the model is told it needs approval.
 
 The model is `--model` (`provider/id`, a bare id or part of one, with an optional `:thinking-level`), else the resumed
 session's, else `$LARP_HOME/settings.json`, else pi's default for the first provider with a key. Using the engine from

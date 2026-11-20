@@ -348,3 +348,43 @@ func TestDecisionsExport(t *testing.T) {
 		}
 	}
 }
+
+func TestDecisionLayerWiring(t *testing.T) {
+	cwd := t.TempDir()
+
+	// A policy file with a mistake stops the run, with the file and line.
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "hooks.json"), []byte("{\n  \"hooks\": {\n    \"permision\": {}\n  }\n}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := larp(t, home, "", "-p", "--mock", hello, "-C", cwd, "hi")
+	if r.err == nil || !strings.Contains(r.err.Error(), "hooks.json:3") || !strings.Contains(r.err.Error(), "permision") {
+		t.Errorf("bad policy: %+v", r)
+	}
+
+	// A hook that is on but has no implementation yet is reported and changes nothing.
+	home = t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "hooks.json"), []byte(`{"hooks":{"permission":{"mode":"shadow","tiers":["local"]}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "settings.json"), []byte(`{"decide":{"backends":{"local":{"type":"chat","provider":"ollama","model":"x"}}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r = larp(t, home, "", "-p", "--mode", "json", "--mock", hello, "-C", cwd, "hi")
+	if r.err != nil || r.code != 0 || !strings.Contains(r.out, `"type":"agent_end"`) {
+		t.Fatalf("run with a configured hook: %+v", r)
+	}
+	if !strings.Contains(r.errOut, "configured but not implemented") {
+		t.Errorf("no warning for the hook without an implementation:\n%s", r.errOut)
+	}
+
+	// A tier that names no backend is an error, as in --show-policy.
+	home = t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "hooks.json"), []byte(`{"hooks":{"permission":{"mode":"shadow","tiers":["nowhere"]}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r = larp(t, home, "", "-p", "--mock", hello, "-C", cwd, "hi")
+	if r.err == nil || !strings.Contains(r.err.Error(), "nowhere") {
+		t.Errorf("unknown tier: %+v", r)
+	}
+}

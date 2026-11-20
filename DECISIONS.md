@@ -692,6 +692,80 @@ user overrode an ask, the escalated turn passed) is a second entry, `larp.decisi
 ID; `decisionlog.Read` joins them. The classifier's input state is not stored, because it can hold file contents and
 commands. `larp decisions <session>` exports the records as JSON lines.
 
+### D-076 The llama-server backend reads log-probabilities and is calibrated (CORE-095, 2026-11-20)
+
+`classify.Llama` ports pi's `llama-cpp-classify`: no token is generated for the answer. Each question becomes one chat
+prompt (the model's own template, thinking off) whose answers have single-token labels: letters for a choice, `Yes`/`No`
+for a bool, digits for a score. `/completion` with `n_predict: 1` returns the log-probabilities of the likeliest next
+tokens, and the answer is the softmax over the label tokens (a label that is missing is retried with a deeper list,
+then reported). The probabilities are measured, so `Uncalibrated` stays false, unlike the chat fallback (D-073). Choice
+options are sorted by name where pi uses object order, because Go maps have none; the labels are assigned in that
+order. larp does not start `llama-server` (the URL is configured; `type: "llama-server"` in `decide.backends`), a
+missing endpoint or an unloaded model is a clear error, and images are rejected. Not ported: pi's built-in retries
+(like D-073's System One client). The tests use replies shaped like the server's (`testdata/llama`) and, since 2026-11-21,
+replies recorded from a real llama.cpp server (`testdata/llama/live`, b12110, a thinking model; the template is rendered
+with thinking off and the server's own answer matches the softmax). `LARP_LLAMA_URL` (and `LARP_LLAMA_MODEL`) enable an
+integration test, which passed against it.
+
+### D-077 An "ask" is a verdict, and a host interface answers it **[contract]** (CORE-098, 2026-11-20)
+
+`BeforeDecision` gains `Ask *ApprovalRequest`, and the host answers through `contract.Approver`
+(`agent.Options.Approver`, `Agent.SetApprover`). Pi lets an extension call `ctx.ui.confirm` inside its hook. larp does not,
+for four reasons. The engine, not each hook, must decide what an ask means when nobody can be asked: a headless run
+(`larp -p`, RPC with no client) cannot answer, and an unanswered `confirm` would hang it, so an ask with no Approver
+is a block whose reason tells the model that the action needs the user's approval (`by: no_ui`). Several hooks (a permission
+rule, auto mode, a user hook) can ask about one call, and the user should see one question: the asks are merged
+(first title, every message, the highest risk tier, only the choices all of them offer). A hook that blocks wins over any
+ask. The engine owns ordering and the clock: asks are presented one at a time in call order, calls that did not ask keep
+running, and a later call that conflicts with a waiting one waits for it; an abort answers the waiting call as aborted and
+an optional timeout denies it. And the UI is not part of the hook, so the terminal UI, the RPC server and tests can each
+supply their own Approver.
+
+The answer is `allow_once`, `allow_always` (with the rule to remember; offered only when the request names one) or `deny`
+(with a note for the model). The hook learns the outcome from `ApprovalRequest.Resolved`, which the engine calls once
+(also for `no_ui`, `timeout`, `abort` and `error`), so storing a rule or logging the outcome is the hook's job, not the
+engine's. Events: `approval_request` (only when an Approver is asked) and `approval_resolved` (`by`: `user`, `rule`,
+`timeout`, `no_ui`, plus `abort` and `error`, which the ticket did not list). An Approver that returns an error, panics, or
+answers with a choice that was not offered is a denial. The engine does not wait for an Approver that ignores its
+context. Default timeout: none in the engine (a person may take as long as they need), a finite one in RPC (CORE-099).
+
+### D-078 The decision layer is wired by `decide.Layer`, hooks are builders, shadow is enforced by the hook (CORE-096, 2026-11-20)
+
+`decide.Load` reads the policy and returns a `*decide.Layer`, an extension for `agent.Options.Extensions` and
+`rpc.Options.Extensions`; both binaries add it, so every run goes through the same wiring. The layer opens each
+classifier backend once and shares it between the agents of a connection (RPC makes one per session switch). For each
+hook whose mode is not `off` and that has a tier to ask, it calls the hook's `Builder` with `Deps`: the policy, a tiered
+classifier with the policy's timeout, a `decisionlog.Log` that writes `larp.decision` entries and reports each decision as
+a `decision` event, and a logger. No hook implementation exists yet (each arrives with its own ticket and adds a line to
+`decide`'s table); a hook that is configured without one is reported once and skipped.
+
+Three choices. (1) **Shadow is the hook's duty, `Deps.Policy.Acts()` its signal.** The verdict types differ per hook
+(`BeforeDecision`, `TurnDecision`, a changed `RequestState`), so the layer cannot null them from outside; the
+integration test (every hook in shadow behaves exactly as with no hooks) is what keeps each hook honest, and every
+hook ticket must pass it. (2) **A backend that is down never fails a run.** A backend that cannot be opened (no key, an
+unknown name) is kept as a classifier that fails every call, so the hook sees an error, records it (`Record.Error`, shown
+in the status bar) and falls back to its no-decision behaviour; only a policy file with an error stops startup. (3)
+**Two small `ExtensionAPI` additions**, `AppendEntry` (pi's `appendEntry`) and `EmitDecision`, because the hooks live in
+extensions, which cannot reach the session or the event bus otherwise. `EmitDecision` is narrower than a general
+`Emit` on purpose: an extension cannot forge `agent_end` or a tool event. Model tiers (`decide.Setup`'s fourth
+argument in the ticket) arrive with CORE-105 as a new field of `Options`; there is nothing to pass until then.
+
+### D-079 Replay runs the hooks in shadow over a recording, through the RPC server (CORE-097, 2026-11-20)
+
+`larp replay <session> --policy hooks.json` takes a session's current branch and feeds its user messages, one prompt
+each, to an in-process `rpc.Serve` over pipes, so the run goes through the same protocol a client uses. The model is a
+`MockProvider` scripted with the recorded assistant messages (their text, thinking and tool calls with the recorded call
+IDs and token usage); each tool the recording used is replaced by a stub that returns the result recorded for that call
+ID, so no model is called, no tool runs, and the session file is never written (the replay session is in memory). The
+policy comes from the given file over the defaults (`policy.LoadFile`), with every hook forced to shadow
+(`Policy.Shadowed`), so a policy that says `on` can be tried without effect. The hooks ask the real classifier backends of
+`settings.json`, which is the point: it measures a backend on real sessions. Decisions come back through `get_entries` and
+are written with `decisionlog.WriteJSONL`; `scripts/plot-decisions.py` draws the probability per hook over turns
+(matplotlib, or a text chart with `--ascii`). A replay that does not fit the recording (a missing reply, a run that ends
+in error) stops with "the replay diverged"; user messages that a hook injected (origin `extension`) are skipped, and a
+steering or follow-up message is replayed as a prompt of its own, so a session recorded with mid-run steering replays with
+its turns in another run. With no active hook, or none with a tier to ask, replay refuses to start.
+
 ## Dependencies
 
 | Module | Used in | Justification |

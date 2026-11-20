@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"sync/atomic"
 
 	"github.com/TangerineGlacier/larp/core/contract"
@@ -17,6 +19,10 @@ type Host struct {
 	CWD       string
 	Env       contract.ExecEnv
 	Subscribe func(fn func(contract.Event)) (unsubscribe func())
+	// AppendEntry appends a custom entry to the session; nil means the agent has none.
+	AppendEntry func(ctx context.Context, customType string, data json.RawMessage) error
+	// EmitDecision emits a decision event in the active run; nil drops it.
+	EmitDecision func(d *contract.DecisionMade)
 }
 
 // Failure describes a hook that returned an error or panicked. The engine reports it as an
@@ -117,6 +123,9 @@ type BeforeDecision struct {
 	// Blocked is set when a hook blocked the call or failed; Reason is for the model.
 	Blocked bool
 	Reason  string
+	// Ask is set when no hook blocked and at least one hook asked the user: the asks merged
+	// into one request (see MergeAsks). The engine puts it to the Approver.
+	Ask *contract.ApprovalRequest
 }
 
 // Validator checks modified arguments against the tool's schema.
@@ -131,6 +140,7 @@ func (r *Runner) BeforeToolCall(ctx context.Context, call contract.ToolCallInfo,
 		return out, nil
 	}
 	var failures []Failure
+	var asks []*contract.ApprovalRequest
 	for _, h := range r.before {
 		call.Args = out.Args
 		dec, err := safeBefore(ctx, h.fn, call)
@@ -152,8 +162,74 @@ func (r *Runner) BeforeToolCall(ctx context.Context, call contract.ToolCallInfo,
 			}
 			out.Args = append(json.RawMessage(nil), dec.ModifyArgs...)
 		}
+		if dec.Ask != nil {
+			asks = append(asks, dec.Ask)
+		}
 	}
+	out.Ask = MergeAsks(asks)
 	return out, failures
+}
+
+// tierRank orders the conventional risk tiers; other tiers rank below them.
+func tierRank(tier string) int {
+	switch tier {
+	case "low":
+		return 1
+	case "medium":
+		return 2
+	case "high":
+		return 3
+	}
+	return 0
+}
+
+// MergeAsks combines the approval requests several hooks made for one call into a single
+// request: the first title, every distinct message (one per line), the highest risk tier,
+// the choices every request offers, the first rule, and a Resolved that calls each request's
+// own. It returns nil for no requests and the request itself for one.
+func MergeAsks(asks []*contract.ApprovalRequest) *contract.ApprovalRequest {
+	switch len(asks) {
+	case 0:
+		return nil
+	case 1:
+		return asks[0]
+	}
+	out := &contract.ApprovalRequest{}
+	var messages []string
+	offers := asks[0].Offers()
+	for _, a := range asks {
+		if out.Title == "" {
+			out.Title = a.Title
+		}
+		if a.Message != "" && !slices.Contains(messages, a.Message) {
+			messages = append(messages, a.Message)
+		}
+		if out.Tier == "" || tierRank(a.Tier) > tierRank(out.Tier) {
+			if a.Tier != "" {
+				out.Tier = a.Tier
+			}
+		}
+		if out.Rule == "" {
+			out.Rule = a.Rule
+		}
+		offers = slices.DeleteFunc(offers, func(c contract.ApprovalChoice) bool { return !slices.Contains(a.Offers(), c) })
+	}
+	out.Message = strings.Join(messages, "\n")
+	out.Options = offers
+	out.Resolved = func(resp contract.ApprovalResponse, by contract.ApprovalBy) {
+		for _, a := range asks {
+			if a.Resolved != nil {
+				safeResolved(a.Resolved, resp, by)
+			}
+		}
+	}
+	return out
+}
+
+// safeResolved calls an ApprovalRequest.Resolved callback, ignoring a panic in it.
+func safeResolved(fn func(contract.ApprovalResponse, contract.ApprovalBy), resp contract.ApprovalResponse, by contract.ApprovalBy) {
+	defer func() { _ = recover() }()
+	fn(resp, by)
 }
 
 func safeBefore(ctx context.Context, fn contract.BeforeToolCallHook, call contract.ToolCallInfo) (dec contract.BeforeDecision, err error) {
@@ -446,6 +522,21 @@ func (a *api) OnEvent(fn func(contract.Event)) (unsubscribe func()) {
 		return func() {}
 	}
 	return a.host.Subscribe(fn)
+}
+
+// AppendEntry implements contract.ExtensionAPI.
+func (a *api) AppendEntry(ctx context.Context, customType string, data json.RawMessage) error {
+	if a.host.AppendEntry == nil {
+		return nil
+	}
+	return a.host.AppendEntry(ctx, customType, data)
+}
+
+// EmitDecision implements contract.ExtensionAPI.
+func (a *api) EmitDecision(d *contract.DecisionMade) {
+	if d != nil && a.host.EmitDecision != nil {
+		a.host.EmitDecision(d)
+	}
 }
 
 // BeforeToolCall implements contract.ExtensionAPI.

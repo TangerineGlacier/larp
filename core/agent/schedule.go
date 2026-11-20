@@ -25,6 +25,11 @@ type prepared struct {
 	conc contract.Concurrency
 	deps []chan struct{} // closed when each conflicting earlier call finishes
 	done chan struct{}
+	// ask is the approval the call waits for before it runs (nil: none). askPrev is closed when
+	// the previous ask of the turn has been answered, so asks are presented one at a time in
+	// call order; askDone is closed when this one has been.
+	ask              *contract.ApprovalRequest
+	askPrev, askDone chan struct{}
 }
 
 // executeTools runs a turn's tool calls and appends their results in call order.
@@ -37,6 +42,7 @@ type prepared struct {
 func (a *Agent) executeTools(ctx context.Context, r *Run, turn int, calls []*contract.ToolCallBlock) []*contract.ToolResultMessage {
 	results := make([]contract.ToolResult, len(calls))
 	var runnable []*prepared
+	var lastAsk chan struct{}
 	for i, c := range calls {
 		p, res, ok := a.prepare(ctx, r, turn, i, c)
 		if !ok {
@@ -49,6 +55,10 @@ func (a *Agent) executeTools(ctx context.Context, r *Run, turn int, calls []*con
 			if conflicts(earlier.conc, p.conc) {
 				p.deps = append(p.deps, earlier.done)
 			}
+		}
+		if p.ask != nil {
+			p.askPrev, p.askDone = lastAsk, make(chan struct{})
+			lastAsk = p.askDone
 		}
 		runnable = append(runnable, p)
 	}
@@ -122,7 +132,7 @@ func (a *Agent) prepare(ctx context.Context, r *Run, turn int, i int, c *contrac
 			}
 		},
 	}
-	p := &prepared{idx: i, turn: turn, call: c, tool: t, args: dec.Args, tc: tc, live: live, done: make(chan struct{})}
+	p := &prepared{idx: i, turn: turn, call: c, tool: t, args: dec.Args, tc: tc, live: live, done: make(chan struct{}), ask: dec.Ask}
 	p.conc = safeConcurrency(t, p.args, tc)
 	return p, contract.ToolResult{}, true
 }
@@ -149,6 +159,13 @@ func safeConcurrency(t contract.Tool, args json.RawMessage, tc *contract.ToolCon
 
 // runPrepared waits for the call's dependencies, then executes it through its lifecycle.
 func (a *Agent) runPrepared(ctx context.Context, r *Run, p *prepared) contract.ToolResult {
+	if p.ask != nil {
+		if res, ok := a.awaitApproval(ctx, r, p); !ok {
+			a.emit(r, &contract.ToolExecutionStart{ToolCallID: p.call.ID, ToolName: p.call.Name, Args: p.args})
+			a.emit(r, &contract.ToolExecutionEnd{ToolCallID: p.call.ID, ToolName: p.call.Name, Result: res})
+			return res
+		}
+	}
 	for _, d := range p.deps {
 		select {
 		case <-d:

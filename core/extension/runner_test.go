@@ -360,3 +360,80 @@ func TestRequestStateCloneIsDeep(t *testing.T) {
 		t.Error("the clone shares state with the original")
 	}
 }
+
+func TestBeforeToolCallAsksMergeAndBlockWins(t *testing.T) {
+	ask := func(title, tier string) contract.BeforeToolCallHook {
+		return func(context.Context, contract.ToolCallInfo) (contract.BeforeDecision, error) {
+			return contract.BeforeDecision{Ask: &contract.ApprovalRequest{Title: title, Message: title + " msg", Tier: tier}}, nil
+		}
+	}
+	noValidate := func(json.RawMessage) error { return nil }
+
+	// An ask does not stop the chain: later hooks still run and may change the arguments.
+	r := runner(t, func(api contract.ExtensionAPI) {
+		api.BeforeToolCall(ask("one", "low"))
+		api.BeforeToolCall(func(context.Context, contract.ToolCallInfo) (contract.BeforeDecision, error) {
+			return contract.BeforeDecision{ModifyArgs: json.RawMessage(`{"n":2}`)}, nil
+		})
+		api.BeforeToolCall(ask("two", "high"))
+	})
+	dec, failures := r.BeforeToolCall(context.Background(), contract.ToolCallInfo{Args: json.RawMessage(`{"n":1}`)}, noValidate)
+	if dec.Blocked || len(failures) != 0 || dec.Ask == nil || string(dec.Args) != `{"n":2}` {
+		t.Fatalf("dec %+v %v", dec, failures)
+	}
+	if dec.Ask.Title != "one" || dec.Ask.Message != "one msg\ntwo msg" || dec.Ask.Tier != "high" {
+		t.Errorf("merged ask %+v", dec.Ask)
+	}
+
+	// A later block drops the ask, and so does a failing hook.
+	for name, later := range map[string]contract.BeforeToolCallHook{
+		"block": func(context.Context, contract.ToolCallInfo) (contract.BeforeDecision, error) {
+			return contract.BeforeDecision{Block: true, Reason: "no"}, nil
+		},
+		"failure": func(context.Context, contract.ToolCallInfo) (contract.BeforeDecision, error) {
+			return contract.BeforeDecision{}, errors.New("db down")
+		},
+	} {
+		r := runner(t, func(api contract.ExtensionAPI) { api.BeforeToolCall(ask("one", "")); api.BeforeToolCall(later) })
+		dec, _ := r.BeforeToolCall(context.Background(), contract.ToolCallInfo{Args: json.RawMessage(`{}`)}, noValidate)
+		if !dec.Blocked || dec.Ask != nil {
+			t.Errorf("%s: %+v", name, dec)
+		}
+	}
+}
+
+func TestMergeAsks(t *testing.T) {
+	if MergeAsks(nil) != nil {
+		t.Error("no asks must merge to nil")
+	}
+	one := &contract.ApprovalRequest{Title: "x"}
+	if MergeAsks([]*contract.ApprovalRequest{one}) != one {
+		t.Error("one ask must merge to itself")
+	}
+	// Unknown tiers rank below the conventional ones; the first one named is kept.
+	got := MergeAsks([]*contract.ApprovalRequest{{Tier: ""}, {Tier: "custom"}, {Tier: "other"}, {Tier: "medium"}})
+	if got.Tier != "medium" {
+		t.Errorf("tier %q", got.Tier)
+	}
+	got = MergeAsks([]*contract.ApprovalRequest{{Tier: "custom"}, {Tier: "other"}})
+	if got.Tier != "custom" {
+		t.Errorf("tier %q", got.Tier)
+	}
+	// A callback that panics does not stop the others.
+	var called []string
+	got = MergeAsks([]*contract.ApprovalRequest{
+		{Resolved: func(contract.ApprovalResponse, contract.ApprovalBy) { panic("boom") }},
+		{Resolved: func(r contract.ApprovalResponse, by contract.ApprovalBy) {
+			called = append(called, string(r.Choice)+"/"+string(by))
+		}},
+	})
+	got.Resolved(contract.ApprovalResponse{Choice: contract.Deny}, contract.ByTimeout)
+	if strings.Join(called, ",") != "deny/timeout" {
+		t.Errorf("called %v", called)
+	}
+	// Equal messages are not repeated.
+	got = MergeAsks([]*contract.ApprovalRequest{{Message: "same"}, {Message: "same"}})
+	if got.Message != "same" {
+		t.Errorf("message %q", got.Message)
+	}
+}

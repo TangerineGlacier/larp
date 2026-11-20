@@ -36,6 +36,7 @@ import (
 	"github.com/TangerineGlacier/larp/core/bifrostx"
 	"github.com/TangerineGlacier/larp/core/compaction"
 	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/decide"
 	"github.com/TangerineGlacier/larp/core/decide/policy"
 	"github.com/TangerineGlacier/larp/core/execenv"
 	"github.com/TangerineGlacier/larp/core/larptest"
@@ -72,6 +73,7 @@ type flags struct {
 	compactor                string
 	cont, noSession, verbose bool
 	showPolicy               bool
+	approveTTY               bool
 	maxTurns                 int
 }
 
@@ -117,9 +119,11 @@ func newRootCmd(stdin io.Reader, piped bool, stdout, stderr io.Writer, code *int
 	fl.IntVar(&f.maxTurns, "max-turns", 0, "maximum turns per message (0 = default)")
 	fl.StringVar(&f.compactor, "compactor", "digest", `context compaction: "digest" or "summary"`)
 	fl.StringVar(&f.mock, "mock", "", "replay a MockProvider script instead of a real model (testing)")
+	fl.BoolVar(&f.approveTTY, "approve-tty", false, "with -p, ask on the controlling terminal before a tool call that needs approval (without it, such calls are refused)")
 	fl.BoolVar(&f.showPolicy, "show-policy", false, "print the decision-layer policy (hooks.json) as loaded, and exit")
 	fl.BoolVarP(&f.verbose, "verbose", "v", false, "log engine diagnostics to stderr")
 	cmd.AddCommand(newDecisionsCmd(stdout))
+	cmd.AddCommand(newReplayCmd(stdout, stderr))
 	return cmd
 }
 
@@ -171,6 +175,8 @@ func run(ctx context.Context, f flags, args []string, stdin io.Reader, piped boo
 		return errors.New("--no-session cannot continue or resume a session")
 	case f.thinking != "" && !contract.ValidThinkingLevel(contract.ThinkingLevel(f.thinking)):
 		return fmt.Errorf("unknown --thinking level %q", f.thinking)
+	case f.approveTTY && !f.print:
+		return errors.New("--approve-tty is for print mode (-p); the interactive terminal UI asks in its own dialog")
 	}
 	if f.showPolicy {
 		return showPolicy(f, stdout)
@@ -204,7 +210,21 @@ func run(ctx context.Context, f flags, args []string, stdin io.Reader, piped boo
 	if err != nil {
 		return err
 	}
+	layer, err := decide.Load(decide.LoadOptions{Home: home, Project: cwd, Backends: st.DecideBackends(), Logger: logger})
+	if err != nil {
+		return err
+	}
+	opts.Extensions = append(opts.Extensions, layer)
 	opts.Session = sess
+	if f.approveTTY {
+		// Print mode reads piped stdin as the message, so questions go to the terminal itself.
+		tty, err := newTTYApprover()
+		if err != nil {
+			return err
+		}
+		defer tty.Close()
+		opts.Approver = tty
+	}
 	if err := chooseModel(f, st, &opts, resumed, logger); err != nil {
 		return err
 	}

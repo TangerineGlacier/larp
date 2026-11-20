@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/TangerineGlacier/larp/core/agent"
 	"github.com/TangerineGlacier/larp/core/compaction"
@@ -51,6 +52,10 @@ type Options struct {
 	MaxTurns int
 	// Extensions are set up for every agent the server creates (one per session switch).
 	Extensions []contract.Extension
+	// ApprovalTimeout is how long a client has to answer a question about a tool call (an
+	// extension_ui_request) before the call is denied. 0 means DefaultApprovalTimeout and a
+	// negative value means no limit.
+	ApprovalTimeout time.Duration
 	// Compactor and Compaction configure context compaction (see agent.Options); nil
 	// means the digest compactor with the default settings.
 	Compactor  contract.Compactor
@@ -68,7 +73,7 @@ var capabilities = []string{
 	contract.RPCGetAvailableThinkingLevels, contract.RPCGetSessionStats, contract.RPCClone, contract.RPCGetForkMessages,
 	contract.RPCGetEntries, contract.RPCGetTree, contract.RPCGetLastAssistantText, contract.RPCSetSessionName, contract.RPCGetCommands,
 	contract.RPCClearQueue, contract.RPCSetSteeringMode, contract.RPCSetFollowUpMode, contract.RPCSetAutoCompaction, contract.RPCSetAutoRetry,
-	contract.RPCAbortRetry, contract.RPCBash, contract.RPCAbortBash,
+	contract.RPCAbortRetry, contract.RPCBash, contract.RPCAbortBash, contract.RPCCmdExtensionUIResponse,
 }
 
 // fileOpener is implemented by stores that keep sessions in files (session.JSONL).
@@ -95,6 +100,11 @@ type server struct {
 	bashSeq     int
 	bashCancels map[int]context.CancelFunc
 	bashWG      sync.WaitGroup
+
+	// uiPending holds the questions waiting for the client's extension_ui_response, by ID.
+	uiMu      sync.Mutex
+	uiSeq     int
+	uiPending map[string]chan contract.RPCExtensionUIResponse
 
 	mu    sync.Mutex // guards the fields below
 	agent *agent.Agent
@@ -176,6 +186,15 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, opts Options) error
 func (s *server) handle(line []byte) (stop bool) {
 	line = []byte(strings.TrimRight(string(line), "\r"))
 	if len(strings.TrimSpace(string(line))) == 0 {
+		return false
+	}
+	// An answer to a question is not a command: it needs no gate (the run that asked may be
+	// inside a command's wait) and gets no response line.
+	var probe struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(line, &probe) == nil && probe.Type == contract.RPCCmdExtensionUIResponse {
+		s.uiResponse(line)
 		return false
 	}
 	s.gate.Lock()
@@ -528,6 +547,7 @@ func (s *server) attach(sess contract.Session, p contract.Provider, resume bool)
 		Provider: p, Tools: reg, Env: s.env, Files: execenv.NewTracker(), CWD: s.env.CWD(),
 		System: s.opts.System, MaxTurns: s.opts.MaxTurns, Logger: s.opts.Logger, Session: sess,
 		Compactor: s.opts.Compactor, Compaction: s.opts.Compaction, Extensions: s.opts.Extensions,
+		Approver: uiApprover{s}, ApprovalTimeout: s.approvalTimeout(),
 	}
 	if opts.System == nil {
 		opts.SystemBuilder = func(ctx context.Context, pc contract.PromptContext) ([]contract.Section, error) {

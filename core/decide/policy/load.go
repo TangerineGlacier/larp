@@ -241,3 +241,39 @@ func (l *Loaded) Describe() string {
 	}
 	return sb.String()
 }
+
+// LoadFile resolves one policy file over the defaults, as the user's policy: replay takes the
+// policy to try from a file of its own. The file must exist.
+func LoadFile(path string, backends []string) (*Loaded, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("policy: %w", err)
+	}
+	p, err := Parse(path, data, backends)
+	if err != nil {
+		return nil, fmt.Errorf("policy: %w", err)
+	}
+	l := &Loaded{Policy: Defaults(), Files: []string{path}}
+	applyUser(&l.Policy, p)
+	for _, h := range sortedHooks(l.Policy.Hooks) {
+		hp := l.Policy.Hooks[h]
+		if len(hp.Floors) > len(hp.Tiers) && len(hp.Floors) > 0 {
+			return nil, fmt.Errorf("policy: hooks.%s: %d floors for %d tiers", h, len(hp.Floors), len(hp.Tiers))
+		}
+	}
+	return l, nil
+}
+
+// Shadowed returns a copy of p in which every hook that is not off is in shadow mode: it
+// decides and logs and never acts. Replay uses it to try a policy on a recorded session with no
+// effect.
+func (p Policy) Shadowed() Policy {
+	out := Policy{Hooks: make(map[Hook]HookPolicy, len(p.Hooks))}
+	for h, hp := range p.Hooks {
+		if hp.Mode == ModeOn {
+			hp.Mode = ModeShadow
+		}
+		out.Hooks[h] = hp
+	}
+	return out
+}

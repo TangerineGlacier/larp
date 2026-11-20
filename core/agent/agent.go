@@ -78,6 +78,13 @@ type Options struct {
 	// registration order and fail safe (see contract.ExtensionAPI); AfterToolCall hooks
 	// of parallel tool calls may run concurrently.
 	Extensions []contract.Extension
+	// Approver answers the questions BeforeToolCall hooks ask the user (BeforeDecision.Ask).
+	// nil means there is no one to ask, and an ask blocks the call. Agent.SetApprover sets it
+	// after New.
+	Approver contract.Approver
+	// ApprovalTimeout bounds how long one approval request waits for the Approver; when it
+	// passes the request is denied. 0 means no limit (an abort still ends the wait).
+	ApprovalTimeout time.Duration
 	// Compactor summarizes older context when it grows too large; nil means a
 	// compaction.Digest keeping Compaction.KeepRecent() tokens.
 	Compactor contract.Compactor
@@ -130,6 +137,9 @@ type Agent struct {
 	// autoRetry is the last SetAutoRetry value; nil if never set.
 	autoRetry *bool
 	endOnce   sync.Once
+
+	// approver is the current Approver (Options.Approver or SetApprover); nil means none.
+	approver atomic.Pointer[approverBox]
 
 	// modelMu guards sessionModel, the session's current model as recorded by this agent (nil until
 	// first read from the session).
@@ -210,6 +220,7 @@ func New(opts Options) (*Agent, error) {
 		pending:     map[string]bool{},
 		hiddenTools: map[string]bool{},
 	}
+	a.SetApprover(opts.Approver)
 	a.steeringMode, a.followUpMode = opts.SteeringMode, opts.FollowUpMode
 	if !a.steeringMode.Valid() {
 		a.steeringMode = contract.QueueOneAtATime
@@ -229,6 +240,7 @@ func New(opts Options) (*Agent, error) {
 	a.bus = event.New(event.WithClock(a.clock), event.WithSeqStart(opts.SeqStart))
 	runner, err := extension.Setup(opts.Extensions, extension.Host{
 		Tools: opts.Tools, CWD: opts.CWD, Env: opts.Env, Subscribe: a.bus.Subscribe,
+		AppendEntry: a.appendCustomEntry, EmitDecision: a.emitDecision,
 	})
 	if err != nil {
 		a.bus.Close()

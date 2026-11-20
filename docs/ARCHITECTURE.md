@@ -39,7 +39,7 @@ The design draws on Pi (`earendil-works/pi`, studied at commit `bd3c9b8`, and si
 
 **Being built (Phase 3):** the decision layer (`PLAN.md` D0 to D3, D-072 to D-075). Its foundation is in place:
 classifier backends and the tiered classifier (`decide/classify`), the policy file (`decide/policy`) and the decision
-log (`decide/decisionlog`). The hooks that use them are not wired yet (CORE-096). Its hooks are already in the
+log (`decide/decisionlog`). `decide.Layer` wires them into an agent (CORE-096); the hook implementations arrive in Sprint 16. Asking the user is part of the contract (`Ask`, `Approver`, CORE-098). Its hooks are already in the
 contract: `PrepareRequest`, `FinishTurn`, `BeforeCompact`, `SessionEnd` and deferred tools (D-062, §3.6). Memory (D4)
 is not ticketed.
 
@@ -74,8 +74,8 @@ larp/
     ├── catalog/                  pi's model catalog (models.json, embedded; D-066)
     ├── bifrostx/                 real providers through Bifrost (the ONLY importer of Bifrost; D-061)
     ├── settings/                 $LARP_HOME/settings.json and provider/id:level model resolution (D-068)
-    ├── decide/                   the decision layer (PLAN D0 to D3; D-072 to D-075)
-    │   ├── classify/             classifier backends: System One, chat model, tiered; WithTimeout
+    ├── decide/                   the decision layer (PLAN D0 to D3; D-072 to D-079); decide.Layer wires the hooks (D-078)
+    │   ├── classify/             classifier backends: System One, llama-server, chat model, tiered; WithTimeout
     │   ├── policy/               hooks.json: modes, backend tiers, floors, thresholds; a project can only tighten
     │   └── decisionlog/          decision records as larp.decision session entries, and their outcomes
     ├── execenv/                  LocalEnv, path resolution, process-tree kill, FileTracker

@@ -163,7 +163,66 @@ func (c RPCCommand) ContentBlocks() (Blocks, error) {
 const (
 	RPCLineReady    = "ready"
 	RPCLineResponse = "response"
+	// RPCLineExtensionUIRequest is a question for the client (pi's extension_ui_request).
+	RPCLineExtensionUIRequest = "extension_ui_request"
 )
+
+// RPCCmdExtensionUIResponse is the type of the line a client writes to answer an
+// extension_ui_request. Unlike a command it gets no response line, as in pi.
+const RPCCmdExtensionUIResponse = "extension_ui_response"
+
+// Methods of RPCExtensionUIRequest that the server uses. Pi defines more (input, editor,
+// notify, …) for its extensions; larp's decision layer needs only these two.
+const (
+	// UIMethodSelect asks the user to pick one of Options; the answer is the chosen option.
+	UIMethodSelect = "select"
+	// UIMethodConfirm asks a yes/no question.
+	UIMethodConfirm = "confirm"
+)
+
+// RPCExtensionUIRequest asks the client's user a question (pi's RpcExtensionUIRequest, for the
+// select and confirm methods). The server writes it when a hook asks to approve a tool call
+// and the client's connection is the approver (CORE-099). The extras after Timeout are
+// larp's: they let a client draw a richer dialog, and pi clients ignore them.
+type RPCExtensionUIRequest struct {
+	Type   string `json:"type"`
+	ID     string `json:"id"`
+	Method string `json:"method"`
+	Title  string `json:"title"`
+	// Options is the list to choose from (select).
+	Options []string `json:"options,omitempty"`
+	// Message is the question's detail (confirm).
+	Message string `json:"message,omitempty"`
+	// Timeout is how long the user has to answer, in milliseconds. After it the server
+	// denies the call and ignores a late answer.
+	Timeout int64 `json:"timeout,omitempty"`
+
+	// ToolCallID, ToolName and Args identify the tool call (larp extra).
+	ToolCallID string          `json:"toolCallId,omitempty"`
+	ToolName   string          `json:"toolName,omitempty"`
+	Args       json.RawMessage `json:"args,omitempty"`
+	// Tier is the risk tier, and Rule the rule that "allow always" would add (larp extras).
+	Tier string `json:"tier,omitempty"`
+	Rule string `json:"rule,omitempty"`
+}
+
+// RPCExtensionUIResponse is a client's answer to an RPCExtensionUIRequest (pi's
+// RpcExtensionUIResponse): a Value for select, Confirmed for confirm, or Cancelled for either,
+// which counts as a denial. Message and Rule are larp extras.
+type RPCExtensionUIResponse struct {
+	Type string `json:"type"`
+	ID   string `json:"id"`
+	// Value is the chosen option, exactly as listed in the request.
+	Value *string `json:"value,omitempty"`
+	// Confirmed is the answer to a confirm request; true allows the call once.
+	Confirmed *bool `json:"confirmed,omitempty"`
+	// Cancelled dismisses the dialog.
+	Cancelled bool `json:"cancelled,omitempty"`
+	// Message is a note for the model that goes with a denial.
+	Message string `json:"message,omitempty"`
+	// Rule replaces the rule that "allow always" adds.
+	Rule string `json:"rule,omitempty"`
+}
 
 // RPCReady is the first line the server writes.
 type RPCReady struct {
@@ -209,9 +268,10 @@ func (l *RPCEventLine) UnmarshalJSON(data []byte) error {
 
 // RPCOutLine is a decoded server line; exactly one of the pointers is set.
 type RPCOutLine struct {
-	Ready    *RPCReady
-	Response *RPCResponse
-	Event    *RPCEventLine
+	Ready     *RPCReady
+	Response  *RPCResponse
+	Event     *RPCEventLine
+	UIRequest *RPCExtensionUIRequest
 }
 
 // UnmarshalRPCOutLine decodes one line written by the RPC server.
@@ -228,6 +288,9 @@ func UnmarshalRPCOutLine(data []byte) (RPCOutLine, error) {
 	case RPCLineResponse:
 		out.Response = &RPCResponse{}
 		err = json.Unmarshal(data, out.Response)
+	case RPCLineExtensionUIRequest:
+		out.UIRequest = &RPCExtensionUIRequest{}
+		err = json.Unmarshal(data, out.UIRequest)
 	default: // any other type is an engine event, written bare
 		out.Event = &RPCEventLine{}
 		err = json.Unmarshal(data, out.Event)

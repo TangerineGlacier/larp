@@ -18,8 +18,10 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"charm.land/fang/v2"
 	"charm.land/log/v2"
@@ -28,6 +30,7 @@ import (
 	"github.com/TangerineGlacier/larp/core/bifrostx" // registers the real providers
 	"github.com/TangerineGlacier/larp/core/compaction"
 	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/decide"
 	"github.com/TangerineGlacier/larp/core/larptest"
 	"github.com/TangerineGlacier/larp/core/rpc"
 	"github.com/TangerineGlacier/larp/core/session"
@@ -48,6 +51,7 @@ type flags struct {
 	compactor, record                string
 	memory, verbose                  bool
 	maxTurns                         int
+	approvalTimeout                  time.Duration
 }
 
 func newRootCmd(stdin io.Reader, stdout, stderr io.Writer) *cobra.Command {
@@ -71,6 +75,7 @@ func newRootCmd(stdin io.Reader, stdout, stderr io.Writer) *cobra.Command {
 	fl.StringVar(&f.home, "home", "", "L.A.R.P. home for sessions (default $LARP_HOME or ~/.larp)")
 	fl.BoolVar(&f.memory, "memory", false, "keep sessions in memory instead of writing JSONL files")
 	fl.IntVar(&f.maxTurns, "max-turns", 0, "maximum turns per run (0 = default)")
+	fl.DurationVar(&f.approvalTimeout, "approval-timeout", 0, "how long the client has to answer a question about a tool call before it is denied (0 = 5m, negative = no limit)")
 	fl.StringVar(&f.record, "record", "", "record the model's streamed replies to a script file replayable with --mock")
 	fl.StringVar(&f.compactor, "compactor", "digest", `context compaction: "digest" (deterministic) or "summary" (asks the model; falls back to digest)`)
 	fl.BoolVarP(&f.verbose, "verbose", "v", false, "log engine diagnostics to stderr")
@@ -105,8 +110,17 @@ func serve(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writ
 		provider = rec
 	}
 	cs := st.CompactionSettings()
-	opts := rpc.Options{Provider: provider, CWD: f.cwd, MaxTurns: f.maxTurns, Logger: logger, Compaction: &cs, Thinking: thinking}
+	opts := rpc.Options{Provider: provider, CWD: f.cwd, MaxTurns: f.maxTurns, Logger: logger, Compaction: &cs, Thinking: thinking, ApprovalTimeout: f.approvalTimeout}
 	opts.GlobalDir = home
+	cwd, err := filepath.Abs(f.cwd)
+	if err != nil {
+		return err
+	}
+	layer, err := decide.Load(decide.LoadOptions{Home: home, Project: cwd, Backends: st.DecideBackends(), Logger: logger})
+	if err != nil {
+		return err
+	}
+	opts.Extensions = append(opts.Extensions, layer)
 	switch f.compactor {
 	case "digest":
 	case "summary":

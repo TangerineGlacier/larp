@@ -262,6 +262,7 @@ In `Setup` an extension can:
 - subscribe to events (`OnEvent`)
 - register `BeforeToolCall` (block, or modify arguments), `AfterToolCall` (override the result) and
   `TransformContext` (rewrite the provider request) hooks
+- write custom session entries (`AppendEntry`) and report decisions (`EmitDecision`, the `decision` event)
 - register the decision layer's hooks: `PrepareRequest`, `FinishTurn`, `BeforeCompact`, `SessionEnd` (see
   [extensions.md](extensions.md))
 - contribute system-prompt sections (`SystemPrompt`; names should start with `ext:`)
@@ -393,6 +394,33 @@ the model instead and falls back to the digest; a compactor reports such a fallb
 model usage in `CompactionResult.Usage` (emitted as `usage` with `purpose: "compaction"`). The decision-model compactor
 (D0/D2) is a `Compactor` that returns richer plans; it comes after this contract.
 
+## Approvals
+
+A `BeforeToolCall` hook can ask the user instead of deciding alone: it returns `BeforeDecision{Ask: &ApprovalRequest{Title,
+Message, Tier, Options, Rule, Resolved}}` (CORE-098). The host answers through an `Approver`:
+
+```go
+type Approver interface {
+    Approve(ctx context.Context, req ApprovalRequest) (ApprovalResponse, error)
+}
+```
+
+`agent.Options.Approver` sets it, and `Agent.SetApprover` sets or replaces it on a running agent (the interactive UI is built
+after the agent). `ApproverFunc` adapts a function.
+
+- **Choices.** `ApprovalChoice` is `allow_once`, `allow_always` (offered only when the request has a `Rule`; the response's
+  `Rule` is what to remember) or `deny` (with an optional `Message` for the model). `ApprovalRequest.Offers()` lists what a
+  UI should show.
+- **No approver.** A headless run has none, so the ask becomes a block whose reason tells the model that the action needs
+  the user's approval. `approval_resolved` has `by: "no_ui"`.
+- **Order.** Asks are put to the approver one at a time, in the order of the tool calls. Calls that did not ask keep
+  running, and a later call that conflicts with a waiting one (an exclusive call, or one with the same keys) waits for it.
+- **Ending.** The approver must return when `ctx` is done. The engine cancels `ctx` when the run is aborted (the call is
+  answered as aborted, `by: "abort"`) and when `Options.ApprovalTimeout` passes (a denial, `by: "timeout"`). An error, or a
+  response with an invalid choice, is a denial (`by: "error"`).
+- **Events.** `approval_request` and `approval_resolved` (see [events.md](events.md)); `ApprovalBy` names who resolved.
+- **Outcome.** `ApprovalRequest.Resolved` is called once with the answer, so the hook can store a rule or log the outcome.
+
 ## Classifiers (decision layer)
 
 ```go
@@ -485,6 +513,9 @@ these docs).
 | `ExecSpec`, `ExecOptions`, `ExecResult` | execenv.go | Running processes |
 | `Extension`, `ExtensionAPI` | extension.go | Compiled-in extensions |
 | `BeforeToolCallHook`, `BeforeDecision` | extension.go | Block or modify a tool call |
+| `ApprovalRequest`, `ApprovalResponse`, `ApprovalChoice`, `ApprovalBy` | approval.go | Ask the user before a tool call; the answer and who gave it |
+| `DecisionMade` | event.go | The `decision` event: what a decision hook decided, acted or shadow |
+| `Approver`, `ApproverFunc` | approval.go | The host interface that answers an ask |
 | `AfterToolCallHook`, `ResultOverride` | extension.go | Override a tool result |
 | `TransformContextHook`, `TurnInfo` | extension.go | Rewrite a provider request |
 | `PrepareRequestHook`, `RequestState` | extension.go | Change the model, thinking level, tools and messages of the next request |

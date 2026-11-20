@@ -1,0 +1,224 @@
+package decide
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/decide/classify"
+	"github.com/TangerineGlacier/larp/core/decide/decisionlog"
+	"github.com/TangerineGlacier/larp/core/decide/policy"
+)
+
+// Deps is what a hook's Builder gets.
+type Deps struct {
+	// Hook names the hook, and Policy is its resolved policy (mode, tiers, floors, thresholds,
+	// actions). The hook acts only when Policy.Acts() is true; in shadow mode it decides and
+	// logs and returns the zero verdict.
+	Hook   policy.Hook
+	Policy policy.HookPolicy
+	// Classifier asks the hook's questions: its tiers as a classify.Tiered, with the policy's
+	// timeout. It is never nil. Calls fail rather than panic when a backend is down.
+	Classifier contract.Classifier
+	// Log records the hook's decisions and outcomes in the session and reports each decision
+	// as a decision event.
+	Log *decisionlog.Log
+	// Logger receives diagnostics.
+	Logger *slog.Logger
+}
+
+// Builder registers one decision hook on api. It runs once per agent, for each hook whose mode
+// is not off and that has a backend to ask.
+type Builder func(api contract.ExtensionAPI, d Deps) error
+
+// builders are the hook implementations that ship with larp, keyed by hook. Each decision-layer
+// ticket adds its own (permission: CORE-102, route: CORE-107, …). A hook that is configured but
+// has no builder yet is reported once and skipped.
+var builders = map[policy.Hook]Builder{}
+
+// Options is what the binaries pass in.
+type Options struct {
+	// Policy is the resolved policy (policy.Load).
+	Policy policy.Policy
+	// Backends are the classifier backends the policy's tiers name (settings decide.backends).
+	Backends map[string]classify.BackendConfig
+	// Builders add to or replace the hook implementations that ship with larp, by hook.
+	// Tests use it, and so can a program that embeds the engine.
+	Builders map[policy.Hook]Builder
+	// OpenBackend opens a backend; nil means classify.Open. Tests use it to inject a mock.
+	OpenBackend func(classify.BackendConfig) (contract.Classifier, error)
+	// Logger receives diagnostics; nil discards them.
+	Logger *slog.Logger
+}
+
+// Layer is the decision layer for a set of agents. It opens each classifier backend once and
+// shares it between the agents it is set up on. Use it as an extension (Extension), or call
+// Setup directly.
+type Layer struct {
+	opts Options
+	log  *slog.Logger
+
+	mu     sync.Mutex
+	opened map[string]contract.Classifier // by backend name; failures are kept as failing classifiers
+	warned map[policy.Hook]bool
+}
+
+var _ contract.Extension = (*Layer)(nil)
+
+// Extension returns the decision layer as an extension for agent.Options.Extensions or
+// rpc.Options.Extensions. With no hook active it registers nothing, so it costs nothing and
+// changes nothing.
+func Extension(opts Options) *Layer {
+	l := &Layer{opts: opts, log: opts.Logger, opened: map[string]contract.Classifier{}, warned: map[policy.Hook]bool{}}
+	if l.log == nil {
+		l.log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	return l
+}
+
+// Setup is Extension(opts).Setup(api): it registers every decision hook whose mode is not off.
+func Setup(api contract.ExtensionAPI, opts Options) error { return Extension(opts).Setup(api) }
+
+// Name implements contract.Extension.
+func (*Layer) Name() string { return "decide" }
+
+// Setup implements contract.Extension: it builds each active hook, in the order of
+// policy.Hooks. A hook whose builder fails fails the setup, as any extension does.
+func (l *Layer) Setup(api contract.ExtensionAPI) error {
+	var log *decisionlog.Log
+	for _, h := range policy.Hooks {
+		hp := l.opts.Policy.Hook(h)
+		if !hp.Active() {
+			continue
+		}
+		build := builders[h]
+		if b, ok := l.opts.Builders[h]; ok {
+			build = b
+		}
+		if build == nil {
+			l.warnOnce(h)
+			continue
+		}
+		if log == nil {
+			log = decisionlog.New(appender{api}, decisionlog.WithEvents(api.EmitDecision))
+		}
+		d := Deps{Hook: h, Policy: hp, Classifier: l.classifier(hp), Log: log, Logger: l.log.With("hook", string(h))}
+		if err := build(api, d); err != nil {
+			return fmt.Errorf("decision hook %s: %w", h, err)
+		}
+	}
+	return nil
+}
+
+func (l *Layer) warnOnce(h policy.Hook) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.warned[h] {
+		l.warned[h] = true
+		l.log.Warn("decision hook is configured but not implemented yet; it does nothing", "hook", string(h))
+	}
+}
+
+// classifier builds a hook's classifier: its tiers, tried in order with the policy's floors,
+// under the policy's timeout.
+func (l *Layer) classifier(hp policy.HookPolicy) contract.Classifier {
+	tiers := make([]contract.Classifier, len(hp.Tiers))
+	for i, name := range hp.Tiers {
+		tiers[i] = l.backend(name)
+	}
+	timeout := time.Duration(hp.Timeout)
+	if timeout <= 0 {
+		timeout = policy.DefaultTimeout
+	}
+	return classify.WithTimeout(&classify.Tiered{Tiers: tiers, Floors: hp.Floors}, timeout)
+}
+
+// backend opens a named backend once. A backend that cannot be opened is kept as a classifier
+// that fails every call with the reason, so a hook sees it as a down backend, not as a startup
+// error that stops the run.
+func (l *Layer) backend(name string) contract.Classifier {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if c, ok := l.opened[name]; ok {
+		return c
+	}
+	var c contract.Classifier
+	cfg, ok := l.opts.Backends[name]
+	if !ok {
+		c = failing{fmt.Errorf("decision backend %q is not defined under decide.backends in settings.json", name)}
+	} else if opened, err := l.open(cfg); err != nil {
+		l.log.Warn("decision backend cannot be opened; its hooks fall back to no decision", "backend", name, "err", err)
+		c = failing{fmt.Errorf("decision backend %q: %w", name, err)}
+	} else {
+		c = opened
+	}
+	l.opened[name] = c
+	return c
+}
+
+func (l *Layer) open(cfg classify.BackendConfig) (contract.Classifier, error) {
+	if l.opts.OpenBackend != nil {
+		return l.opts.OpenBackend(cfg)
+	}
+	return classify.Open(cfg)
+}
+
+// failing is a classifier that cannot be reached.
+type failing struct{ err error }
+
+// Classify implements contract.Classifier.
+func (f failing) Classify(context.Context, *contract.ClassifyRequest) (*contract.ClassifyResult, error) {
+	return nil, &contract.ProviderError{Message: f.err.Error(), Code: contract.ErrInvalidRequest}
+}
+
+// appender writes a decision log's entries through ExtensionAPI.AppendEntry.
+type appender struct{ api contract.ExtensionAPI }
+
+// Append implements decisionlog.Appender.
+func (a appender) Append(ctx context.Context, e contract.SessionEntry) (contract.SessionEntry, error) {
+	c, ok := e.(*contract.CustomEntry)
+	if !ok {
+		return nil, errors.New("decide: only custom entries can be appended")
+	}
+	return e, a.api.AppendEntry(ctx, c.CustomType, c.Data)
+}
+
+// LoadOptions is what Load needs.
+type LoadOptions struct {
+	// Home is $LARP_HOME, whose hooks.json is the user's policy, and Project the working
+	// directory, whose .larp/hooks.json can only tighten it (decide/policy).
+	Home, Project string
+	// Backends are the backends defined in settings.json; their names are what the policy's
+	// tiers may use.
+	Backends map[string]classify.BackendConfig
+	// Logger receives the policy's warnings and diagnostics; nil discards them.
+	Logger *slog.Logger
+}
+
+// Load reads the policy files and returns the decision layer to pass as an extension. A policy
+// file with an error (an unknown key, a tier that names no backend) is an error; values in a
+// project file that are looser than the user's are ignored with a warning. With no policy files
+// every hook is in its default mode with no tier to ask, so the layer does nothing.
+func Load(o LoadOptions) (*Layer, error) {
+	names := make([]string, 0, len(o.Backends))
+	for n := range o.Backends {
+		names = append(names, n)
+	}
+	loaded, err := policy.Load(policy.LoadOptions{Home: o.Home, Project: o.Project, Backends: names})
+	if err != nil {
+		return nil, err
+	}
+	log := o.Logger
+	if log == nil {
+		log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	for _, w := range loaded.Warnings {
+		log.Warn(w)
+	}
+	return Extension(Options{Policy: loaded.Policy, Backends: o.Backends, Logger: log}), nil
+}

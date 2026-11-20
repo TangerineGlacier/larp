@@ -71,7 +71,12 @@ These rules are checked by `larptest.CheckEventOrder`, which runs on every strea
    own `tool_execution_end`.
 8. **`turn_end` summarizes the turn.** It carries the turn's assistant message (absent if none was produced) and the
    tool-result messages in call order.
-9. **Anywhere inside a run:** `error`, `queue_update`, `compaction_start`/`compaction_end` (always paired; a run never ends between them). A run started by `Agent.Compact` has no turns, only the compaction pair.
+9. **Approvals.** When a hook asks the user about a tool call (see [contracts.md](contracts.md#approvals)), the call's
+   `approval_request` comes after the assistant's `message_end` and before that call's `tool_execution_start`, and is
+   always followed by an `approval_resolved` for the same call before `turn_end`. A call that cannot be put to anyone (no
+   approver) gets an `approval_resolved` with `by: "no_ui"` and no request. A call that is waiting does not hold up
+   the others unless they conflict with it; asks are presented one at a time, in call order.
+10. **Anywhere inside a run:** `error`, `queue_update`, `decision` (from a hook, so inside the turn or compaction it was working on), `compaction_start`/`compaction_end` (always paired; a run never ends between them). A run started by `Agent.Compact` has no turns, only the compaction pair.
 
 ### Example: a turn with two parallel tool calls
 
@@ -481,6 +486,98 @@ Go type: `contract.UsageReport`
       "total": 0
     }
   }
+}
+```
+
+### `decision`
+
+Go type: `contract.DecisionMade`
+
+**When:** A decision hook of the decision layer ([DECISIONS.md](../DECISIONS.md) D-060 to D-077) decided something: it routed a request, escalated a turn, let a tool call through, asked about it, and so on. A hook in **shadow** mode decides and reports too, with `acted: false`; it did not act. The classifier's whole answer is a `larp.decision` entry in the session; this event is the summary for UIs ("routed to frontier: test failure ignored, p=0.82"). It can come anywhere inside a run where a hook runs, and never outside one.
+
+| Field | Meaning |
+|---|---|
+| `id` | The decision record's ID in the session (may be absent) |
+| `hook` | `permission`, `route`, `escalate`, `evict`, `compact`, `tools`, `skills` or `errors` |
+| `action` | What the hook decided or, in shadow mode, would have done: `allow`, `ask`, `block`, `route:mid`, … |
+| `acted` | `true` when the hook acted on it, `false` in shadow mode |
+| `reason` | One line for people |
+| `probability` | The top probability among the classifier's answers; absent when no classifier ran |
+| `error` | Set when the classifier failed (a backend that is down) and the hook fell back to its no-decision behaviour |
+
+```json
+{
+  "type": "decision",
+  "seq": 6,
+  "ts": 1792000000044,
+  "runId": "run_route",
+  "id": "d-1a2b3c4d5e6f",
+  "hook": "route",
+  "action": "route:frontier",
+  "acted": true,
+  "reason": "test failure ignored",
+  "probability": 0.82
+}
+```
+
+### `approval_request`
+
+Go type: `contract.ApprovalRequested`
+
+**When:** A `BeforeToolCall` hook asked the user to approve a tool call and an `Approver` is set. It comes after the assistant message that made the call and before the call's `tool_execution_start`. Hosts answer through the `Approver`, not through this event; it is for observers and logs.
+
+| Field | Meaning |
+|---|---|
+| `toolCallId`, `toolName`, `args` | The call, with the arguments it would run with |
+| `title`, `message` | What the user is asked, and why |
+| `tier` | Risk tier to show: `low`, `medium` or `high` by convention |
+| `options` | The choices offered: `allow_once`, `allow_always` (only with a `rule`), `deny` |
+| `rule` | The permission rule that "allow always" would add |
+| `timeoutMs` | How long the user has to answer; absent means no limit |
+
+```json
+{
+  "type": "approval_request",
+  "seq": 8,
+  "ts": 1792000000051,
+  "runId": "run_ask",
+  "toolCallId": "call_1",
+  "toolName": "bash",
+  "args": {"command": "rm -rf build"},
+  "title": "Run a shell command?",
+  "message": "The command deletes a directory.",
+  "tier": "high",
+  "options": ["allow_once", "allow_always", "deny"],
+  "rule": "Bash(rm -rf build)",
+  "timeoutMs": 60000
+}
+```
+
+### `approval_resolved`
+
+Go type: `contract.ApprovalResolved`
+
+**When:** An approval request ended. Always follows an `approval_request` for the same call, and is also sent alone when the call could not be put to anyone (`by: "no_ui"`). A denial of any kind blocks the call: the model gets an error result.
+
+| Field | Meaning |
+|---|---|
+| `toolCallId`, `toolName` | The call |
+| `choice` | `allow_once`, `allow_always` or `deny` |
+| `by` | `user`, `rule` (a hook resolved it from a stored rule), `timeout`, `no_ui` (no approver), `abort` (the run was aborted while waiting), `error` (the approver failed) |
+| `rule` | For `allow_always`, the rule to add |
+| `message` | For `deny`, the note that goes to the model |
+
+```json
+{
+  "type": "approval_resolved",
+  "seq": 9,
+  "ts": 1792000000093,
+  "runId": "run_ask",
+  "toolCallId": "call_1",
+  "toolName": "bash",
+  "choice": "allow_always",
+  "by": "user",
+  "rule": "Bash(rm -rf build)"
 }
 ```
 

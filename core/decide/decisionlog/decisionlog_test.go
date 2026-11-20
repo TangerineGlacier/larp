@@ -252,3 +252,78 @@ func TestConcurrentLogging(t *testing.T) {
 		}
 	}
 }
+
+func TestTopProbability(t *testing.T) {
+	if got := decisionlog.TopProbability(nil); got != 0 {
+		t.Errorf("nil classification: %v", got)
+	}
+	if got := decisionlog.TopProbability(&contract.ClassifyResult{}); got != 0 {
+		t.Errorf("no answers: %v", got)
+	}
+	choice := &contract.ChoiceAnswer{Choice: "exec", Probabilities: map[string]float64{"exec": 0.6, "read": 0.4}}
+	got := decisionlog.TopProbability(&contract.ClassifyResult{Answers: contract.Answers{"tier": choice}})
+	if got != 0.6 {
+		t.Errorf("choice: the chosen option's probability, got %v", got)
+	}
+	// The highest of several answers wins: a bool contributes max(p, 1-p), a score its confidence.
+	res := &contract.ClassifyResult{Answers: contract.Answers{
+		"tier": choice,
+		"ok":   &contract.BoolAnswer{Probability: 0.05},
+		"s":    &contract.ScoreAnswer{Score: 0.5, Confidence: 0.3},
+	}}
+	if got := decisionlog.TopProbability(res); got != 0.95 {
+		t.Errorf("top of several answers: %v", got)
+	}
+}
+
+func TestWithEventsReportsEveryDecision(t *testing.T) {
+	var got []*contract.DecisionMade
+	log := decisionlog.New(&memAppender{}, decisionlog.WithEvents(func(d *contract.DecisionMade) { got = append(got, d) }))
+
+	// Probability the hook gave is used as is; with none, the classification's top answer is.
+	if _, err := log.Record(bg, &decisionlog.Record{ID: "a", Hook: "route", Action: "route:mid", Probability: 0.4}); err != nil {
+		t.Fatal(err)
+	}
+	rec := sampleRecord()
+	rec.ID = "b"
+	if _, err := log.Record(bg, rec); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].ID != "a" || got[0].Probability != 0.4 || got[1].ID != "b" || got[1].Probability != 0.9 {
+		t.Fatalf("events: %+v", got)
+	}
+	if !got[1].Acted || got[1].Hook != "permission" || got[1].Action != "ask" || got[1].Reason == "" {
+		t.Errorf("event fields: %+v", got[1])
+	}
+
+	// A failed write is still reported to the UI, and the error still comes back.
+	got = nil
+	failing := decisionlog.New(failAppender{}, decisionlog.WithEvents(func(d *contract.DecisionMade) { got = append(got, d) }))
+	if _, err := failing.Record(bg, &decisionlog.Record{ID: "c", Hook: "route", Action: "x"}); err == nil {
+		t.Error("append failure ignored")
+	}
+	if len(got) != 1 || got[0].ID != "c" {
+		t.Errorf("event after a failed write: %+v", got)
+	}
+	// A record with no hook is refused before anything is written or reported.
+	got = nil
+	if _, err := log.Record(bg, &decisionlog.Record{}); err == nil || len(got) != 0 {
+		t.Errorf("hookless record: err=%v events=%d", err, len(got))
+	}
+}
+
+func TestRecordAssignsDistinctIDs(t *testing.T) {
+	log := decisionlog.New(&memAppender{})
+	a, err1 := log.Record(bg, &decisionlog.Record{Hook: "route"})
+	b, err2 := log.Record(bg, &decisionlog.Record{Hook: "route"})
+	if err1 != nil || err2 != nil || a == b || !strings.HasPrefix(a, "d-") || !strings.HasPrefix(b, "d-") {
+		t.Errorf("%q %q %v %v", a, b, err1, err2)
+	}
+}
+
+type memAppender struct{ entries []contract.SessionEntry }
+
+func (m *memAppender) Append(_ context.Context, e contract.SessionEntry) (contract.SessionEntry, error) {
+	m.entries = append(m.entries, e)
+	return e, nil
+}

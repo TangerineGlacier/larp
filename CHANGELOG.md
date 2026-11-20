@@ -5,6 +5,15 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **Shadow mode and the approval contract** (Phase 3, Sprint 15, CORE-095 to CORE-099; D-076 to D-079; contract
+  additions in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md)): an on-device classifier backend for `llama-server`
+  (`type: "llama-server"` in `decide.backends`; answers from the log-probabilities of single-token labels); the
+  decision layer is wired into `larp` and `larp-rpc` (`decide.Load`, `decide.Setup`) with a `decision` event, and a
+  `larp replay <session> --policy hooks.json` command (plus `scripts/plot-decisions.py`) that runs the hooks in shadow
+  over a recorded session with no model; hooks can ask the user: a new `Ask` verdict, a host `Approver`, the
+  `approval_request`/`approval_resolved` events, a dialog in the interactive TUI, pi's `extension_ui_request` over RPC
+  (`--approval-timeout`), and `larp -p --approve-tty`. Behaviour is unchanged until a hook is implemented
+  (Sprint 16): without an approver an ask blocks the call, and nothing asks yet.
 - **Decision layer foundation** (Phase 3, Sprint 14, CORE-089 to CORE-094; D-072 to D-075; contract additions in
   [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md), contract version still 2.0.0): classifier backends in
   `core/decide/classify` (a TypeSafe System One client, a chat-model fallback that asks for JSON, and a tiered

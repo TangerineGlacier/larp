@@ -1,0 +1,19 @@
+{
+  "index": 0,
+  "content": "A",
+  "tokens_evaluated": 412,
+  "tokens_predicted": 1,
+  "completion_probabilities": [
+    {
+      "id": 32,
+      "token": "A",
+      "logprob": -0.105,
+      "top_logprobs": [
+        {"id": 32, "token": "A", "logprob": -0.105},
+        {"id": 33, "token": "B", "logprob": -2.4},
+        {"id": 34, "token": "C", "logprob": -4.1},
+        {"id": 785, "token": "The", "logprob": -9.7}
+      ]
+    }
+  ]
+}

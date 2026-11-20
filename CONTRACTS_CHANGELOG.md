@@ -30,6 +30,19 @@ fixtures that carry it.
   `ClassifyResult.Calibrated`. JSON is pi's classifier JSON (`ai/src/types.ts` at `ab74d4624`). Larp extras:
   `durationMs`, `uncalibrated` and `sources` (`AnswerSource`) on the result.
 
+- **Approvals** (CORE-098): `BeforeDecision.Ask` (`ApprovalRequest`), the host interface `Approver` (`ApproverFunc`),
+  `ApprovalResponse`, `ApprovalChoice` (`allow_once`, `allow_always`, `deny`), `ApprovalBy` (`user`, `rule`, `timeout`,
+  `no_ui`, `abort`, `error`), `ApprovalRequest.Offers`; events `approval_request` (`ApprovalRequested`) and
+  `approval_resolved` (`ApprovalResolved`). Engine: `agent.Options.Approver`, `Options.ApprovalTimeout`,
+  `Agent.SetApprover`; `extension.MergeAsks`. Behaviour: an ask with no approver blocks the call; asks are presented one
+  at a time in call order while other calls keep running. Order rule 9 in `docs/events.md`; `larptest.CheckEventOrder`
+  checks it.
+
+- **Decision event and extension seams** (CORE-096): event `decision` (`DecisionMade`: `hook`, `action`, `acted`,
+  `reason`, `probability`, `error`, `id`), documented in `docs/events.md`; `ExtensionAPI.AppendEntry` (pi's `appendEntry`:
+  a custom session entry) and `ExtensionAPI.EmitDecision`. `ExtensionAPI` has one implementation, in `extension`, so
+  adding methods breaks no one.
+
 ## 2.0.0 (pi parity; release candidate `core/v1.0.0-rc.1` once tagged)
 
 A breaking release, approved offline by the teammates (D-056): there was no deprecation window, because the message, session and RPC shapes cannot

@@ -2069,6 +2069,8 @@ go run ./core/cmd/larp replay ~/.larp/sessions/<id>.jsonl --policy hooks.json > 
 
 Full ticket text is in [`tickets/`](tickets/); Phase 3 sprints do not repeat it here.
 
+**Carried over from Sprint 15:** the real-session run of [CORE-097](tickets/CORE-097.md) (at least 5 sessions, written up in the Sprint 16 review). CORE-097's points are counted in Sprint 15, so none are added here. It needs CORE-102, the first decision hook, and it comes before CORE-124 and CORE-103 (and CORE-108 in Sprint 17), which depend on it.
+
 #### Risks
 
 | Risk | Mitigation |
@@ -2716,7 +2718,7 @@ Updated at the end of each sprint: done, slipped, re-estimates, velocity.
 | 12 | 17 | | | |
 | 13 | 20 | | | |
 | 14 | 20 | | | |
-| 15 | 19 | | | |
+| 15 | 19 | 16 (CORE-095, 096, 098, 099) + CORE-097 built | CORE-097's third criterion (run on 5 real sessions), to Sprint 16 | Checked against a real llama-server. No demo on a real session: none exist yet. See the Sprint 15 review. |
 | 16 | 18 | | | |
 | 17 | 18 | | | |
 | 18 | 19 | | | |
@@ -2956,3 +2958,58 @@ teammate can pass extensions to `RunTask`.
   Coverage of `kill()` at 0% exposed one that never had.
 - **What hurt:** no remote, so no CI signal for Windows. That is the first thing to fix once the module path is
   confirmed. (The remote arrived within days, and the first Windows run found real bugs: see the Sprint 7 update.)
+
+### Sprint 15 review (2026-11-21)
+
+**Done:** 16 of 19 points. CORE-095 (5), CORE-096 (3), CORE-098 (5) and CORE-099 (3) are built, tested and
+documented. CORE-097 (3) is built, but its third acceptance criterion is carried over (below).
+- **Classifier on device (CORE-095):** `type: "llama-server"` in `decide.backends`. Checked against a real server
+  (llama.cpp b12110 serving Bonsai-27B Q1_0, a thinking model): `TestLlamaIntegration` passes, and replies recorded
+  from it (`testdata/llama/live`) are replayed by `TestLlamaLiveRecordings`, which checks the probabilities against a
+  softmax worked out from the recorded log-probabilities.
+- **Wiring (CORE-096):** `decide.Load` and `decide.Setup`, the `decision` event, and the test that every hook in shadow
+  behaves exactly as with no hooks.
+- **Shadow replay (CORE-097):** `larp replay <session> --policy hooks.json` and `scripts/plot-decisions.py`.
+- **Approvals (CORE-098, CORE-099):** the `Ask` verdict, the `Approver`, the `approval_request` and `approval_resolved`
+  events, and answers from RPC (pi's `extension_ui_request`), `larp -p --approve-tty`, teabridge and the TUI.
+- **Gates:** `make check` 0 issues, `make test` (`-race`) green, `make cover` passes at 91.0% overall (`decide` and
+  `decisionlog` 100%, `decide/classify` 95%).
+
+**Found and fixed along the way:**
+- **A coverage gate that failed.** The new `decide` and `decisionlog` code had no tests (both at 78% against a 90%
+  floor). It now has them: `Setup`, `Load`, the default backend opener, the appender, `TopProbability` and the
+  decision event.
+- **A leak the integration test only showed against a real server.** A server that keeps connections alive leaves one
+  idle in the default HTTP client's pool, and `goleak` reported it. The test now closes idle connections; the
+  classifier itself was fine.
+- **A stale `make cover`.** Go's test cache does not treat `fd` and `rg` on the `PATH` as inputs, so after installing
+  them `make cover` replayed an old 85.1% for `tool/builtin` (their tests had skipped) until run with
+  `GOFLAGS=-count=1`. If a coverage number does not move after the environment changed, bypass the cache first.
+- **Hand-made fixtures differed from real replies in one way:** real log-probability entries carry a `bytes` field.
+  It is ignored.
+
+**Changes vs. plan:**
+- Decisions D-076 to D-079; contract additions (approvals, the `decision` event) in
+  [CONTRACTS_CHANGELOG.md](../CONTRACTS_CHANGELOG.md), `ContractVersion` still `2.0.0`.
+- Two small `ExtensionAPI` additions, `AppendEntry` and `EmitDecision` (D-078): hooks live in extensions, which cannot
+  reach the session or the event bus otherwise. `EmitDecision` is narrower than a general `Emit` so an extension
+  cannot forge `agent_end` or a tool event.
+- A hook enforces shadow mode itself (`Deps.Policy.Acts()`); the shared integration test keeps each hook honest, and
+  every hook ticket must pass it.
+
+**Not done:**
+- **CORE-097, third criterion: run on at least 5 real sessions. Carried over to Sprint 16.** Two things are missing.
+  There are no recorded larp sessions (`~/.larp/sessions` holds only empty directories left by test runs), and no
+  decision hook exists yet (`decide.builders` is empty), so a replay produces no decisions. The hook arrives with
+  CORE-102. Plan: record about 5 sessions with larp against a llama-server before CORE-102 lands (Ollama also
+  counts), replay them once it has, and write the result in the Sprint 16 review. CORE-124 and CORE-103 depend on it.
+- **The tickets' definition-of-done boxes** are unticked on all five, as on the Sprint 14 tickets. They need a PR, a
+  green CI run on Linux, macOS and Windows, and commits that start with `CORE-0xx:`. The Sprint 15 work is not
+  committed yet.
+- **The demo** (`larp replay ... > decisions.jsonl`) has run only on the recorded session in the tests, not on a
+  real session, for the same reason as CORE-097.
+
+**Re-estimates:** none. Sprint 16 stays at 21 points; CORE-097's carry-over adds a run and a write-up, not new build.
+
+**Open question:** test runs create empty directories under the real `~/.larp/sessions` (53 of them, named after test
+temp directories). The cause is not investigated; a test is probably not isolating `LARP_HOME`.

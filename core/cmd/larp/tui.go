@@ -74,7 +74,11 @@ type tuiModel struct {
 	md          *markdownRenderer
 	last        block
 
+	// dialogs are the approval questions waiting for an answer; the first one is shown.
+	dialogs []*approvalDialog
+
 	width    int
+	height   int
 	status   string
 	state    tuiState
 	running  bool
@@ -118,7 +122,11 @@ func newTUIModel(ctx context.Context, a *agent.Agent, skills []prompt.Skill, env
 func runTUI(ctx context.Context, a *agent.Agent, skills []prompt.Skill, env contract.ExecEnv, initial []string) error {
 	m := newTUIModel(ctx, a, skills, env, initial)
 	defer m.sub.Close()
-	_, err := tea.NewProgram(m).Run()
+	p := tea.NewProgram(m)
+	// The agent was built before the program existed (D-071): questions from hooks come here.
+	a.SetApprover(teabridge.NewApprover(p))
+	defer a.SetApprover(nil)
+	_, err := p.Run()
 	return err
 }
 
@@ -154,9 +162,9 @@ func (m *tuiModel) Init() tea.Cmd {
 func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.width = msg.Width
+		m.width, m.height = msg.Width, msg.Height
 		m.view.SetWidth(msg.Width)
-		m.view.SetHeight(max(msg.Height-2-inputFrameHeight, 1)) // header, frame, status bar
+		m.layout()
 		m.input.SetWidth(max(msg.Width-8, 10))
 		m.md.SetWidth(max(msg.Width-4, 20))
 		for idx, entry := range m.mdLines {
@@ -190,6 +198,18 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.running = false
 		return m, nil
 
+	case teabridge.ApprovalRequestMsg:
+		m.openApproval(msg)
+		return m, nil
+
+	case teabridge.ApprovalEndedMsg:
+		why := "approval cancelled"
+		if msg.TimedOut {
+			why = "approval timed out: denied"
+		}
+		m.dropApproval(msg.ToolCallID, why)
+		return m, nil
+
 	case spinner.TickMsg:
 		if !m.running {
 			return m, nil
@@ -199,6 +219,11 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 
 	case tea.KeyPressMsg:
+		if len(m.dialogs) > 0 {
+			if cmd, handled := m.approvalKey(msg); handled {
+				return m, cmd
+			}
+		}
 		switch msg.String() {
 		case "ctrl+c":
 			m.quitting = true
@@ -331,6 +356,10 @@ func (m *tuiModel) apply(e contract.Event) {
 				m.appendAssistantMarkdown(text)
 			}
 		}
+	case *contract.DecisionMade:
+		m.showDecision(e)
+	case *contract.ApprovalResolved:
+		m.dropApproval(e.ToolCallID, "") // answered elsewhere, timed out, or aborted
 	case *contract.ProviderRetry:
 		m.status = fmt.Sprintf("retrying (%d)", e.Attempt)
 	case *contract.CompactionStart:
@@ -476,10 +505,15 @@ func (m *tuiModel) View() tea.View {
 		status = m.spin.View() + " " + status
 	}
 	label, color := m.pill()
+	bottom := frame.Render(m.input.View())
+	if len(m.dialogs) > 0 {
+		bottom = m.approvalView()
+		hints = keyHints("y", "allow", "n", "deny", "^c", "quit")
+	}
 	return tea.NewView(strings.Join([]string{
 		m.header(),
 		m.view.View(),
-		frame.Render(m.input.View()),
+		bottom,
 		statusBar(label, color, status, hints, m.width),
 	}, "\n"))
 }
