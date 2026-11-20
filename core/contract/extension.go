@@ -215,6 +215,10 @@ type ExtensionAPI interface {
 	// part in the model's context, and pi ignores it. It does nothing when the agent has no
 	// session. Decision hooks write their records with it.
 	AppendEntry(ctx context.Context, customType string, data json.RawMessage) error
+	// CustomEntries returns the data of the session's custom entries of the given type, in file
+	// order: what an extension wrote with AppendEntry, read back when a session is resumed. It
+	// returns nothing when the agent has no session.
+	CustomEntries(customType string) []json.RawMessage
 	// EmitDecision reports a decision as a decision event of the run that is active. It does
 	// nothing when no run is active.
 	EmitDecision(d *DecisionMade)

@@ -30,6 +30,12 @@ fixtures that carry it.
   `ClassifyResult.Calibrated`. JSON is pi's classifier JSON (`ai/src/types.ts` at `ab74d4624`). Larp extras:
   `durationMs`, `uncalibrated` and `sources` (`AnswerSource`) on the result.
 
+- **Permissions** (CORE-101): `ExtensionAPI.CustomEntries(customType)`, the read counterpart of `AppendEntry`: the data of
+  the session's custom entries of one type, so an extension can restore what it wrote when a session is resumed
+  (`extension.Host.CustomEntries`); the RPC command `set_permission_mode` (`RPCSetPermissionMode`, field
+  `permissionMode`: `ask`, `auto` or `off`; answers `{"mode"}`; listed in `ready.capabilities` only when the server has a
+  permission layer, `rpc.Options.Permissions`); the custom session entry type `larp.permission_grant`.
+
 - **Approvals** (CORE-098): `BeforeDecision.Ask` (`ApprovalRequest`), the host interface `Approver` (`ApproverFunc`),
   `ApprovalResponse`, `ApprovalChoice` (`allow_once`, `allow_always`, `deny`), `ApprovalBy` (`user`, `rule`, `timeout`,
   `no_ui`, `abort`, `error`), `ApprovalRequest.Offers`; events `approval_request` (`ApprovalRequested`) and

@@ -40,6 +40,7 @@ import (
 	"github.com/TangerineGlacier/larp/core/decide/policy"
 	"github.com/TangerineGlacier/larp/core/execenv"
 	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/permission"
 	"github.com/TangerineGlacier/larp/core/prompt"
 	"github.com/TangerineGlacier/larp/core/session"
 	"github.com/TangerineGlacier/larp/core/settings"
@@ -74,6 +75,7 @@ type flags struct {
 	cont, noSession, verbose bool
 	showPolicy               bool
 	approveTTY               bool
+	permissionMode           string
 	maxTurns                 int
 }
 
@@ -120,6 +122,7 @@ func newRootCmd(stdin io.Reader, piped bool, stdout, stderr io.Writer, code *int
 	fl.StringVar(&f.compactor, "compactor", "digest", `context compaction: "digest" or "summary"`)
 	fl.StringVar(&f.mock, "mock", "", "replay a MockProvider script instead of a real model (testing)")
 	fl.BoolVar(&f.approveTTY, "approve-tty", false, "with -p, ask on the controlling terminal before a tool call that needs approval (without it, such calls are refused)")
+	fl.StringVar(&f.permissionMode, "permission-mode", "", `which tool calls ask first: "ask" (all but reads, the default), "auto" (a classifier decides) or "off" (none; hard deny rules still apply). Default: permissions.mode in settings.json`)
 	fl.BoolVar(&f.showPolicy, "show-policy", false, "print the decision-layer policy (hooks.json) as loaded, and exit")
 	fl.BoolVarP(&f.verbose, "verbose", "v", false, "log engine diagnostics to stderr")
 	cmd.AddCommand(newDecisionsCmd(stdout))
@@ -214,7 +217,12 @@ func run(ctx context.Context, f flags, args []string, stdin io.Reader, piped boo
 	if err != nil {
 		return err
 	}
-	opts.Extensions = append(opts.Extensions, layer)
+	// The permission layer goes first: a call it refuses never reaches the decision hooks.
+	perms, err := permission.Load(permission.LoadOptions{Config: st.PermissionConfig(), Mode: f.permissionMode, Project: cwd, Logger: logger})
+	if err != nil {
+		return err
+	}
+	opts.Extensions = append(opts.Extensions, perms, layer)
 	opts.Session = sess
 	if f.approveTTY {
 		// Print mode reads piped stdin as the message, so questions go to the terminal itself.
@@ -328,7 +336,7 @@ func openSession(ctx context.Context, f flags, home, cwd string) (contract.Sessi
 }
 
 func agentOptions(f flags, st settings.Settings, env *execenv.Local, home string, logger *slog.Logger) (agent.Options, error) {
-	reg, err := tool.NewRegistry(builtin.All(builtin.Options{})...)
+	reg, err := tool.NewRegistry(builtin.All(builtin.Options{AllowWritesOutsideCWD: st.PermissionConfig().AllowWritesOutsideCWD})...)
 	if err != nil {
 		return agent.Options{}, err
 	}

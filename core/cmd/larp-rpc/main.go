@@ -32,9 +32,11 @@ import (
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/decide"
 	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/permission"
 	"github.com/TangerineGlacier/larp/core/rpc"
 	"github.com/TangerineGlacier/larp/core/session"
 	"github.com/TangerineGlacier/larp/core/settings"
+	"github.com/TangerineGlacier/larp/core/tool/builtin"
 )
 
 func main() {
@@ -52,6 +54,7 @@ type flags struct {
 	memory, verbose                  bool
 	maxTurns                         int
 	approvalTimeout                  time.Duration
+	permissionMode                   string
 }
 
 func newRootCmd(stdin io.Reader, stdout, stderr io.Writer) *cobra.Command {
@@ -75,6 +78,7 @@ func newRootCmd(stdin io.Reader, stdout, stderr io.Writer) *cobra.Command {
 	fl.StringVar(&f.home, "home", "", "L.A.R.P. home for sessions (default $LARP_HOME or ~/.larp)")
 	fl.BoolVar(&f.memory, "memory", false, "keep sessions in memory instead of writing JSONL files")
 	fl.IntVar(&f.maxTurns, "max-turns", 0, "maximum turns per run (0 = default)")
+	fl.StringVar(&f.permissionMode, "permission-mode", "", `which tool calls ask the client first: "ask" (all but reads, the default), "auto" (a classifier decides) or "off" (none; hard deny rules still apply). Default: permissions.mode in settings.json. Clients can change it with set_permission_mode`)
 	fl.DurationVar(&f.approvalTimeout, "approval-timeout", 0, "how long the client has to answer a question about a tool call before it is denied (0 = 5m, negative = no limit)")
 	fl.StringVar(&f.record, "record", "", "record the model's streamed replies to a script file replayable with --mock")
 	fl.StringVar(&f.compactor, "compactor", "digest", `context compaction: "digest" (deterministic) or "summary" (asks the model; falls back to digest)`)
@@ -120,7 +124,16 @@ func serve(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writ
 	if err != nil {
 		return err
 	}
-	opts.Extensions = append(opts.Extensions, layer)
+	perms, err := permission.Load(permission.LoadOptions{Config: st.PermissionConfig(), Mode: f.permissionMode, Project: cwd, Logger: logger})
+	if err != nil {
+		return err
+	}
+	// The permission layer goes first: a call it refuses never reaches the decision hooks.
+	opts.Extensions = append(opts.Extensions, perms, layer)
+	opts.Permissions = perms
+	if st.PermissionConfig().AllowWritesOutsideCWD {
+		opts.Tools = builtin.All(builtin.Options{AllowWritesOutsideCWD: true})
+	}
 	switch f.compactor {
 	case "digest":
 	case "summary":

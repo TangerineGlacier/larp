@@ -53,6 +53,16 @@ A hook can ask the user before a tool call runs. The interactive TUI shows a dia
 a note), `larp-rpc` sends pi's `extension_ui_request` (see `docs/rpc.md`), `larp -p --approve-tty` asks on the
 terminal, and with none of those the call is refused and the model is told it needs approval.
 
+Which calls ask is the permission mode (`--permission-mode ask|auto|off`, or `permissions.mode` in `settings.json`; RPC
+`set_permission_mode`). The default, `ask`, runs reads inside the working directory and read-only shell commands
+(`ls`, `git status`, `grep`, ...) without asking and asks about everything else, so **`larp -p` refuses a command that
+changes things unless you pass `--approve-tty` or `--permission-mode off`**. `permissions.allow` and `permissions.deny`
+list rules by tool and, for bash, command prefix (`"bash(go test)"`, `"edit"`, `"bash(curl)"`); "allow always" in the
+dialog adds a rule for the rest of the session. Some commands are refused in every mode, `off` included: recursive removal
+of the root, home or working directory, force pushes, `git reset --hard`, disk formatting, shutdown, and writes outside
+the working directory (`permissions.allowWritesOutsideCWD` lifts the last). A project's `.larp/settings.json` can add
+deny rules and nothing else (D-081).
+
 The model is `--model` (`provider/id`, a bare id or part of one, with an optional `:thinking-level`), else the resumed
 session's, else `$LARP_HOME/settings.json`, else pi's default for the first provider with a key. Using the engine from
 Go takes a provider and a prompt:

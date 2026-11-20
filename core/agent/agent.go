@@ -240,7 +240,7 @@ func New(opts Options) (*Agent, error) {
 	a.bus = event.New(event.WithClock(a.clock), event.WithSeqStart(opts.SeqStart))
 	runner, err := extension.Setup(opts.Extensions, extension.Host{
 		Tools: opts.Tools, CWD: opts.CWD, Env: opts.Env, Subscribe: a.bus.Subscribe,
-		AppendEntry: a.appendCustomEntry, EmitDecision: a.emitDecision,
+		AppendEntry: a.appendCustomEntry, CustomEntries: a.customEntries, EmitDecision: a.emitDecision,
 	})
 	if err != nil {
 		a.bus.Close()

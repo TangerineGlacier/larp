@@ -48,6 +48,7 @@ rpc.Serve(ctx, stdin, stdout, rpc.Options{..., Extensions: exts})
 | `CWD()`, `Env()` | The working directory and the execution backend the tools use |
 | `OnEvent(fn)` | Receive every event (see [events.md](events.md)). Returns an unsubscribe function. Keep `fn` fast: it runs on the emitting goroutine. A panic in `fn` is caught and reported once. |
 | `AppendEntry(ctx, customType, data)` | Write a `custom` entry to the session (pi's `appendEntry`); it does not take part in the context |
+| `CustomEntries(customType)` | The data of the session's `custom` entries of one type, in file order: read back what `AppendEntry` wrote when a session is resumed |
 | `EmitDecision(d)` | Report a decision as a `decision` event of the active run (the decision layer's hooks use it) |
 | `BeforeToolCall(hook)` | Block or rewrite tool calls |
 | `AfterToolCall(hook)` | Change tool results |
@@ -216,7 +217,8 @@ Both live in `core/examples/extensions/` and have tests.
 - **`bashguard`** blocks destructive shell commands (`rm -rf /`, force pushes, `git reset --hard`, `mkfs`, writes to
   raw devices, …) with a `BeforeToolCall` hook and tells the model why. It matches text, so it is a guard rail
   against mistakes, not a security boundary. Use a sandboxed `ExecEnv` for untrusted work. `Guard.Rules` replaces the
-  default rules.
+  default rules. The engine's own hard deny rules (`core/permission`, D-081) now do this job in every mode and read the
+  command through a parser instead of matching text; `bashguard` stays as an example of writing a rule of your own.
 - **`cachebreak`** marks prompt-cache breakpoints on the last section and the last tool definition of the leading system message, and
   optionally on the newest message, with a `TransformContext` hook. Its test checks that the provider receives the
   hints and that neither the agent's messages nor the session file contain them.

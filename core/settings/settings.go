@@ -18,6 +18,7 @@ import (
 	"github.com/TangerineGlacier/larp/core/compaction"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/decide/classify"
+	"github.com/TangerineGlacier/larp/core/permission"
 )
 
 // FileName is the settings file inside the L.A.R.P. home directory.
@@ -38,6 +39,8 @@ type Settings struct {
 	Compaction *Compaction `json:"compaction,omitempty"`
 	// Decide configures the decision layer (a larp extra pi ignores).
 	Decide *Decide `json:"decide,omitempty"`
+	// Permissions sets the permission mode and rules (a larp extra pi ignores).
+	Permissions *permission.Config `json:"permissions,omitempty"`
 }
 
 // Decide is the "decide" object of the settings file. It says what classifier backends exist
@@ -87,6 +90,11 @@ func Load(home string) (Settings, error) {
 			}
 		}
 	}
+	if s.Permissions != nil {
+		if err := s.Permissions.Validate(); err != nil {
+			return Settings{}, fmt.Errorf("settings: %s: %w", path, err)
+		}
+	}
 	return s, nil
 }
 
@@ -97,6 +105,15 @@ func (s Settings) DecideBackends() map[string]classify.BackendConfig {
 		return nil
 	}
 	return s.Decide.Backends
+}
+
+// PermissionConfig returns the permissions settings; the zero Config (mode ask, no rules)
+// when there are none.
+func (s Settings) PermissionConfig() permission.Config {
+	if s.Permissions == nil {
+		return permission.Config{}
+	}
+	return *s.Permissions
 }
 
 // CompactionSettings returns the engine's compaction settings with the user's overrides applied.

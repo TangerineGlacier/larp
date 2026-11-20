@@ -183,3 +183,37 @@ func TestModelResolution(t *testing.T) {
 		t.Errorf("a key picks pi's default model: %v", err)
 	}
 }
+
+func TestPermissionModeFlagAndCommand(t *testing.T) {
+	home := t.TempDir()
+	// The settings can lift the refusal of writes outside the working directory, and name a mode.
+	if err := os.WriteFile(filepath.Join(home, "settings.json"), []byte(`{"permissions":{"mode":"off","allowWritesOutsideCWD":true}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdin := `{"id":"1","type":"set_permission_mode","permissionMode":"ask"}` + "\n" +
+		`{"id":"2","type":"set_permission_mode","permissionMode":"yolo"}` + "\n"
+	out, err := runCmd(t, stdin, "--mock", "../../examples/scripts/hello.json", "--cwd", t.TempDir(), "--home", home, "--memory")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 3 || !strings.Contains(lines[0], `"set_permission_mode"`) {
+		t.Fatalf("output:\n%s", out)
+	}
+	if !strings.Contains(lines[1], `"success":true`) || !strings.Contains(lines[1], `"mode":"ask"`) {
+		t.Errorf("set to ask: %s", lines[1])
+	}
+	if !strings.Contains(lines[2], `"success":false`) || !strings.Contains(lines[2], "invalid_params") {
+		t.Errorf("a bad mode: %s", lines[2])
+	}
+
+	// The flag wins over the settings; a bad one stops the server.
+	out, err = runCmd(t, `{"id":"1","type":"set_permission_mode","permissionMode":"auto"}`+"\n",
+		"--mock", "../../examples/scripts/hello.json", "--cwd", t.TempDir(), "--home", home, "--memory", "--permission-mode", "ask")
+	if err != nil || !strings.Contains(out, `"mode":"auto"`) {
+		t.Errorf("%v\n%s", err, out)
+	}
+	if _, err := runCmd(t, "", "--mock", "../../examples/scripts/hello.json", "--cwd", t.TempDir(), "--home", home, "--memory", "--permission-mode", "yolo"); err == nil || !strings.Contains(err.Error(), "ask, auto or off") {
+		t.Errorf("bad flag: %v", err)
+	}
+}

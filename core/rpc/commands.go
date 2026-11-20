@@ -73,6 +73,14 @@ func (s *server) runPi(cmd contract.RPCCommand) (data any, handled bool, err err
 		s.mu.Unlock()
 		s.applySettings(s.current())
 		return nil, true, nil
+	case contract.RPCSetPermissionMode:
+		if s.opts.Permissions == nil {
+			return nil, true, errf(contract.RPCErrUnsupported, "this server has no permission layer")
+		}
+		if err := s.opts.Permissions.SetPermissionMode(cmd.PermissionMode); err != nil {
+			return nil, true, errf(contract.RPCErrInvalidParams, "%v", err)
+		}
+		return map[string]string{"mode": s.opts.Permissions.PermissionMode()}, true, nil
 	case contract.RPCSetAutoCompaction, contract.RPCSetAutoRetry:
 		if cmd.Enabled == nil {
 			return nil, true, errf(contract.RPCErrInvalidParams, "enabled is required")

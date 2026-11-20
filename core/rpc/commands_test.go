@@ -3,7 +3,9 @@ package rpc
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -555,4 +557,43 @@ func TestShutdownStopsBash(t *testing.T) {
 		t.Fatal("Serve did not return while a command was running")
 	}
 	c.done <- nil
+}
+
+// fakePermissions is a PermissionControl that accepts three modes.
+type fakePermissions struct{ mode string }
+
+func (f *fakePermissions) PermissionMode() string { return f.mode }
+func (f *fakePermissions) SetPermissionMode(m string) error {
+	switch m {
+	case "ask", "auto", "off":
+		f.mode = m
+		return nil
+	}
+	return fmt.Errorf("permission mode must be one of ask, auto or off, not %q", m)
+}
+
+func TestSetPermissionMode(t *testing.T) {
+	perms := &fakePermissions{mode: "ask"}
+	c := startServer(t, Options{Provider: larptest.NewMockProvider(), Permissions: perms})
+	ready := c.next()
+	if ready.Ready == nil || !slices.Contains(ready.Ready.Capabilities, contract.RPCSetPermissionMode) {
+		t.Fatalf("ready does not list set_permission_mode: %+v", ready.Ready)
+	}
+	r, _ := c.response(c.send(map[string]any{"type": "set_permission_mode", "permissionMode": "off"}))
+	var data struct{ Mode string }
+	if !r.Success || json.Unmarshal(r.Data, &data) != nil || data.Mode != "off" || perms.mode != "off" {
+		t.Errorf("%+v mode=%q", r, perms.mode)
+	}
+	fail(t, c, map[string]any{"type": "set_permission_mode", "permissionMode": "yolo"}, contract.RPCErrInvalidParams)
+	fail(t, c, map[string]any{"type": "set_permission_mode"}, contract.RPCErrInvalidParams)
+	if perms.mode != "off" {
+		t.Errorf("a refused mode changed the mode to %q", perms.mode)
+	}
+
+	// With no permission layer the server does not offer the command.
+	c2 := startServer(t, Options{Provider: larptest.NewMockProvider()})
+	if ready := c2.next(); slices.Contains(ready.Ready.Capabilities, contract.RPCSetPermissionMode) {
+		t.Error("ready lists a command the server cannot run")
+	}
+	fail(t, c2, map[string]any{"type": "set_permission_mode", "permissionMode": "off"}, contract.RPCErrUnsupported)
 }

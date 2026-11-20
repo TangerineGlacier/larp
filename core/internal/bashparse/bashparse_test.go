@@ -106,7 +106,10 @@ func TestCommands(t *testing.T) {
 		{"xargs -I{} cp {} out", []string{"[xargs] cp {} out"}},
 		{"command -v git", []string{"command -v git"}}, // a lookup, not a wrapper
 		{"command -p ls", []string{"[command] ls"}},
-		{"sudo", nil},
+		{"sudo", []string{"sudo"}}, // nothing to run: the wrapper is the command
+		{"env", []string{"env"}},
+		{"env FOO=1", []string{"env FOO=1"}},
+		{"sudo env", []string{"[sudo] env"}},
 		{"/usr/bin/sudo /bin/rm x", []string{"[sudo] /bin/rm x"}},
 
 		// find runs commands too.
@@ -678,10 +681,10 @@ func TestWrapperOptions(t *testing.T) {
 		{"sudo -uroot make", []string{"[sudo] make"}}, // a short option with its value attached
 		{"sudo -nE make", []string{"[sudo] make"}},    // a cluster of short options
 		{"sudo -- make", []string{"[sudo] make"}},
-		{"sudo -u", nil},     // an option with no value and no command: nothing runs
-		{"sudo --user", nil}, // the same, long form
-		{"timeout 5", nil},   // no command after the duration
-		{"timeout", nil},     // no duration either
+		{"sudo -u", []string{"sudo -u"}}, // an option with no value and no command: sudo itself is the command
+		{"sudo --user", []string{"sudo --user"}},
+		{"timeout 5", []string{"timeout 5"}}, // no command after the duration
+		{"timeout", []string{"timeout"}},
 		{"nice -n 10 make", []string{"[nice] make"}},
 		{"nice --adjustment=5 make", []string{"[nice] make"}},
 		{"stdbuf -oL make", []string{"[stdbuf] make"}},

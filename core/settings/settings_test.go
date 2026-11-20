@@ -217,3 +217,33 @@ func TestLoadDecideBackends(t *testing.T) {
 		t.Errorf("invalid backend: %v", err)
 	}
 }
+
+func TestPermissionsSettings(t *testing.T) {
+	home := t.TempDir()
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(home, FileName), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s, err := Load(home); err != nil || s.Permissions != nil || s.PermissionConfig().Mode != "" {
+		t.Errorf("no settings: %+v %v", s, err)
+	}
+	write(`{"permissions":{"mode":"auto","allow":["bash(go test)","edit"],"deny":["bash(curl)"],"allowWritesOutsideCWD":true}}`)
+	s, err := Load(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := s.PermissionConfig()
+	if c.Mode != "auto" || len(c.Allow) != 2 || c.Deny[0] != "bash(curl)" || !c.AllowWritesOutsideCWD {
+		t.Errorf("%+v", c)
+	}
+	for _, bad := range []string{
+		`{"permissions":{"mode":"yolo"}}`, `{"permissions":{"allow":["bash(x"]}}`, `{"permissions":{"deny":["write(x)"]}}`,
+	} {
+		write(bad)
+		if _, err := Load(home); err == nil || !strings.Contains(err.Error(), "permissions") {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+}

@@ -64,6 +64,7 @@ Every command has `type` and an optional `id`. Parameters are pi's.
 | `clear_queue` | none | allowed | `{"steering":[…],"followUp":[…]}`: the texts that were queued |
 | `set_steering_mode`, `set_follow_up_mode` | `mode`: `"all"` or `"one-at-a-time"` | allowed | none; the default is `one-at-a-time`, as in pi |
 | `set_auto_compaction` | `enabled` | allowed | none; turns threshold compaction on or off (overflow and manual compaction always work) |
+| `set_permission_mode` | `permissionMode`: `"ask"`, `"auto"` or `"off"` | allowed | `{"mode"}`: the mode now in effect, for every session of the server (a larp extra). `ask` asks the client (`extension_ui_request`) before any call that is not a read, `auto` lets the classifier decide (until it exists, asks), `off` asks nothing; hard deny rules apply in every mode. `unsupported` when the server has no permission layer, `invalid_params` for another value. `larp-rpc --permission-mode` sets the first value (default `ask`). |
 | `set_auto_retry`, `abort_retry` | `enabled` (for `set_auto_retry`) | allowed | none; passed to a provider that retries on its own (`RetryController`) and remembered otherwise |
 | `bash` | `command`, `excludeFromContext?` | allowed | `BashResult` `{"output","exitCode?","cancelled","truncated","fullOutputPath?"}`, sent when the command ends |
 | `abort_bash` | none | allowed | none; cancels the running user commands |

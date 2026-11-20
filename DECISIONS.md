@@ -796,6 +796,48 @@ It is fuzzed (`FuzzAnalyze`: no panics, every path resolved or unknown, an opaqu
 million executions on its first run found nothing), and `TestBashguardCases` runs bashguard's blocked and allowed
 commands through it, with the spellings its own comments say fooled it.
 
+### D-081 Permission modes: hard deny, then allow, then the mode; the default is ask (CORE-101, 2026-11-21)
+
+`core/permission` is the deterministic gate under auto mode (PLAN D3: the classifier is never the only gate). It is an
+extension whose `BeforeToolCall` hook checks every call in this order. (1) **Hard deny**, in every mode, `off`
+included: built-in rules read from `bashparse` (D-080), the deny rules of `settings.json` and of the project's
+`.larp/settings.json`, and write and edit outside the working directory. The built-in shell rules replace the regex list
+of `examples/extensions/bashguard` (which stays as an example of a custom rule): recursive `rm`, `chmod` or `chown` of
+the filesystem root, the home directory, the working directory or a directory above one of them (or all their contents:
+`/*`, `~/*`, `*`); force pushes (`-f`, `--force*`, `--mirror`, `+refspec`), `git reset --hard`, `git clean -f`; `mkfs*`,
+`dd` or a redirect to a disk device; shutdown, reboot, halt, poweroff; a fork bomb. Because they read the analysis, they
+see through quoting, `/bin/rm`, `sudo`, `$HOME`, `sh -c`, `$(...)` and an earlier `cd`. They are also more precise than
+bashguard: `cd x && rm -rf .` is a subdirectory and is asked about, not refused, and `rm -rf /tmp/x` is outside the
+working directory but not catastrophic, so it asks. A target that cannot be resolved (`rm -rf $DIR`) asks too.
+(2) **Allow**: session grants, the user's `permissions.allow`, and built-in allows for `read`, `grep`, `find` and `ls`
+inside the working directory and for read-only shell commands (`ls`, `cat`, `grep`, `git status`/`log`/`diff`, ...). A
+shell command is allowed only when **every** simple command in it is, nothing in it is `Opaque`, and it writes no file
+outside the working directory; a write redirect to a file (even inside it) makes the command need a rule that names it,
+so `ls > out` asks while `make > build.log` is allowed by `bash(make)`. `sudo` and `xargs` are never allowed by a rule
+(the arguments or the privilege are not what the rule saw). Reads outside the working directory ask, so `cat ~/.ssh/id_rsa`
+does. `env` and `printenv` are left out of the read-only set: their output can carry secrets into the conversation.
+A rule for the whole tool (`"bash"`, `"edit"`) allows every call of it, even an opaque one: the user chose that, and deny
+rules still win. (3) **The mode**: `off` runs the call, `ask` asks, `auto` asks `Options.Auto` (the classifier, CORE-102)
+and asks the user when there is none or it fails.
+
+Rules are `tool` or `bash(command prefix)`, matched word by word against each simple command with wrappers removed, so
+`bash(curl)` also denies `sudo curl x`, `env A=1 curl` and `sh -c 'curl x'`. **"Allow always"** adds the commands as
+written (`bash(go test ./...)`, which also covers `go test ./... -v`) or, for another tool, the tool's name, as a session
+grant: a `larp.permission_grant` custom entry, read back through the new `ExtensionAPI.CustomEntries` when a session is
+resumed. It is not offered for something no grant could allow (an opaque or `sudo` command, an expansion in the
+arguments, a write outside the working directory, a read outside it). A project's settings can only add deny rules; its
+other `permissions` keys are ignored with a warning. Writes outside the working directory keep the refusal the tools
+already have (D-012, which also follows symlinks) and now also have it as a deny rule with an override,
+`permissions.allowWritesOutsideCWD`, which lifts both.
+
+**Behaviour change.** The default mode is `ask`, so a tool call that is not a read now asks first. Interactive `larp`
+shows the approval dialog (CORE-099). Print mode (`larp -p`) has no approver unless `--approve-tty` is given, so such a
+call is **refused** and the model is told it needs the user's approval (it used to run). Scripts that need the old
+behaviour pass `--permission-mode off` (or set `permissions.mode` to `off`) and should run in a sandbox, as pi's
+`docs/security.md` advises. `larp-rpc` asks its client (`extension_ui_request`) and, with no client answer, denies after
+the approval timeout; clients change the mode with `set_permission_mode`. The default stays `ask` until the eval gate of
+CORE-103 passes; then `auto` may become the default.
+
 ## Dependencies
 
 | Module | Used in | Justification |

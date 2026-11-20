@@ -388,3 +388,98 @@ func TestDecisionLayerWiring(t *testing.T) {
 		t.Errorf("unknown tier: %+v", r)
 	}
 }
+
+// permissionScript makes the model run a command that changes a file, then a command that no
+// mode may run.
+func permissionScript(t *testing.T) string {
+	t.Helper()
+	return script(t, `{"turns":[
+		{"text":"writing","toolCalls":[
+			{"name":"bash","args":{"command":"echo hi > made.txt"}},
+			{"name":"bash","args":{"command":"rm -rf ~"}}]},
+		{"text":"done"}]}`)
+}
+
+func TestPermissionModes(t *testing.T) {
+	// By default a call that changes things asks, and print mode has no one to ask: the call
+	// is refused and the model is told so. Whatever the mode, the hard deny rule holds.
+	for _, tc := range []struct {
+		name      string
+		args      []string
+		settings  string
+		wantFile  bool
+		wantAsked bool
+	}{
+		{"default is ask", nil, "", false, true},
+		{"explicit ask", []string{"--permission-mode", "ask"}, "", false, true},
+		{"off", []string{"--permission-mode", "off"}, "", true, false},
+		{"off in settings", nil, `{"permissions":{"mode":"off"}}`, true, false},
+		{"the flag wins over settings", []string{"--permission-mode", "ask"}, `{"permissions":{"mode":"off"}}`, false, true},
+		{"a rule covers the command", nil, `{"permissions":{"allow":["bash(echo)"]}}`, true, false}, // its redirect is inside the directory
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home, cwd := t.TempDir(), t.TempDir()
+			if tc.settings != "" {
+				if err := os.WriteFile(filepath.Join(home, "settings.json"), []byte(tc.settings), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			args := append([]string{"-p", "--mode", "json", "--mock", permissionScript(t), "-C", cwd}, tc.args...)
+			r := larp(t, home, "", append(args, "go")...)
+			if r.err != nil || r.code != 0 {
+				t.Fatalf("%+v", r)
+			}
+			_, err := os.Stat(filepath.Join(cwd, "made.txt"))
+			if (err == nil) != tc.wantFile {
+				t.Errorf("made.txt exists=%v, want %v", err == nil, tc.wantFile)
+			}
+			if got := strings.Contains(r.out, "no one can be asked"); got != tc.wantAsked {
+				t.Errorf("the call was refused for want of an approver = %v, want %v", got, tc.wantAsked)
+			}
+			if !strings.Contains(r.out, "recursive removal of the home directory") || !strings.Contains(r.out, "every permission mode") {
+				t.Error("rm -rf ~ must be refused in every mode")
+			}
+		})
+	}
+}
+
+func TestPermissionFlagAndSettingsErrors(t *testing.T) {
+	r := larp(t, t.TempDir(), "", "-p", "--mock", hello, "-C", t.TempDir(), "--permission-mode", "yolo", "hi")
+	if r.err == nil || !strings.Contains(r.err.Error(), "ask, auto or off") {
+		t.Errorf("bad flag: %+v", r)
+	}
+	home := t.TempDir()
+	for _, bad := range []string{`{"permissions":{"mode":"yolo"}}`, `{"permissions":{"allow":["bash(x"]}}`, `{"permissions":{"deny":["edit(x)"]}}`} {
+		if err := os.WriteFile(filepath.Join(home, "settings.json"), []byte(bad), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if r := larp(t, home, "", "-p", "--mock", hello, "-C", t.TempDir(), "hi"); r.err == nil || !strings.Contains(r.err.Error(), "permissions") {
+			t.Errorf("%s: %+v", bad, r)
+		}
+	}
+}
+
+func TestProjectDenyRulesAndWarnings(t *testing.T) {
+	cwd := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(cwd, ".larp"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A project can deny, and cannot loosen: its mode and allow rules are ignored.
+	proj := `{"permissions":{"deny":["bash(echo)"],"mode":"off","allow":["bash"]}}`
+	if err := os.WriteFile(filepath.Join(cwd, ".larp", "settings.json"), []byte(proj), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := larp(t, t.TempDir(), "", "-p", "--mode", "json", "--mock", permissionScript(t), "-C", cwd, "-v", "go")
+	if r.err != nil || r.code != 0 {
+		t.Fatalf("%+v", r)
+	}
+	if !strings.Contains(r.out, `permission rule \"bash(echo)\" in the project's settings`) {
+		t.Errorf("the project's deny rule did not apply:\n%s", r.out)
+	}
+	if !strings.Contains(r.errOut, "permissions.mode is ignored") || !strings.Contains(r.errOut, "permissions.allow is ignored") {
+		t.Errorf("no warning about the ignored keys: %s", r.errOut)
+	}
+	if _, err := os.Stat(filepath.Join(cwd, "made.txt")); err == nil {
+		t.Error("the project's allow rule was obeyed")
+	}
+}

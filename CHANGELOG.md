@@ -5,6 +5,17 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **Permission modes and rules** (Phase 3, Sprint 16, CORE-100 and CORE-101; D-080, D-081; contract additions in
+  [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md)). **Behaviour change:** tool calls that are not reads now ask first
+  (`--permission-mode ask`, the default). `larp -p` has no one to ask, so those calls are refused and the model is told;
+  pass `--permission-mode off` (or `permissions.mode: "off"`) for the old behaviour, ideally in a sandbox. Reads inside the
+  working directory and read-only shell commands never ask. `core/permission` adds hard deny rules that apply in every
+  mode (recursive removal of the root, home or working directory, force pushes, `git reset --hard`, disk formatting,
+  shutdown, writes outside the working directory), `permissions.allow` and `permissions.deny` in `settings.json` (a
+  project's `.larp/settings.json` can only add deny rules), "allow always" grants that survive resuming a session, and
+  RPC `set_permission_mode`. Shell commands are understood through the new `core/internal/bashparse` (pipes, lists,
+  subshells, `$(...)`, `sudo`/`env`/`xargs` wrappers, `cd`, redirections, paths inside or outside the working directory),
+  built on `mvdan.cc/sh/v3`. The `auto` mode asks until the classifier of CORE-102 is attached.
 - **Shadow mode and the approval contract** (Phase 3, Sprint 15, CORE-095 to CORE-099; D-076 to D-079; contract
   additions in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md)): an on-device classifier backend for `llama-server`
   (`type: "llama-server"` in `decide.backends`; answers from the log-probabilities of single-token labels); the

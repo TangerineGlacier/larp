@@ -37,6 +37,8 @@ const (
 	RPCGetLastAssistantText       = "get_last_assistant_text"
 	RPCSetSessionName             = "set_session_name"
 	RPCGetCommands                = "get_commands"
+	// RPCSetPermissionMode changes the permission mode (a larp extra): ask, auto or off.
+	RPCSetPermissionMode = "set_permission_mode"
 
 	RPCClearQueue        = "clear_queue"
 	RPCSetSteeringMode   = "set_steering_mode"
@@ -129,6 +131,8 @@ type RPCCommand struct {
 	Name string `json:"name,omitempty"`
 	// Mode is the queue mode of set_steering_mode and set_follow_up_mode.
 	Mode QueueMode `json:"mode,omitempty"`
+	// PermissionMode is the mode of set_permission_mode: "ask", "auto" or "off".
+	PermissionMode string `json:"permissionMode,omitempty"`
 	// Enabled is the switch of set_auto_compaction and set_auto_retry. It must be present.
 	Enabled *bool `json:"enabled,omitempty"`
 	// Command is the shell command of bash.

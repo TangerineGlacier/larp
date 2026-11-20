@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -56,12 +57,23 @@ type Options struct {
 	// extension_ui_request) before the call is denied. 0 means DefaultApprovalTimeout and a
 	// negative value means no limit.
 	ApprovalTimeout time.Duration
+	// Permissions, when set, serves set_permission_mode; the permission layer is its
+	// implementation (permission.Layer). Without it the command is unsupported.
+	Permissions PermissionControl
 	// Compactor and Compaction configure context compaction (see agent.Options); nil
 	// means the digest compactor with the default settings.
 	Compactor  contract.Compactor
 	Compaction *compaction.Settings
 	// Logger receives diagnostics (never stdout); nil discards them.
 	Logger *slog.Logger
+}
+
+// PermissionControl is the permission mode of the process, which RPC clients can change.
+type PermissionControl interface {
+	// PermissionMode is the current mode: "ask", "auto" or "off".
+	PermissionMode() string
+	// SetPermissionMode changes it, or reports a mode that does not exist.
+	SetPermissionMode(mode string) error
 }
 
 // capabilities lists the commands this server implements.
@@ -144,7 +156,11 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, opts Options) error
 	}
 	defer s.stop(false)
 	defer s.stopBash() // runs first: running commands end before the agent closes
-	s.write(contract.RPCReady{Type: contract.RPCLineReady, ContractVersion: contract.ContractVersion, Capabilities: capabilities})
+	caps := capabilities
+	if opts.Permissions != nil {
+		caps = append(slices.Clone(caps), contract.RPCSetPermissionMode)
+	}
+	s.write(contract.RPCReady{Type: contract.RPCLineReady, ContractVersion: contract.ContractVersion, Capabilities: caps})
 
 	lines := make(chan []byte)
 	readErr := make(chan error, 1)

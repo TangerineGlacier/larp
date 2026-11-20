@@ -21,6 +21,9 @@ type Host struct {
 	Subscribe func(fn func(contract.Event)) (unsubscribe func())
 	// AppendEntry appends a custom entry to the session; nil means the agent has none.
 	AppendEntry func(ctx context.Context, customType string, data json.RawMessage) error
+	// CustomEntries returns the data of the session's custom entries of a type; nil means the
+	// agent has no session.
+	CustomEntries func(customType string) []json.RawMessage
 	// EmitDecision emits a decision event in the active run; nil drops it.
 	EmitDecision func(d *contract.DecisionMade)
 }
@@ -530,6 +533,14 @@ func (a *api) AppendEntry(ctx context.Context, customType string, data json.RawM
 		return nil
 	}
 	return a.host.AppendEntry(ctx, customType, data)
+}
+
+// CustomEntries implements contract.ExtensionAPI.
+func (a *api) CustomEntries(customType string) []json.RawMessage {
+	if a.host.CustomEntries == nil {
+		return nil
+	}
+	return a.host.CustomEntries(customType)
 }
 
 // EmitDecision implements contract.ExtensionAPI.

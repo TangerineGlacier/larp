@@ -51,6 +51,7 @@ var ranks = map[string]int{
 	"prompt":         3,
 	"compaction":     3,
 	"extension":      3,
+	"permission":     3, // modes, rules and grants for tool calls (CORE-101); settings embeds its Config
 	"session":        3,
 	"agent":          4,
 	"settings":       4, // user settings and model resolution for the binaries

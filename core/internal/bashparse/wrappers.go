@@ -46,6 +46,8 @@ var wrappers = map[string]optSpec{
 var assignRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 
 // unwrap removes the wrapper commands in front of the command that runs and records them on c.
+// A wrapper with nothing to run (`env`, `sudo`, `timeout 5`) is itself the command: env alone
+// prints the environment.
 func (a *analyzer) unwrap(c *Command, args []Arg) []Arg {
 	for len(args) > 0 && !args[0].Dynamic {
 		name := filepath.Base(args[0].Text)
@@ -53,7 +55,7 @@ func (a *analyzer) unwrap(c *Command, args []Arg) []Arg {
 		if !ok {
 			break
 		}
-		rest := args[1:]
+		orig, rest := args, args[1:]
 		// `command -v ls` only looks a command up; it runs nothing.
 		if name == "command" && len(rest) > 0 && (rest[0].Text == "-v" || rest[0].Text == "-V") {
 			break
@@ -70,22 +72,25 @@ func (a *analyzer) unwrap(c *Command, args []Arg) []Arg {
 			c.Opaque, c.Reason = true, "options of "+name+" that are not understood"
 			return nil
 		}
-		c.Wrappers = append(c.Wrappers, name)
-		if name == "sudo" || name == "doas" {
-			c.Sudo = true
-		}
+		var env []Assign
 		if name == "env" { // env NAME=value cmd
 			for len(rest) > 0 && !rest[0].Dynamic && assignRE.MatchString(rest[0].Text) {
 				k, v, _ := strings.Cut(rest[0].Text, "=")
-				c.Env = append(c.Env, Assign{Name: k, Value: Arg{Text: v}})
+				env = append(env, Assign{Name: k, Value: Arg{Text: v}})
 				rest = rest[1:]
 			}
 		}
-		if spec.operand > 0 {
-			if len(rest) < spec.operand {
-				return nil
-			}
-			rest = rest[spec.operand:]
+		if len(rest) < spec.operand {
+			return orig
+		}
+		rest = rest[spec.operand:]
+		if len(rest) == 0 {
+			return orig
+		}
+		c.Wrappers = append(c.Wrappers, name)
+		c.Env = append(c.Env, env...)
+		if name == "sudo" || name == "doas" {
+			c.Sudo = true
 		}
 		args = rest
 	}

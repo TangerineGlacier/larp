@@ -75,6 +75,7 @@ larp/
     ├── bifrostx/                 real providers through Bifrost (the ONLY importer of Bifrost; D-061)
     ├── settings/                 $LARP_HOME/settings.json and provider/id:level model resolution (D-068)
     ├── decide/                   the decision layer (PLAN D0 to D3; D-072 to D-079); decide.Layer wires the hooks (D-078)
+    ├── permission/               permission modes, hard deny rules, allow rules and grants for tool calls (D-081)
     │   ├── classify/             classifier backends: System One, llama-server, chat model, tiered; WithTimeout
     │   ├── policy/               hooks.json: modes, backend tiers, floors, thresholds; a project can only tighten
     │   └── decisionlog/          decision records as larp.decision session entries, and their outcomes

@@ -192,6 +192,21 @@ func (a *Agent) appendCustomEntry(ctx context.Context, customType string, data j
 	return err
 }
 
+// customEntries returns the data of the session's custom entries of one type
+// (ExtensionAPI.CustomEntries).
+func (a *Agent) customEntries(customType string) []json.RawMessage {
+	if a.opts.Session == nil {
+		return nil
+	}
+	var out []json.RawMessage
+	for _, e := range a.opts.Session.Entries() {
+		if c, ok := e.(*contract.CustomEntry); ok && c.CustomType == customType {
+			out = append(out, c.Data)
+		}
+	}
+	return out
+}
+
 // emitDecision emits a decision event in the active run (ExtensionAPI.EmitDecision). With no run
 // (a SessionEnd hook) it is dropped, because events belong to runs.
 func (a *Agent) emitDecision(d *contract.DecisionMade) {
