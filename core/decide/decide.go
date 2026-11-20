@@ -37,7 +37,7 @@ type Deps struct {
 type Builder func(api contract.ExtensionAPI, d Deps) error
 
 // builders are the hook implementations that ship with larp, keyed by hook. Each decision-layer
-// ticket adds its own (permission: CORE-102, route: CORE-107, …). A hook that is configured but
+// ticket adds its own (route: CORE-107, …; the permission hook is not a builder, see PermissionDecider). A hook that is configured but
 // has no builder yet is reported once and skipped.
 var builders = map[policy.Hook]Builder{}
 
@@ -99,6 +99,9 @@ func (l *Layer) Setup(api contract.ExtensionAPI) error {
 		build := builders[h]
 		if b, ok := l.opts.Builders[h]; ok {
 			build = b
+		}
+		if h == policy.HookPermission && build == nil {
+			continue // run by the permission layer, through PermissionDecider (CORE-102)
 		}
 		if build == nil {
 			l.warnOnce(h)

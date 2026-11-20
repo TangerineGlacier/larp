@@ -325,7 +325,7 @@ func TestOffAndUnconfiguredHooksAreNotBuilt(t *testing.T) {
 func TestHookWithoutImplementationIsReportedOnce(t *testing.T) {
 	var logs bytes.Buffer
 	opts := Options{
-		Policy: policy.Policy{Hooks: map[policy.Hook]policy.HookPolicy{policy.HookPermission: {Mode: policy.ModeShadow, Tiers: []string{"x"}}}},
+		Policy: policy.Policy{Hooks: map[policy.Hook]policy.HookPolicy{policy.HookRoute: {Mode: policy.ModeShadow, Tiers: []string{"x"}}}},
 		Logger: slog.New(slog.NewTextHandler(&logs, nil)),
 	}
 	layer := Extension(opts)

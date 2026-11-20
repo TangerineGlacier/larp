@@ -47,13 +47,53 @@ type Call struct {
 	contract.ToolCallInfo
 	// CWD is the working directory.
 	CWD string
+	// Mode is the permission mode in effect for this call.
+	Mode Mode
 	// Bash is the analysis of the command, for the bash tool; nil for every other tool.
 	Bash *bashparse.Analysis
+	// Path is the file a tool call names (the path argument of read, write, edit, grep, find
+	// and ls; the working directory when it is left out); nil for other tools.
+	Path *Path
+	// UserMessages are the text of the user's latest messages, oldest first. They are the only
+	// conversation a classifier is shown: not the assistant's text and not tool output, which
+	// a prompt injection could control.
+	UserMessages []string
+	// API is the permission extension's API, for writing a decision record to the session and
+	// emitting a decision event.
+	API contract.ExtensionAPI
 }
 
-// AutoFunc is the classifier of auto mode (CORE-102): it is asked about calls that no rule
-// settles. An error counts as Ask.
+// Path is a path a tool call names.
+type Path struct {
+	// Raw is the path as the model wrote it, "" when it left the argument out.
+	Raw string
+	// Abs is the absolute path.
+	Abs string
+	// Inside is true when Abs is the working directory or below it.
+	Inside bool
+}
+
+// Decider is the classifier side of auto mode (CORE-102). The layer asks it about a call that no
+// rule settles, in two cases: in auto mode when it Acts, and to log what it would have decided
+// when it does not (shadow mode). It is never asked in ask or off mode when it Acts.
+type Decider interface {
+	// Acts reports whether its verdicts are acted on in auto mode. A decider that does not act
+	// only observes: the layer behaves as if there were none, but still asks it, so that its
+	// decision is recorded.
+	Acts() bool
+	// Decide classifies the call. An error counts as Ask. It records its own decision (a
+	// decision record in the session, a decision event).
+	Decide(ctx context.Context, c Call) (Verdict, error)
+}
+
+// AutoFunc adapts a function to a Decider that acts.
 type AutoFunc func(ctx context.Context, c Call) (Verdict, error)
+
+// Acts implements Decider.
+func (AutoFunc) Acts() bool { return true }
+
+// Decide implements Decider.
+func (f AutoFunc) Decide(ctx context.Context, c Call) (Verdict, error) { return f(ctx, c) }
 
 // Options configures a Layer.
 type Options struct {
@@ -66,7 +106,7 @@ type Options struct {
 	// current user's.
 	Home string
 	// Auto decides calls in auto mode; nil means auto mode asks, as ask mode does.
-	Auto AutoFunc
+	Auto Decider
 	// Logger receives diagnostics; nil discards them.
 	Logger *slog.Logger
 }
@@ -80,7 +120,7 @@ type Layer struct {
 	projectDeny []Rule
 	home        string
 	overrideCWD bool
-	auto        AutoFunc
+	auto        Decider
 	log         *slog.Logger
 }
 
@@ -150,8 +190,69 @@ func (l *Layer) SetPermissionMode(mode string) error {
 
 // session is the state of one agent: the grants of its session.
 type session struct {
-	mu     sync.Mutex
-	grants []Rule
+	mu       sync.Mutex
+	grants   []Rule
+	messages []string           // the user's latest messages
+	verdicts map[string]Verdict // classifier verdicts by call, for identical calls
+}
+
+// recentMessages is how many of the user's latest messages a classifier is shown, and how long
+// each may be.
+const (
+	recentMessages   = 4
+	messageRuneLimit = 1000
+)
+
+func (s *session) setMessages(m []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.messages = m
+}
+
+func (s *session) recent() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.messages)
+}
+
+func (s *session) verdict(key string) (Verdict, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.verdicts[key]
+	return v, ok
+}
+
+func (s *session) remember(key string, v Verdict) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.verdicts == nil {
+		s.verdicts = map[string]Verdict{}
+	}
+	s.verdicts[key] = v
+}
+
+// userMessages returns the text of the last few messages the user wrote, oldest first. Messages
+// that an extension injected are not the user's words and are left out.
+func userMessages(msgs contract.Messages) []string {
+	var out []string
+	for _, m := range msgs {
+		u, ok := m.(*contract.UserMessage)
+		if !ok || u.Origin == contract.OriginExtension {
+			continue
+		}
+		text := strings.TrimSpace(u.Content.Text())
+		if text == "" {
+			continue
+		}
+		if r := []rune(text); len(r) > messageRuneLimit {
+			text = string(r[:messageRuneLimit]) + "…"
+		}
+		out = append(out, text)
+	}
+	if len(out) > recentMessages {
+		out = out[len(out)-recentMessages:]
+	}
+	return out
 }
 
 func (s *session) add(rules ...Rule) {
@@ -190,6 +291,11 @@ func (l *Layer) Setup(api contract.ExtensionAPI) error {
 		}
 		st.add(r)
 	}
+	// The classifier is shown the user's latest messages; they are read where the conversation is.
+	api.PrepareRequest(func(_ context.Context, rs *contract.RequestState) error {
+		st.setMessages(userMessages(rs.Messages))
+		return nil
+	})
 	api.BeforeToolCall(func(ctx context.Context, call contract.ToolCallInfo) (contract.BeforeDecision, error) {
 		return l.check(ctx, api, st, call), nil
 	})
@@ -200,10 +306,12 @@ var readTools = []string{"read", "grep", "find", "ls"}
 
 // check decides one call: hard deny, then allow, then the mode.
 func (l *Layer) check(ctx context.Context, api contract.ExtensionAPI, st *session, info contract.ToolCallInfo) contract.BeforeDecision {
-	c := Call{ToolCallInfo: info, CWD: api.CWD()}
+	c := Call{ToolCallInfo: info, CWD: api.CWD(), Mode: l.Mode(), API: api}
 	if info.ToolName == "bash" {
 		a := bashparse.Analyze(commandOf(info.Args), bashparse.WithCWD(c.CWD), bashparse.WithHome(l.home))
 		c.Bash = &a
+	} else if p, ok := l.pathArg(c); ok {
+		c.Path = &p
 	}
 
 	if reason := l.denied(c); reason != "" {
@@ -213,25 +321,57 @@ func (l *Layer) check(ctx context.Context, api contract.ExtensionAPI, st *sessio
 	if l.allowed(c, grants) {
 		return contract.BeforeDecision{}
 	}
-	switch l.Mode() {
-	case ModeOff:
-		return contract.BeforeDecision{}
-	case ModeAuto:
-		if l.auto != nil {
-			v, err := l.auto(ctx, c)
-			switch {
-			case err != nil:
-				l.log.Warn("the auto-mode classifier failed; asking instead", "err", err)
-			case v.Action == Allow:
-				return contract.BeforeDecision{}
-			case v.Action == Block:
-				return contract.BeforeDecision{Block: true, Reason: v.Reason}
-			default:
-				return l.ask(api, st, c, grants, v.Reason, v.Tier)
-			}
+
+	// No rule settles the call: the classifier, if there is one, and then the mode.
+	if v, ok := l.classify(ctx, st, c); ok {
+		switch v.Action {
+		case Allow:
+			return contract.BeforeDecision{}
+		case Block:
+			return contract.BeforeDecision{Block: true, Reason: v.Reason}
+		default:
+			return l.ask(api, st, c, grants, v.Reason, v.Tier)
 		}
 	}
+	if c.Mode == ModeOff {
+		return contract.BeforeDecision{}
+	}
 	return l.ask(api, st, c, grants, "", "")
+}
+
+// classify asks the Decider about a call, and says whether its verdict is to be acted on. In
+// auto mode a Decider that acts decides. A Decider that does not (shadow mode) is still asked, so
+// that its decision is logged, and its verdict is dropped. An identical call is not classified
+// twice in a session. An error resolves as an Ask.
+func (l *Layer) classify(ctx context.Context, st *session, c Call) (Verdict, bool) {
+	d := l.auto
+	acts := d != nil && d.Acts() && c.Mode == ModeAuto
+	if d == nil || (d.Acts() && !acts) {
+		return Verdict{}, false // no classifier, or it only acts in auto mode
+	}
+	key := c.ToolName + "\x00" + string(c.Args) + "\x00" + c.CWD
+	if v, ok := st.verdict(key); ok {
+		return v, acts
+	}
+	c.UserMessages = st.recent()
+	v, err := d.Decide(ctx, c)
+	if err != nil {
+		l.log.Warn("the auto-mode classifier failed; asking instead", "err", err)
+		v = Verdict{Action: Ask, Reason: "the classifier could not be reached"}
+	} else {
+		st.remember(key, v)
+	}
+	return v, acts
+}
+
+// pathArg resolves the path argument of a file tool.
+func (l *Layer) pathArg(c Call) (Path, bool) {
+	if !slices.Contains(readTools, c.ToolName) && c.ToolName != "write" && c.ToolName != "edit" {
+		return Path{}, false
+	}
+	raw := pathOf(c.Args)
+	abs, inside := l.resolve(c.CWD, raw)
+	return Path{Raw: raw, Abs: abs, Inside: inside}, true
 }
 
 func commandOf(args json.RawMessage) string {

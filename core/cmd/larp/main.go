@@ -218,7 +218,7 @@ func run(ctx context.Context, f flags, args []string, stdin io.Reader, piped boo
 		return err
 	}
 	// The permission layer goes first: a call it refuses never reaches the decision hooks.
-	perms, err := permission.Load(permission.LoadOptions{Config: st.PermissionConfig(), Mode: f.permissionMode, Project: cwd, Logger: logger})
+	perms, err := permission.Load(permission.LoadOptions{Config: st.PermissionConfig(), Mode: f.permissionMode, Project: cwd, Auto: layer.PermissionDecider(), Logger: logger})
 	if err != nil {
 		return err
 	}

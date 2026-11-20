@@ -60,7 +60,7 @@ type LoadOptions struct {
 	// Project is the project directory, whose .larp/settings.json may add deny rules.
 	Project string
 	// Auto decides calls in auto mode (CORE-102); nil asks instead.
-	Auto AutoFunc
+	Auto Decider
 	// Logger receives the warnings about the project's settings; nil discards them.
 	Logger *slog.Logger
 }

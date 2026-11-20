@@ -364,7 +364,7 @@ func TestDecisionLayerWiring(t *testing.T) {
 
 	// A hook that is on but has no implementation yet is reported and changes nothing.
 	home = t.TempDir()
-	if err := os.WriteFile(filepath.Join(home, "hooks.json"), []byte(`{"hooks":{"permission":{"mode":"shadow","tiers":["local"]}}}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "hooks.json"), []byte(`{"hooks":{"route":{"mode":"shadow","tiers":["local"]}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(home, "settings.json"), []byte(`{"decide":{"backends":{"local":{"type":"chat","provider":"ollama","model":"x"}}}}`), 0o600); err != nil {
@@ -481,5 +481,44 @@ func TestProjectDenyRulesAndWarnings(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(cwd, "made.txt")); err == nil {
 		t.Error("the project's allow rule was obeyed")
+	}
+}
+
+func TestAutoModeWithAnUnreachableClassifierAsks(t *testing.T) {
+	// The permission hook is on and asks a llama-server that is not there. A classifier that fails
+	// must never allow anything: the call is asked about, nobody can be asked in print mode, and the
+	// failure is on record.
+	home, cwd := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "hooks.json"), []byte(`{"hooks":{"permission":{"mode":"on","tiers":["down"],"timeout":"3s"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "settings.json"), []byte(`{"decide":{"backends":{"down":{"type":"llama-server","url":"http://127.0.0.1:1","model":"x"}}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := larp(t, home, "", "-p", "--mode", "json", "--permission-mode", "auto", "--mock", permissionScript(t), "-C", cwd, "go")
+	if r.err != nil || r.code != 0 {
+		t.Fatalf("%+v", r)
+	}
+	if _, err := os.Stat(filepath.Join(cwd, "made.txt")); err == nil {
+		t.Error("the call ran with no classifier to approve it")
+	}
+	if !strings.Contains(r.out, "no one can be asked") {
+		t.Error("the call was not put to the user")
+	}
+	var found bool
+	for _, line := range strings.Split(r.out, "\n") {
+		if !strings.Contains(line, `"type":"decision"`) {
+			continue
+		}
+		var d contract.DecisionMade
+		if err := json.Unmarshal([]byte(line), &d); err != nil {
+			t.Fatal(err)
+		}
+		if d.Hook == "permission" && d.Action == "ask" && !d.Acted && d.Error != "" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no decision event with the classifier's failure:\n%s", r.out)
 	}
 }

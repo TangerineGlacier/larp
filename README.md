@@ -46,8 +46,8 @@ floors; a project's `.larp/hooks.json` can only make that stricter. `larp --show
 and `larp decisions <session>` exports a session's decision records as JSON lines. `larp replay <session> --policy
 hooks.json` runs the hooks in shadow mode over a recorded session, with the recorded replies as the model and the
 recorded tool results as the tools, and writes the decisions as JSON lines for `scripts/plot-decisions.py`. A backend can
-also be a running `llama-server` (`"type": "llama-server"`). Nothing acts on decisions yet: the hooks arrive in
-Sprint 16 (`docs/SPRINT_PLAN.md`, D-072 to D-079).
+also be a running `llama-server` (`"type": "llama-server"`). The first hook that acts is `permission` (auto mode,
+below); the others arrive in Sprints 17 to 19 (`docs/SPRINT_PLAN.md`, D-072 to D-082).
 
 A hook can ask the user before a tool call runs. The interactive TUI shows a dialog (allow once, allow always, deny with
 a note), `larp-rpc` sends pi's `extension_ui_request` (see `docs/rpc.md`), `larp -p --approve-tty` asks on the
@@ -62,6 +62,14 @@ dialog adds a rule for the rest of the session. Some commands are refused in eve
 of the root, home or working directory, force pushes, `git reset --hard`, disk formatting, shutdown, and writes outside
 the working directory (`permissions.allowWritesOutsideCWD` lifts the last). A project's `.larp/settings.json` can add
 deny rules and nothing else (D-081).
+
+**Auto mode.** With `--permission-mode auto` and `"permission": {"mode": "on", "tiers": ["local"]}` in `hooks.json`, a
+tool call that no rule settles is classified instead of asked: its risk tier (`read`, `edit`, `exec`, `external`,
+`destructive`) and whether it is what you asked for. `read`, `edit` and `exec` run; `external` and `destructive` ask, as
+does anything that does not look like what you asked for; a classifier that is down asks too. The policy changes the
+defaults (`actions.auto.<tier>`, `thresholds.intent_mismatch`, `floors`), and the hook's `shadow` mode only logs what auto
+mode would have done while `ask` acts. The classifier sees the call, the command's analysis and your last few messages,
+never tool output or the model's own text (D-082).
 
 The model is `--model` (`provider/id`, a bare id or part of one, with an optional `:thinking-level`), else the resumed
 session's, else `$LARP_HOME/settings.json`, else pi's default for the first provider with a key. Using the engine from

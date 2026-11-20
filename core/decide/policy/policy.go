@@ -73,7 +73,8 @@ func (a Action) looseness() int {
 const (
 	// DefaultMode is every hook's mode unless a file sets it, except the permission hook's.
 	DefaultMode = ModeShadow
-	// PermissionDefaultMode is the permission hook's default mode. CORE-101 decides it.
+	// PermissionDefaultMode is the permission hook's default mode. It stays shadow: auto mode
+	// acts only when the hook is turned on (CORE-102, CORE-103).
 	PermissionDefaultMode = ModeShadow
 	// DefaultTimeout bounds one classification unless a file sets a timeout.
 	DefaultTimeout = 5 * time.Second

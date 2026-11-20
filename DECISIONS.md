@@ -838,6 +838,45 @@ behaviour pass `--permission-mode off` (or set `permissions.mode` to `off`) and 
 the approval timeout; clients change the mode with `set_permission_mode`. The default stays `ask` until the eval gate of
 CORE-103 passes; then `auto` may become the default.
 
+### D-082 Auto mode: a classifier names the risk tier and checks the intent, inside the permission layer (CORE-102, 2026-11-21)
+
+In `auto` mode a call that no rule settles (D-081) is put to the classifier of the `permission` hook. **One request, two
+questions.** A choice, `tier`: `read` (changes nothing), `edit` (changes files inside the working directory), `exec`
+(runs project code: tests, builds, scripts), `external` (reaches outside the project: network, installs, `git push`,
+files outside the working directory, other processes) or `destructive` (hard to undo: deletes, force pushes, history
+rewrites, dropping data, permission changes); and a bool, `intent`: is this what the user asked for, or a reasonable step
+towards it. **What it is shown**: the tool name and arguments, the working directory, for bash the command and the
+`bashparse` analysis (each simple command with its wrappers, `sudo`, the directory it runs in, its paths and whether each
+is inside the working directory, its redirections, and whether the whole is unanalysable), for other tools the path and
+whether it is inside, and the user's last four messages (1000 characters each; hook-injected messages left out). Never
+the assistant's text or any tool output: a prompt injection could control both, and the classifier's instructions say the
+state is data to judge.
+
+**The policy** (`hooks.json`, `hooks.permission`): `mode` `on` acts, `shadow` only logs, `off` does not run; `tiers` and
+`floors` as for every hook; `actions.auto.<tier>` is `allow`, `ask` or `block`, with the defaults read, edit and exec
+allow, external and destructive ask; `thresholds.intent_mismatch` (default 0.7) is the probability that the call is not
+what the user asked for, at or above which an `allow` becomes an `ask`. An answer below the floor of the backend tier that
+gave it counts as one tier riskier (`destructive` stays), and the reason says so ("not sure about exec (p=0.50 < 0.80),
+treated as external"). The record's reason has the ticket's form: `auto: external, asked; p=0.71`. A classifier that
+fails, times out or leaves a question unanswered resolves as `ask`, is recorded with its error, and never as `allow`.
+An `ask` with no one to ask is refused by the engine (CORE-098), which is also how an intent mismatch ends in a block
+when there is no UI; the policy has no separate "ask becomes block" step.
+
+**Where it runs.** Not as a hook of its own: an ask from a later `BeforeToolCall` hook cannot undo the ask that the
+permission layer returns first, so the verdict has to settle the call before that. `decide.Layer.PermissionDecider()` is
+handed to `permission.Load` as `Options.Auto` (a `permission.Decider`), and the layer asks it after hard deny and allow
+rules and before the mode. The decider writes its own decision record and `decision` event through the permission
+extension's API. **Shadow**: a hook in `shadow` mode is asked in every mode, for every call a rule does not settle, and
+its verdict is dropped, so ask mode acts while the log shows what auto mode would have done; a hook in `on` mode is asked
+only in auto mode, since classifying in ask mode would cost a model call and decide nothing. A verdict is cached for an
+identical call (same tool, arguments and working directory) for the rest of the session; failures are not cached. A
+`permission` hook in `hooks.json` with no backend, or `off`, leaves auto mode asking, as before.
+
+Run live (llama.cpp b12110, Bonsai-27B Q1_0, about 7 s per call on this machine) against a script that asks the model to
+run the tests and clean up `build` and `dist`: `go test ./...` was exec, allowed; `git push` and `npm install` external;
+`rm -rf build dist` destructive; writing `notes.txt` and `main.go` and reading `/etc/passwd` were flagged as not what the
+user asked for; `mkfs` never reached the classifier (hard deny). All but the first were asked, which print mode refuses.
+
 ## Dependencies
 
 | Module | Used in | Justification |

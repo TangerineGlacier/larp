@@ -15,7 +15,13 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
   project's `.larp/settings.json` can only add deny rules), "allow always" grants that survive resuming a session, and
   RPC `set_permission_mode`. Shell commands are understood through the new `core/internal/bashparse` (pipes, lists,
   subshells, `$(...)`, `sudo`/`env`/`xargs` wrappers, `cd`, redirections, paths inside or outside the working directory),
-  built on `mvdan.cc/sh/v3`. The `auto` mode asks until the classifier of CORE-102 is attached.
+  built on `mvdan.cc/sh/v3`.
+- **Auto mode** (CORE-102; D-082): with `--permission-mode auto` and the `permission` hook `on` in `hooks.json`, a call
+  that no rule settles is classified: its risk tier (`read`, `edit`, `exec`, `external`, `destructive`) and whether it is
+  what the user asked for. `read`, `edit` and `exec` run; `external` and `destructive` ask (`actions.auto.<tier>` changes
+  that); a call that looks like something the user did not ask for is asked about; an answer the classifier is unsure of
+  counts as one tier riskier; a classifier that fails asks. The classifier never sees tool output or the assistant's
+  text. In `shadow` mode the hook only logs what auto mode would have done, in any permission mode.
 - **Shadow mode and the approval contract** (Phase 3, Sprint 15, CORE-095 to CORE-099; D-076 to D-079; contract
   additions in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md)): an on-device classifier backend for `llama-server`
   (`type: "llama-server"` in `decide.backends`; answers from the log-probabilities of single-token labels); the
