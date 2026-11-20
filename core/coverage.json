@@ -20,6 +20,7 @@
     "github.com/TangerineGlacier/larp/core/extension": 90,
     "github.com/TangerineGlacier/larp/core/headless": 90,
     "github.com/TangerineGlacier/larp/core/internal/archtest": 80,
+    "github.com/TangerineGlacier/larp/core/internal/bashparse": 90,
     "github.com/TangerineGlacier/larp/core/internal/cmd/covercheck": 80,
     "github.com/TangerineGlacier/larp/core/internal/ignore": 90,
     "github.com/TangerineGlacier/larp/core/internal/textedit": 90,

@@ -83,6 +83,7 @@ larp/
     ├── tool/                     Registry, argument validation, truncation helpers, typed-tool helper
     │   └── builtin/              read, write, edit, bash, grep, find, ls
     ├── internal/textedit/        pure edit engine (EOL/BOM handling, matching, hints)
+    ├── internal/bashparse/       bash commands as simple commands, redirections and paths (D-080)
     ├── agent/                    Agent, loop, stream assembler, tool scheduler, queues
     ├── session/                  JSONL store, memory store, tree + context projection
     ├── prompt/                   system-prompt builder, AGENTS.md discovery
@@ -781,6 +782,7 @@ again"*. **Writes outside CWD** are refused by default (D-012). Reads are allowe
 | `github.com/maximhq/bifrost/core` | `bifrostx` only | Provider wire code for Anthropic, OpenAI, Google and others (D-061) |
 | `golang.org/x/sys` | `execenv` | Windows Job Objects |
 | `golang.org/x/text` | `internal/textedit` | NFKC normalization for edit hints |
+| `mvdan.cc/sh/v3` | `internal/bashparse` | Parsing bash for permission rules and the auto-mode classifier (D-080) |
 | `charm.land/bubbletea/v2` | `teabridge`, `cmd/larp`, `examples/tea` | The TUI integration point, and the interactive TUI |
 | `charm.land/bubbles/v2` | `cmd/larp`, `examples/tea` | Viewport, text input and spinner for the TUI |
 | `charm.land/glamour/v2` | `cmd/larp` | Markdown rendering of assistant replies |

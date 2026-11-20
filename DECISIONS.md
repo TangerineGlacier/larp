@@ -766,6 +766,36 @@ in error) stops with "the replay diverged"; user messages that a hook injected (
 steering or follow-up message is replayed as a prompt of its own, so a session recorded with mid-run steering replays with
 its turns in another run. With no active hook, or none with a tier to ask, replay refuses to start.
 
+### D-080 Bash commands are analysed with `mvdan.cc/sh/v3` into `core/internal/bashparse` (CORE-100, 2026-11-21)
+
+Permission rules and the auto-mode classifier (CORE-101, CORE-102) need what a command does, not its text: the regexes
+in `examples/extensions/bashguard` are fooled by quoting, `/bin/rm`, `$HOME`, a `cd` earlier in the line, or a command
+inside `$(...)`. `bashparse.Analyze(cmd, opts...)` parses with `mvdan.cc/sh/v3/syntax` (pure Go, BSD-3, the parser behind
+shfmt; bash dialect) and returns every simple command with its name, arguments, `Wrappers` (sudo, doas, env, nohup, time,
+nice, timeout, xargs, ...), redirections, the paths it names (resolved against the working directory, `Inside` or not) and
+the directory it runs in. It is layer 1 and depends on nothing in core.
+
+Choices worth knowing. (1) **`Opaque` means the riskiest case.** It is set when the command does not parse, for `eval`,
+`source`, a shell given a string, a file or its input (`curl ... | sh`), a computed command name (`$cmd`, `$(which rm)`),
+`su`, and options of a wrapper the table does not know. Rules must treat it as worse than any known command. A literal
+`sh -c '...'` string is also analysed and its commands are listed (with `Via: "sh -c"`), but the command stays opaque:
+the point of the flag is that nothing inside can be trusted to be all of it. (2) **Paths are lexical and a path with an
+expansion is `Unknown`, never inside.** Symbolic links are not followed, `~` and `$HOME` are the configured home
+directory and every other variable is unknown, and `.*` is unknown because it matches `..`. Under a working directory of
+"" relative paths are unknown. (3) **`cd` is followed in straight-line code only**, restored at the end of a subshell
+or substitution, and unknown after `cd $X`, `cd -` or `popd`; a `cd` on one side of `||` or in a branch counts as if it
+always ran, which can only mislead towards more commands being inside. (4) **Which arguments are paths** is a heuristic:
+every operand of a known file command (rm, cp, cat, ls, chmod, ...), the leading operands of `find`, `dd`'s `if=` and
+`of=`, `--option=/path`, and any other word that starts with `/`, `~` or `.` or contains `/`. A word like `fix/a` in a
+commit message is therefore a path; the cost is a rule that sees one more path, not one fewer. (5) **`Analyze` takes
+options** (`WithCWD`, `WithHome`) rather than a working directory argument, so `Analyze(cmd)` stays valid. (6) On Windows
+the bash tool runs under Git Bash, whose `/c/Users/...` paths cannot be mapped to the working directory here: an
+absolute path that does not match is outside, which is the safe side.
+
+It is fuzzed (`FuzzAnalyze`: no panics, every path resolved or unknown, an opaque result always has a reason; about 11
+million executions on its first run found nothing), and `TestBashguardCases` runs bashguard's blocked and allowed
+commands through it, with the spellings its own comments say fooled it.
+
 ## Dependencies
 
 | Module | Used in | Justification |
@@ -786,5 +816,6 @@ its turns in another run. With no active hook, or none with a tier to ask, repla
 | `charm.land/log/v2` | `examples`, `cmd` | `slog.Handler` for the binaries |
 | `charm.land/fang/v2`, `github.com/spf13/cobra` | `cmd/larp`, `cmd/larp-rpc` | CLI with Charm styling |
 | `github.com/maximhq/bifrost/core` | `bifrostx` only (enforced by archtest and depguard) | Model providers (D-061). Its `go.mod` replaces `github.com/mark3labs/mcp-go` with a fork, which `core/go.mod` must copy (`go mod edit -replace`) and update with every Bifrost bump. Brings `andybalholm/brotli` and `klauspost/compress`, raised to fixed versions (D-025). |
+| `mvdan.cc/sh/v3` | `internal/bashparse` | Parsing bash into simple commands for permission rules and the auto-mode classifier (D-080). Pure Go, BSD-3, no dependencies of its own in `go.mod`. |
 | `github.com/google/go-cmp`, `go.uber.org/goleak` | tests, `larptest` | Diffs, goroutine leak detection (`larptest.VerifyNoLeaks`) |
 | `github.com/golangci/golangci-lint/v2` | `tools/` only | Pinned linter (D-027), never a dependency of `core` |
