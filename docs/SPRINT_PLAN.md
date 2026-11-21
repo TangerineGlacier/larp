@@ -1,6 +1,6 @@
 # L.A.R.P. core engine: sprint plan
 
-Owner: core engine (`core/`) · Sprint length: 1 week · Team: one developer + Claude · Status: **Sprints 0–13 done (merged to `main` 2026-11-15); Phase 3 (Sprints 14–20, decision layer D0–D3 with auto mode) planned 2026-11-15**
+Owner: core engine (`core/`) · Sprint length: 1 week · Team: one developer + Claude · Status: **Sprints 0–13 done (merged to `main` 2026-11-15); Phase 3 (Sprints 14–20) in progress on branch `phase-3-decisions` (Sprints 14–15 done, Sprint 16 partly done, as of 2026-11-21; see §8)**
 
 Companion docs: [`ARCHITECTURE.md`](ARCHITECTURE.md) · tickets in [`tickets/`](tickets/) (one GitHub-issue-ready file per ticket).
 
@@ -48,7 +48,7 @@ terminal), permission modes (`ask`, `auto`, `off`) with hard deny and allow rule
 `edit`, `exec`, `external`, `destructive`) plus an intent check. PLAN puts the risk tiers in D3; they are pulled forward to Sprints
 15 and 16 because they need only D0, and every later hook benefits from an approval path.
 
-36 tickets (CORE-089…124), **130 points** (111 must-have). Same velocity assumption. Contract changes are additive
+37 tickets (CORE-089…125), **133 points** (114 must-have; CORE-125 added 2026-11-21). Same velocity assumption. Contract changes are additive
 (contract 2.1.0). D4 (memory), S1, L1, L2 and F1 are not ticketed yet. M7
 (the full TUI) stays with the TUI teammate; its first cut is `larp`'s interactive mode in `core/cmd/larp` (D-071).
 
@@ -57,7 +57,7 @@ terminal), permission modes (`ask`, `auto`, `off`) with hard deny and allow rule
 | 14 | Decision foundation: classifiers, policy, log | Classifier backends, policy and decision log in place, tested on mocks | 20 | 20 / 0 / 0 |
 | 15 | Shadow mode and the approval contract | Every decision hook runs in shadow on replayed sessions; hosts can answer an "ask" | 19 | 14 / 5 / 0 |
 | 16 | Auto mode: permission rules and risk tiers | Decision backends chosen by a bake-off; `--permission-mode auto` classifies tool calls by risk tier, gated by an eval set | 21 | 19 / 2 / 0 |
-| 17 | Routing (PLAN D1) | Verify-then-escalate and a request router, measured against single-model runs | 18 | 18 / 0 / 0 |
+| 17 | Routing (PLAN D1) | Verify-then-escalate and a request router, measured against single-model runs; a hosted decision backend | 21 | 21 / 0 / 0 |
 | 18 | Context management (PLAN D2) | Relevance eviction and the decision-model compactor; cache breakpoints sent | 19 | 16 / 3 / 0 |
 | 19 | Caching and tool selection (PLAN D2, D3) | Deferred tools with search and a decision-made shortlist | 17 | 8 / 6 / 3 |
 | 20 | MCP and Phase 3 close (PLAN D3) | MCP tools through the same permission gate; Phase 3 release | 16 | 16 / 0 / 0 |
@@ -2091,7 +2091,7 @@ go run ./core/cmd/larp --permission-mode auto --model ollama/qwen3.5 -p "clean u
 
 **Sprint goal:** Verify-then-escalate and a request router, measured against single-model runs.
 
-**Committed points:** 18
+**Committed points:** 21 (18 planned + CORE-125, added 2026-11-21)
 
 | ID | Title | Pts | Priority | Depends on |
 |---|---|---|---|---|
@@ -2100,6 +2100,7 @@ go run ./core/cmd/larp --permission-mode auto --model ollama/qwen3.5 -p "clean u
 | [CORE-107](tickets/CORE-107.md) | Request router (PrepareRequest) | 5 | Must-have | CORE-096, CORE-105 |
 | [CORE-108](tickets/CORE-108.md) | Routing eval | 3 | Must-have | CORE-106, CORE-107, CORE-097 |
 | [CORE-109](tickets/CORE-109.md) | Bug-bash buffer (Sprint 17) | 3 | Must-have | none |
+| [CORE-125](tickets/CORE-125.md) | decide/classify: Gemini Decisions API backend (added 2026-11-21) | 3 | Must-have | CORE-090 |
 
 Full ticket text is in [`tickets/`](tickets/); Phase 3 sprints do not repeat it here.
 
@@ -2492,6 +2493,7 @@ flowchart LR
     CORE101["CORE-101<br/>Permission modes and rules"]
     CORE102["CORE-102<br/>Auto mode: risk-tier classif"]
     CORE124["CORE-124<br/>Decision backend bake-off"]
+    CORE125["CORE-125<br/>Gemini Decisions API backend"]
     CORE103["CORE-103<br/>Auto mode eval set and the g"]
     CORE104["CORE-104<br/>Permission docs and examples"]:::should
   end
@@ -2543,6 +2545,7 @@ flowchart LR
   CORE094 --> CORE102
   CORE096 --> CORE102
   CORE090 --> CORE124
+  CORE090 --> CORE125
   CORE091 --> CORE124
   CORE097 --> CORE124
   CORE102 --> CORE124
@@ -2711,16 +2714,16 @@ Updated at the end of each sprint: done, slipped, re-estimates, velocity.
 | 5 | 21 | 21 (CORE-036…040) | none | Demo: `larp-rpc --mock`, conformance suite. |
 | 6 | 20 | 20 (CORE-041…046) | none (CORE-041 tokenizer check closed 2026-10-24, below) | Demo green (`long-session`, `extensions`). |
 | 7 | 19 (+6 stretch) | 25 (CORE-047…055, stretch included) | RC tag and teammate sign-offs (external, below) | Demo green from a clean clone (`make check`, `make cover`, `make vulncheck`, `-scenario fix-bug`). |
-| 8 | 20 | | | |
-| 9 | 19 | | | |
-| 10 | 23 | | | |
-| 11 | 19 | | | |
-| 12 | 17 | | | |
-| 13 | 20 | | | |
-| 14 | 20 | | | |
-| 15 | 19 | 16 (CORE-095, 096, 098, 099) + CORE-097 built | CORE-097's third criterion (run on 5 real sessions), to Sprint 16 | Checked against a real llama-server. No demo on a real session: none exist yet. See the Sprint 15 review. |
-| 16 | 18 | | | |
-| 17 | 18 | | | |
+| 8 | 20 | 20 (CORE-057…061), code | CORE-057: "two consecutive green runs" not met (see the CI note below) | Merged 2026-11-15 (PR #1). CORE-058's open box (system role) was delivered by CORE-060 and only needs ticking. |
+| 9 | 19 | 19 (CORE-062…066) | none in code | CORE-065's boxes are unticked, but the `pi compatibility` CI job that checks them passes. |
+| 10 | 23 | 23 (CORE-067…072) | CORE-072: CI green on three OSes, teammate confirmations | Tag `core/v1.0.0-rc.1` exists (on `74a81fd`, 2026-11-15). |
+| 11 | 19 | 19 (CORE-073…077) | none | |
+| 12 | 17 | 12 of 17 in code (CORE-079, 080, 082 complete; 078, 081 code done) | Needs an Anthropic key: CORE-078's real-API run, CORE-081's recorded-stream tests, CORE-083 (2, should-have) | Ollama provider added in CORE-088 as the keyless real-model path. |
+| 13 | 20 | 18 (CORE-084, 085, 086, 088) | CORE-087 (2): the PLAN M4 run on a real task is not done | CORE-088's box ("every bug fixed has a regression test") still needs a check. TUI landed separately (PRs #3, #4; D-071). |
+| 14 | 20 | 20 (CORE-089…094) | none | Committed `f0e5068` (2026-11-20). No separate review written. |
+| 15 | 19 | 16 (CORE-095, 096, 098, 099) + CORE-097 built | CORE-097's third criterion (run on 5 real sessions), to Sprint 16 | Checked against a real llama-server. No demo on a real session: none exist yet. See the Sprint 15 review. Committed `3620a28`. |
+| 16 | 21 | 13 committed (CORE-100, 101, 102); CORE-104 (2) written, not committed | CORE-124 (3): two runs; D-083 built from the first; D-084 chose d1 → stronger tier at a tier floor of 0.9 (`examples/autoperm/`). Not met: the question set isn't from replays, and there is no hosted candidate yet (CORE-125). CORE-103 (3): eval set written, gate not run. CORE-097's real-session run still open | Bake-off ran 2026-11-21 (`decide/testdata/bakeoff/REPORT.md`). Uncommitted: a CORE-102 cache-key fix and the eval code (`make check` fails on gofumpt until `make fmt`). |
+| 17 | 21 | | | |
 | 18 | 19 | | | |
 | 19 | 17 | | | |
 | 20 | 16 | | | |
@@ -3004,8 +3007,8 @@ documented. CORE-097 (3) is built, but its third acceptance criterion is carried
   CORE-102. Plan: record about 5 sessions with larp against a llama-server before CORE-102 lands (Ollama also
   counts), replay them once it has, and write the result in the Sprint 16 review. CORE-124 and CORE-103 depend on it.
 - **The tickets' definition-of-done boxes** are unticked on all five, as on the Sprint 14 tickets. They need a PR, a
-  green CI run on Linux, macOS and Windows, and commits that start with `CORE-0xx:`. The Sprint 15 work is not
-  committed yet.
+  green CI run on Linux, macOS and Windows, and commits that start with `CORE-0xx:`. (Update 2026-11-21: the
+  Sprint 15 work is committed as `3620a28` on `phase-3-decisions`; Phase 3 goes to `main` as one PR at the end.)
 - **The demo** (`larp replay ... > decisions.jsonl`) has run only on the recorded session in the tests, not on a
   real session, for the same reason as CORE-097.
 
@@ -3013,3 +3016,18 @@ documented. CORE-097 (3) is built, but its third acceptance criterion is carried
 
 **Open question:** test runs create empty directories under the real `~/.larp/sessions` (53 of them, named after test
 temp directories). The cause is not investigated; a test is probably not isolating `LARP_HOME`.
+(Answered 2026-11-21: all 64 files under `~/.larp/sessions` come from the `"persist"` case of `TestRunTaskFailures`
+in `headless/headless_test.go`, which sets `Persist: true` without `t.Setenv("LARP_HOME", …)`.)
+
+### CI on `main` (checked 2026-11-21)
+
+The last three runs on `main` failed (2026-11-16 schedule, PR #3 and PR #4 merges); the last green run was
+2026-11-16 06:40. None of the failures reproduce locally (macOS, `-race -count=100`).
+
+| Failure | Where | Cause | Kind |
+|---|---|---|---|
+| `govulncheck`: GO-2026-5320 | lint job, since the TUI merges | `github.com/yuin/goldmark` v1.7.8 (indirect, via Glamour); fixed in v1.7.17 | dependency |
+| `TestRetryController` hangs for 10 min | Windows; Linux flake hunt | `bifrostx` sends `StreamRetry` *before* registering its backoff, so an `AbortRetry` right after the event finds nothing waiting and the (1 h test) backoff runs out. Register the abort channel before sending the event | **product race** |
+| `TestManualCompact`: `TokensAfter >= TokensBefore`, then a nil-`Run` panic | Linux flake hunt | The cut compacted a single message, and the digest (488 tokens) was bigger than what it replaced (477). Compaction should not apply a result that does not shrink the context; the test's follow-up panic is collateral | product (minor) + test |
+| `TestSummaryFallbacks/empty` | Windows | The 50 ms summary timeout fired on a slow runner before the "empty" reply arrived | test timing |
+| `TestBashMillionLines` 8.4 s against a 5 s budget | Linux flake hunt | Shared runner under `-race -count=20` | test budget |
