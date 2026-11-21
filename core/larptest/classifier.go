@@ -27,6 +27,7 @@ type MockClassifier struct {
 	provider string
 	model    string
 	uncal    bool
+	usage    *contract.Usage
 	calls    int
 	requests []*contract.ClassifyRequest
 }
@@ -125,6 +126,14 @@ func (m *MockClassifier) Uncalibrated(v bool) *MockClassifier {
 	return m
 }
 
+// WithUsage makes every result report a copy of u as its usage.
+func (m *MockClassifier) WithUsage(u *contract.Usage) *MockClassifier {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.usage = u
+	return m
+}
+
 // Calls returns the number of Classify calls so far.
 func (m *MockClassifier) Calls() int {
 	m.mu.Lock()
@@ -147,6 +156,11 @@ func (m *MockClassifier) Classify(ctx context.Context, req *contract.ClassifyReq
 	m.requests = append(m.requests, req)
 	latency, fixedErr, failures, failErr := m.latency, m.err, m.failures, m.failErr
 	api, provider, model, uncal := m.api, m.provider, m.model, m.uncal
+	var usage *contract.Usage
+	if m.usage != nil {
+		u := *m.usage
+		usage = &u
+	}
 	script := make(map[string]func(contract.Question) (contract.Answer, error), len(m.answers))
 	for id, fn := range m.answers {
 		script[id] = fn
@@ -193,6 +207,6 @@ func (m *MockClassifier) Classify(ctx context.Context, req *contract.ClassifyReq
 	return &contract.ClassifyResult{
 		API: api, Provider: provider, Model: model, Answers: answers,
 		StopReason: contract.ClassifierStop, Timestamp: start.UnixMilli(),
-		DurationMs: time.Since(start).Milliseconds(), Uncalibrated: uncal,
+		DurationMs: time.Since(start).Milliseconds(), Uncalibrated: uncal, Usage: usage,
 	}, nil
 }

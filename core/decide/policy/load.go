@@ -62,11 +62,8 @@ func Load(opts LoadOptions) (*Loaded, error) {
 			l.Warnings = applyProject(&l.Policy, project, path)
 		}
 	}
-	for _, h := range sortedHooks(l.Policy.Hooks) {
-		hp := l.Policy.Hooks[h]
-		if len(hp.Floors) > len(hp.Tiers) && len(hp.Floors) > 0 {
-			return nil, fmt.Errorf("policy: hooks.%s: %d floors for %d tiers", h, len(hp.Floors), len(hp.Tiers))
-		}
+	if err := checkFloorCounts(l.Policy); err != nil {
+		return nil, err
 	}
 	return l, nil
 }
@@ -87,7 +84,7 @@ func readFile(path string, backends []string) (Policy, bool, error) {
 }
 
 // applyUser lays a file over the policy: whatever it sets replaces what was there, except that
-// thresholds and actions are merged key by key.
+// thresholds, actions and questions are merged key by key (a question's fields one by one).
 func applyUser(dst *Policy, src Policy) {
 	for h, s := range src.Hooks {
 		d := dst.Hooks[h]
@@ -105,8 +102,30 @@ func applyUser(dst *Policy, src Policy) {
 		}
 		d.Thresholds = mergeThresholds(d.Thresholds, s.Thresholds)
 		d.Actions = mergeActions(d.Actions, s.Actions)
+		for q, sq := range s.Questions {
+			dq := d.Questions[q]
+			if sq.Enabled != nil {
+				on := *sq.Enabled
+				dq.Enabled = &on
+			}
+			if sq.Floors != nil {
+				dq.Floors = slices.Clone(sq.Floors)
+			}
+			d.Questions = withQuestion(d.Questions, q, dq)
+		}
 		dst.Hooks[h] = d
 	}
+}
+
+// withQuestion returns a copy of qs with q set to qp, so a policy never shares its map with the
+// file it came from.
+func withQuestion(qs map[string]QuestionPolicy, q string, qp QuestionPolicy) map[string]QuestionPolicy {
+	out := maps.Clone(qs)
+	if out == nil {
+		out = map[string]QuestionPolicy{}
+	}
+	out[q] = qp
+	return out
 }
 
 func mergeThresholds(base, over map[string]float64) map[string]float64 {
@@ -148,6 +167,8 @@ func mergeActions(base, over map[string]map[string]Action) map[string]map[string
 //   - timeout: shorter, which can only make a classification fail sooner;
 //   - actions: at least as strict (block < ask < allow), and only where the policy already
 //     has one; a block is always accepted;
+//   - questions: a question may be enabled (an extra check only adds asks) but not disabled,
+//     and its floors only raised, element by element, over the floors that apply to it;
 //   - tiers: not changeable by a project.
 func applyProject(dst *Policy, src Policy, file string) []string {
 	var warns []string
@@ -215,6 +236,34 @@ func applyProject(dst *Policy, src Policy, file string) []string {
 				}
 			}
 		}
+		for _, q := range slices.Sorted(maps.Keys(s.Questions)) {
+			sq, dq := s.Questions[q], d.Questions[q]
+			if sq.Enabled != nil {
+				if *sq.Enabled {
+					on := true
+					dq.Enabled = &on
+				} else {
+					warn(h, "questions.%s: a project cannot disable a question", q)
+				}
+			}
+			if sq.Floors != nil {
+				floors := slices.Clone(d.FloorsFor(q))
+				for i, f := range sq.Floors {
+					switch {
+					case i >= len(d.Tiers):
+						warn(h, "questions.%s.floors[%d] has no tier", q, i)
+					case i >= len(floors):
+						floors = append(floors, f)
+					case f >= floors[i]:
+						floors[i] = f
+					default:
+						warn(h, "questions.%s.floors[%d] %v is lower than the user's %v", q, i, f, floors[i])
+					}
+				}
+				dq.Floors = floors
+			}
+			d.Questions = withQuestion(d.Questions, q, dq)
+		}
 		dst.Hooks[h] = d
 	}
 	return warns
@@ -255,11 +304,8 @@ func LoadFile(path string, backends []string) (*Loaded, error) {
 	}
 	l := &Loaded{Policy: Defaults(), Files: []string{path}}
 	applyUser(&l.Policy, p)
-	for _, h := range sortedHooks(l.Policy.Hooks) {
-		hp := l.Policy.Hooks[h]
-		if len(hp.Floors) > len(hp.Tiers) && len(hp.Floors) > 0 {
-			return nil, fmt.Errorf("policy: hooks.%s: %d floors for %d tiers", h, len(hp.Floors), len(hp.Tiers))
-		}
+	if err := checkFloorCounts(l.Policy); err != nil {
+		return nil, err
 	}
 	return l, nil
 }

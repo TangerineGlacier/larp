@@ -6,13 +6,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"time"
 )
 
 // hookKeys are the keys a hook's object may have.
-var hookKeys = []string{"mode", "tiers", "floors", "thresholds", "timeout", "actions"}
+var hookKeys = []string{"mode", "tiers", "floors", "thresholds", "timeout", "actions", "questions"}
+
+// questionKeys are the keys a question's object may have.
+var questionKeys = []string{"enabled", "floors"}
 
 // Parse reads one policy file. data is the file's content and name is used in errors. Unknown
 // keys, bad values and tiers that are not in backends are errors that name the file; an
@@ -74,6 +78,17 @@ func checkHook(h HookPolicy, backends []string) error {
 			}
 		}
 	}
+	for _, q := range slices.Sorted(maps.Keys(h.Questions)) {
+		qp := h.Questions[q]
+		if h.Tiers != nil && len(qp.Floors) > len(h.Tiers) {
+			return fmt.Errorf("questions.%s: %d floors for %d tiers", q, len(qp.Floors), len(h.Tiers))
+		}
+		for i, f := range qp.Floors {
+			if !unit(f) {
+				return fmt.Errorf("questions.%s.floors[%d] is %v, not in [0, 1]", q, i, f)
+			}
+		}
+	}
 	return nil
 }
 
@@ -132,6 +147,10 @@ func (w *walker) allowed(path []string) []string {
 	case 2:
 		if path[0] == "hooks" {
 			return hookKeys
+		}
+	case 4:
+		if path[0] == "hooks" && path[2] == "questions" {
+			return questionKeys
 		}
 	}
 	return nil

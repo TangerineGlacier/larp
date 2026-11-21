@@ -3,6 +3,7 @@ package policy
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 )
@@ -119,6 +120,68 @@ type HookPolicy struct {
 	// Actions maps a case to an action, by mode and then by class: for the permission hook,
 	// actions["auto"]["external"] is what auto mode does with an external-tier call.
 	Actions map[string]map[string]Action `json:"actions,omitempty"`
+	// Questions is the policy of each question the hook asks, by the question's ID. Each hook
+	// documents its question IDs and which of them are optional.
+	Questions map[string]QuestionPolicy `json:"questions,omitempty"`
+}
+
+// QuestionPolicy is the policy of one question a hook asks.
+type QuestionPolicy struct {
+	// Enabled turns an optional question on or off. Unset keeps the hook's default; a question
+	// the hook always asks ignores it.
+	Enabled *bool `json:"enabled,omitempty"`
+	// Floors replaces the hook's floors for this question: Floors[i] is tier i's confidence
+	// floor for its answers. A question answered well by a small model can keep a low floor
+	// while a harder one goes to the next tier more often.
+	Floors []float64 `json:"floors,omitempty"`
+}
+
+// FloorsFor returns the floors that apply to question q: its own, or else the hook's.
+func (h HookPolicy) FloorsFor(q string) []float64 {
+	if qp, ok := h.Questions[q]; ok && qp.Floors != nil {
+		return qp.Floors
+	}
+	return h.Floors
+}
+
+// QuestionFloors returns the questions that have floors of their own, for classify.Tiered.
+func (h HookPolicy) QuestionFloors() map[string][]float64 {
+	var out map[string][]float64
+	for q, qp := range h.Questions {
+		if qp.Floors == nil {
+			continue
+		}
+		if out == nil {
+			out = map[string][]float64{}
+		}
+		out[q] = qp.Floors
+	}
+	return out
+}
+
+// QuestionEnabled reports whether the optional question q is asked: the policy's setting, or
+// def when the policy leaves it unset.
+func (h HookPolicy) QuestionEnabled(q string, def bool) bool {
+	if qp, ok := h.Questions[q]; ok && qp.Enabled != nil {
+		return *qp.Enabled
+	}
+	return def
+}
+
+// checkFloorCounts reports a hook whose floors, its own or a question's, outnumber its tiers.
+func checkFloorCounts(p Policy) error {
+	for _, h := range sortedHooks(p.Hooks) {
+		hp := p.Hooks[h]
+		if len(hp.Floors) > len(hp.Tiers) && len(hp.Floors) > 0 {
+			return fmt.Errorf("policy: hooks.%s: %d floors for %d tiers", h, len(hp.Floors), len(hp.Tiers))
+		}
+		for _, q := range slices.Sorted(maps.Keys(hp.Questions)) {
+			if n := len(hp.Questions[q].Floors); n > len(hp.Tiers) {
+				return fmt.Errorf("policy: hooks.%s.questions.%s: %d floors for %d tiers", h, q, n, len(hp.Tiers))
+			}
+		}
+	}
+	return nil
 }
 
 // Active reports whether the hook can run: it is not off and it has a backend to ask.

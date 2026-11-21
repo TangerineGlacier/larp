@@ -21,7 +21,8 @@ const TieredAPI = "tiered"
 //
 // Floors[i] is tier i's floor, compared with contract.Confidence of each answer. There may be
 // one floor fewer than there are tiers (the last tier has nothing to escalate to, so its
-// answers are always kept); missing floors are zero, which never escalates.
+// answers are always kept); missing floors are zero, which never escalates. QuestionFloors
+// replaces Floors for the questions it names, so each question can escalate at its own level.
 //
 // A tier that fails is skipped: its questions go to the next tier, as if its answers had been
 // below the floor. When a later tier fails, the best answer found so far for a question is
@@ -35,6 +36,8 @@ const TieredAPI = "tiered"
 type Tiered struct {
 	Tiers  []contract.Classifier
 	Floors []float64
+	// QuestionFloors are the floors of single questions, by question ID, used instead of Floors.
+	QuestionFloors map[string][]float64
 }
 
 var _ contract.Classifier = (*Tiered)(nil)
@@ -98,14 +101,30 @@ func (t *Tiered) Validate() error {
 			return fmt.Errorf("tiered classifier: floor %d is %v, not in [0, 1]", i, f)
 		}
 	}
+	for _, q := range slices.Sorted(maps.Keys(t.QuestionFloors)) {
+		fs := t.QuestionFloors[q]
+		if len(fs) > len(t.Tiers) {
+			return fmt.Errorf("tiered classifier: question %s: %d floors for %d tiers", q, len(fs), len(t.Tiers))
+		}
+		for i, f := range fs {
+			if f < 0 || f > 1 {
+				return fmt.Errorf("tiered classifier: question %s: floor %d is %v, not in [0, 1]", q, i, f)
+			}
+		}
+	}
 	return nil
 }
 
-func (t *Tiered) floor(tier int) float64 {
-	if tier >= len(t.Tiers)-1 || tier >= len(t.Floors) {
+// floor is the floor of question id at a tier: the question's own floors if it has them.
+func (t *Tiered) floor(tier int, id string) float64 {
+	floors := t.Floors
+	if fs, ok := t.QuestionFloors[id]; ok {
+		floors = fs
+	}
+	if tier >= len(t.Tiers)-1 || tier >= len(floors) {
 		return 0
 	}
-	return t.Floors[tier]
+	return floors[tier]
 }
 
 // Classify implements contract.Classifier.
@@ -148,7 +167,6 @@ func (t *Tiered) Classify(ctx context.Context, req *contract.ClassifyRequest) (*
 		top = tier
 		res.API, res.Provider, res.Model = TieredAPI, got.Provider, got.Model
 		usage = addUsagePtr(usage, got.Usage)
-		floor := t.floor(tier)
 		var next []string
 		for _, id := range pending {
 			a := got.Answers[id]
@@ -158,7 +176,7 @@ func (t *Tiered) Classify(ctx context.Context, req *contract.ClassifyRequest) (*
 			res.Sources[id] = contract.AnswerSource{
 				Tier: tier, API: got.API, Provider: got.Provider, Model: got.Model, Uncalibrated: !got.Calibrated(id),
 			}
-			if contract.Confidence(a) < floor {
+			if contract.Confidence(a) < t.floor(tier, id) {
 				next = append(next, id)
 			}
 		}
@@ -194,6 +212,10 @@ func subRequest(req *contract.ClassifyRequest, ids []string) *contract.ClassifyR
 	}
 	return sub
 }
+
+// SumUsage adds u to total, either of which may be nil, and returns the sum (nil when both are).
+// It leaves both unchanged.
+func SumUsage(total, u *contract.Usage) *contract.Usage { return addUsagePtr(total, u) }
 
 func addUsagePtr(total, u *contract.Usage) *contract.Usage {
 	if u == nil {

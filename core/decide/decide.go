@@ -138,7 +138,7 @@ func (l *Layer) classifier(hp policy.HookPolicy) contract.Classifier {
 	if timeout <= 0 {
 		timeout = policy.DefaultTimeout
 	}
-	return classify.WithTimeout(&classify.Tiered{Tiers: tiers, Floors: hp.Floors}, timeout)
+	return classify.WithTimeout(&classify.Tiered{Tiers: tiers, Floors: hp.Floors, QuestionFloors: hp.QuestionFloors()}, timeout)
 }
 
 // backend opens a named backend once. A backend that cannot be opened is kept as a classifier

@@ -257,11 +257,13 @@ func TestTieredCancellation(t *testing.T) {
 func TestTieredValidate(t *testing.T) {
 	ok := mock("0")
 	for name, tiered := range map[string]*Tiered{
-		"no tiers":       {},
-		"nil tier":       {Tiers: []contract.Classifier{nil}},
-		"too many":       {Tiers: []contract.Classifier{ok}, Floors: []float64{0.5, 0.5}},
-		"floor too big":  {Tiers: []contract.Classifier{ok, ok}, Floors: []float64{1.5}},
-		"floor negative": {Tiers: []contract.Classifier{ok, ok}, Floors: []float64{-0.1}},
+		"no tiers":                 {},
+		"nil tier":                 {Tiers: []contract.Classifier{nil}},
+		"too many":                 {Tiers: []contract.Classifier{ok}, Floors: []float64{0.5, 0.5}},
+		"floor too big":            {Tiers: []contract.Classifier{ok, ok}, Floors: []float64{1.5}},
+		"floor negative":           {Tiers: []contract.Classifier{ok, ok}, Floors: []float64{-0.1}},
+		"question floors too many": {Tiers: []contract.Classifier{ok}, QuestionFloors: map[string][]float64{"a": {0.5, 0.5}}},
+		"question floor too big":   {Tiers: []contract.Classifier{ok, ok}, QuestionFloors: map[string][]float64{"a": {1.5}}},
 	} {
 		if _, err := tiered.Classify(context.Background(), tieredRequest()); err == nil {
 			t.Errorf("%s: no error", name)
@@ -306,5 +308,39 @@ func TestWithTimeout(t *testing.T) {
 	}
 	if WithTimeout(fast, 0) != contract.Classifier(fast) {
 		t.Error("zero timeout wraps")
+	}
+}
+
+// A question with floors of its own escalates at its own level; the others use Floors.
+func TestTieredQuestionFloors(t *testing.T) {
+	first := mock("0").Choice("a", "p", 0.7).Bool("b", 0.9) // b's confidence is 0.9
+	second := mock("1").Choice("a", "q", 0.99).Bool("b", 0.99)
+	tiered := &Tiered{
+		Tiers:          []contract.Classifier{first, second},
+		Floors:         []float64{0.95},                  // would send both questions on
+		QuestionFloors: map[string][]float64{"a": {0.6}}, // a is kept at 0.7
+	}
+	res, err := tiered.Classify(context.Background(), tieredRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Sources["a"].Tier != 0 || res.Sources["b"].Tier != 1 {
+		t.Errorf("sources %+v", res.Sources)
+	}
+	if reqs := second.Requests(); len(reqs) != 1 || len(reqs[0].Questions) != 1 || reqs[0].Questions["b"] == nil {
+		t.Errorf("the second tier was asked %+v", reqs)
+	}
+}
+
+func TestSumUsage(t *testing.T) {
+	a := &contract.Usage{InputTokens: 1, TotalTokens: 1}
+	if SumUsage(nil, nil) != nil {
+		t.Error("nil + nil")
+	}
+	if got := SumUsage(nil, a); got == a || got.TotalTokens != 1 {
+		t.Errorf("nil + a = %+v", got)
+	}
+	if got := SumUsage(a, a); got.TotalTokens != 2 || a.TotalTokens != 1 {
+		t.Errorf("a + a = %+v, a = %+v", got, a)
 	}
 }

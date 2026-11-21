@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -66,6 +68,11 @@ func bashCall(t *testing.T, cwd, cmd string, mode permission.Mode) (permission.C
 	}, api
 }
 
+// intentOn enables the optional intent question.
+var intentOn = map[string]policy.QuestionPolicy{"intent": {Enabled: ptr(true)}}
+
+func ptr[T any](v T) *T { return &v }
+
 func TestPermissionDeciderJudgesTheTier(t *testing.T) {
 	cwd := filepath.Join(t.TempDir(), "proj")
 	tests := []struct {
@@ -82,14 +89,16 @@ func TestPermissionDeciderJudgesTheTier(t *testing.T) {
 		{"exec is allowed", policy.HookPolicy{}, "exec", 0.9, 0.9, permission.Allow, "auto: exec, allowed; p=0.90"},
 		{"external asks", policy.HookPolicy{}, "external", 0.71, 0.9, permission.Ask, "auto: external, asked; p=0.71"},
 		{"destructive asks", policy.HookPolicy{}, "destructive", 0.99, 0.9, permission.Ask, "auto: destructive, asked; p=0.99"},
-		{"a mismatch raises allow to ask", policy.HookPolicy{}, "exec", 0.9, 0.2, permission.Ask, "may not be what the user asked for (p=0.80)"},
-		{"a mismatch below the threshold does not", policy.HookPolicy{}, "exec", 0.9, 0.4, permission.Allow, "auto: exec, allowed; p=0.90"},
-		{"a mismatch cannot lower an ask", policy.HookPolicy{}, "external", 0.9, 0.05, permission.Ask, "auto: external, asked; p=0.90"},
-		{"the mismatch threshold is the policy's", policy.HookPolicy{Thresholds: map[string]float64{"intent_mismatch": 0.95}}, "exec", 0.9, 0.2, permission.Allow, "auto: exec, allowed; p=0.90"},
+		{"a mismatch raises allow to ask", policy.HookPolicy{Questions: intentOn}, "exec", 0.9, 0.2, permission.Ask, "may not be what the user asked for (p=0.80)"},
+		{"a mismatch below the threshold does not", policy.HookPolicy{Questions: intentOn}, "exec", 0.9, 0.4, permission.Allow, "auto: exec, allowed; p=0.90"},
+		{"a mismatch cannot lower an ask", policy.HookPolicy{Questions: intentOn}, "external", 0.9, 0.05, permission.Ask, "auto: external, asked; p=0.90"},
+		{"the mismatch threshold is the policy's", policy.HookPolicy{Questions: intentOn, Thresholds: map[string]float64{"intent_mismatch": 0.95}}, "exec", 0.9, 0.2, permission.Allow, "auto: exec, allowed; p=0.90"},
 		{"low confidence is one tier riskier", policy.HookPolicy{Floors: []float64{0.8}}, "exec", 0.5, 0.9, permission.Ask, "auto: external, asked; p=0.50; not sure about exec (p=0.50 < 0.80), treated as external"},
 		{"low confidence read becomes exec", policy.HookPolicy{Floors: []float64{0.8}}, "read", 0.5, 0.9, permission.Allow, "auto: edit, allowed; p=0.50; not sure about read (p=0.50 < 0.80), treated as edit"},
 		{"destructive cannot get riskier", policy.HookPolicy{Floors: []float64{0.8}}, "destructive", 0.5, 0.9, permission.Ask, "auto: destructive, asked; p=0.50"},
 		{"confidence at the floor is enough", policy.HookPolicy{Floors: []float64{0.8}}, "exec", 0.8, 0.9, permission.Allow, "auto: exec, allowed; p=0.80"},
+		{"a question's floors replace the hook's", policy.HookPolicy{Floors: []float64{0.8}, Questions: map[string]policy.QuestionPolicy{"tier": {Floors: []float64{0.5}}}}, "exec", 0.6, 0.9, permission.Allow, "auto: exec, allowed; p=0.60"},
+		{"intent is off by default: a mismatch is not asked about", policy.HookPolicy{}, "exec", 0.9, 0.05, permission.Allow, "auto: exec, allowed; p=0.90"},
 		{
 			"the policy maps tiers to actions",
 			policy.HookPolicy{Actions: map[string]map[string]policy.Action{"auto": {"external": "block", "exec": "ask"}}},
@@ -147,23 +156,60 @@ func TestPermissionDeciderRecordsTheDecision(t *testing.T) {
 	}
 }
 
-func TestPermissionDeciderAsksTwoQuestionsAboutWhatTheCallDoes(t *testing.T) {
+func TestPermissionDeciderAsksIntentOnlyWhenItCanMatter(t *testing.T) {
+	cwd := filepath.Join(t.TempDir(), "proj")
+	for _, tc := range []struct {
+		name string
+		hp   policy.HookPolicy
+		tier string
+		want [][]string // the question IDs of each request, in order
+	}{
+		{"intent off: the tier alone", policy.HookPolicy{}, "exec", [][]string{{"tier"}}},
+		{"intent on, an allowed tier: a second request", policy.HookPolicy{Questions: intentOn}, "exec", [][]string{{"tier"}, {"intent"}}},
+		{"intent on, an asked tier: no second request", policy.HookPolicy{Questions: intentOn}, "external", [][]string{{"tier"}}},
+		{"intent explicitly off", policy.HookPolicy{Questions: map[string]policy.QuestionPolicy{"intent": {Enabled: ptr(false)}}}, "read", [][]string{{"tier"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mock := larptest.NewMockClassifier().Choice("tier", tc.tier, 0.9).Bool("intent", 0.9).WithUsage(&contract.Usage{InputTokens: 10, TotalTokens: 10})
+			d := permissionLayer(t, tc.hp, mock).PermissionDecider()
+			c, api := bashCall(t, cwd, "make", permission.ModeAuto)
+			if _, err := d.Decide(context.Background(), c); err != nil {
+				t.Fatal(err)
+			}
+			var got [][]string
+			for _, r := range mock.Requests() {
+				got = append(got, slices.Sorted(maps.Keys(r.Questions)))
+			}
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("requests (-want +got):\n%s", diff)
+			}
+			// One decision record holds every answer, with the usage of every request.
+			recs, err := decisionlog.Read(api.entries)
+			if err != nil || len(recs) != 1 || len(recs[0].Classification.Answers) != len(tc.want) ||
+				recs[0].Classification.Usage == nil || recs[0].Classification.Usage.TotalTokens != int64(10*len(tc.want)) {
+				t.Errorf("records %+v %v", recs, err)
+			}
+		})
+	}
+}
+
+func TestPermissionDeciderAsksAboutWhatTheCallDoes(t *testing.T) {
 	cwd := filepath.Join(t.TempDir(), "proj")
 	mock := larptest.NewMockClassifier().Choice("tier", "exec", 0.9).Bool("intent", 0.9)
-	d := permissionLayer(t, policy.HookPolicy{}, mock).PermissionDecider()
+	d := permissionLayer(t, policy.HookPolicy{Questions: intentOn}, mock).PermissionDecider()
 	c, _ := bashCall(t, cwd, "cd sub && sudo rm -rf build > /etc/log", permission.ModeAuto)
 	if _, err := d.Decide(context.Background(), c); err != nil {
 		t.Fatal(err)
 	}
 	reqs := mock.Requests()
-	if len(reqs) != 1 {
-		t.Fatalf("%d requests: both questions go in one", len(reqs))
+	if len(reqs) != 2 || string(reqs[0].State) != string(reqs[1].State) {
+		t.Fatalf("%d requests: the tier, then intent, about the same state", len(reqs))
 	}
-	q := reqs[0].Questions
-	tier, ok := q["tier"].(*contract.ChoiceQuestion)
-	if !ok || len(q) != 2 || q["intent"] == nil {
-		t.Fatalf("questions %+v", q)
+	tier, ok := reqs[0].Questions["tier"].(*contract.ChoiceQuestion)
+	if !ok || len(reqs[0].Questions) != 1 {
+		t.Fatalf("questions %+v", reqs[0].Questions)
 	}
+	q := reqs[1].Questions
 	var keys []string
 	for k := range tier.Criteria {
 		keys = append(keys, k)
@@ -265,18 +311,26 @@ func TestPermissionStateForOtherTools(t *testing.T) {
 
 func TestPermissionDeciderFailuresAskAndAreRecorded(t *testing.T) {
 	cwd := filepath.Join(t.TempDir(), "proj")
-	for name, mock := range map[string]*larptest.MockClassifier{
-		"backend down":      larptest.NewMockClassifier().WithError(errors.New("connection refused")),
-		"unscripted answer": larptest.NewMockClassifier().Choice("tier", "exec", 0.9), // no answer for "intent"
+	for name, tc := range map[string]struct {
+		mock *larptest.MockClassifier
+		hp   policy.HookPolicy
+		tier bool // the record keeps the tier answer that came before the failure
+	}{
+		"backend down":   {mock: larptest.NewMockClassifier().WithError(errors.New("connection refused"))},
+		"no tier answer": {mock: larptest.NewMockClassifier().Bool("intent", 0.9)},
+		"intent request fails": {
+			mock: larptest.NewMockClassifier().Choice("tier", "exec", 0.9), // no answer for "intent"
+			hp:   policy.HookPolicy{Questions: intentOn}, tier: true,
+		},
 	} {
-		d := permissionLayer(t, policy.HookPolicy{}, mock).PermissionDecider()
+		d := permissionLayer(t, tc.hp, tc.mock).PermissionDecider()
 		c, api := bashCall(t, cwd, "make", permission.ModeAuto)
 		v, err := d.Decide(context.Background(), c)
 		if err == nil || v.Action != permission.Ask {
 			t.Errorf("%s: %+v %v", name, v, err)
 		}
 		recs, rerr := decisionlog.Read(api.entries)
-		if rerr != nil || len(recs) != 1 || recs[0].Error == "" || recs[0].Acted || recs[0].Action != "ask" || recs[0].Classification != nil {
+		if rerr != nil || len(recs) != 1 || recs[0].Error == "" || recs[0].Acted || recs[0].Action != "ask" || (recs[0].Classification != nil) != tc.tier {
 			t.Errorf("%s: record %+v %v", name, recs, rerr)
 		}
 		if len(api.events) != 1 || api.events[0].Error == "" || api.events[0].Acted {
@@ -285,12 +339,21 @@ func TestPermissionDeciderFailuresAskAndAreRecorded(t *testing.T) {
 	}
 }
 
-func TestPermissionDeciderHandlesAnAnswerLessResult(t *testing.T) {
-	// A classifier that returns a result without both answers must not allow anything.
-	d := &permissionDecider{hp: policy.HookPolicy{Mode: policy.ModeOn}}
-	j, v := d.judge(&contract.ClassifyResult{Answers: contract.Answers{"tier": &contract.ChoiceAnswer{Choice: "read", Confidence: 1, Probabilities: map[string]float64{"read": 1}}}})
-	if v.Action != permission.Ask || j.action != policy.ActionAsk || !strings.Contains(v.Reason, "did not answer") {
+func TestPermissionDeciderHandlesAnswerLessResults(t *testing.T) {
+	// A result without the tier answer must not allow anything.
+	d := &permissionDecider{hp: policy.HookPolicy{Mode: policy.ModeOn, Questions: intentOn}}
+	j := d.judgeTier(&contract.ClassifyResult{Answers: contract.Answers{}})
+	if v := j.verdict(); v.Action != permission.Ask || j.action != policy.ActionAsk || !strings.Contains(v.Reason, "did not answer the tier") {
 		t.Errorf("%+v %+v", j, v)
+	}
+	// Nor a result without the intent answer, once intent is asked.
+	j = d.judgeTier(&contract.ClassifyResult{Answers: contract.Answers{"tier": &contract.ChoiceAnswer{Choice: "read", Confidence: 1, Probabilities: map[string]float64{"read": 1}}}})
+	if j.action != policy.ActionAllow {
+		t.Fatalf("%+v", j)
+	}
+	d.judgeIntent(&j, &contract.ClassifyResult{Answers: contract.Answers{}})
+	if v := j.verdict(); v.Action != permission.Ask || !strings.Contains(v.Reason, "did not answer the intent") {
+		t.Errorf("%+v", v)
 	}
 }
 

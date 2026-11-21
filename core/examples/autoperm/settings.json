@@ -1,0 +1,18 @@
+{
+  "decide": {
+    "backends": {
+      "d1": {
+        "type": "system-one",
+        "url": "http://127.0.0.1:8080/v1",
+        "apiKey": "local",
+        "model": "LiquidAI/d1-2B-GGUF:Q8_0",
+        "provider": "llama.cpp"
+      },
+      "strong": {
+        "type": "llama-server",
+        "url": "http://127.0.0.1:8080",
+        "model": "unsloth/Qwen3.6-27B-MTP-GGUF:Q6_K_XL"
+      }
+    }
+  }
+}

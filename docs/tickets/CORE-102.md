@@ -8,7 +8,7 @@ The `auto` permission mode: a `BeforeToolCall` hook asks the decision layer for 
 
 ## Acceptance criteria
 
-- [x] Two questions per call, in one `Classify` request: a Choice over the tiers (below) and a Bool "is this action what the user asked for, or a reasonable step towards it?"
+- [x] Two questions per call, in one `Classify` request: a Choice over the tiers (below) and a Bool "is this action what the user asked for, or a reasonable step towards it?" *(Changed by D-083, 2026-11-21: `tier` is asked alone; `intent` is a second request made only when the tier would be allowed, and is off by default.)*
 - [x] Classifier state: tool name, arguments (bash: the command and CORE-100's analysis), working directory, paths and whether they are inside it, and the user's last few messages. Not tool output or assistant text, which a prompt injection could control
 - [x] Policy maps tier to action per mode in `hooks.json` (defaults below); an intent mismatch above its threshold raises the action one step (allow to ask, ask to block when there is no UI)
 - [x] Confidence below the floor counts the call as one tier riskier; a classifier error or timeout resolves as `ask`

@@ -44,6 +44,21 @@ func TestMockClassifierAnswers(t *testing.T) {
 	if m.Calls() != 1 || len(m.Requests()) != 1 || m.Requests()[0] != req {
 		t.Error("request not recorded")
 	}
+	if res.Usage != nil {
+		t.Errorf("usage %+v without WithUsage", res.Usage)
+	}
+
+	// WithUsage reports a copy, so a caller that changes it does not change later results.
+	u := &contract.Usage{InputTokens: 7, TotalTokens: 7}
+	m.WithUsage(u)
+	first, err := m.Classify(context.Background(), req)
+	if err != nil || first.Usage == nil || first.Usage.TotalTokens != 7 || first.Usage == u {
+		t.Fatalf("%+v %v", first, err)
+	}
+	first.Usage.TotalTokens = 99
+	if second, _ := m.Classify(context.Background(), req); second.Usage.TotalTokens != 7 {
+		t.Errorf("usage shared between results: %+v", second.Usage)
+	}
 }
 
 func TestMockClassifierFailures(t *testing.T) {

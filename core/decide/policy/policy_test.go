@@ -148,6 +148,10 @@ func TestParseErrors(t *testing.T) {
 		{"not an object", `[]`, []string{"x.json"}},
 		{"truncated", "{\n\"hooks\": {", []string{"x.json:2", "unexpected end"}},
 		{"empty", "  \n", []string{"x.json", "empty"}},
+		{"unknown question key", "{\"hooks\": {\"permission\": {\"questions\": {\"intent\": {\n\"on\": true}}}}}", []string{"x.json:2", `unknown key "on"`, "hooks.permission.questions.intent", "enabled, floors"}},
+		{"question floor range", `{"hooks":{"permission":{"questions":{"tier":{"floors":[2]}}}}}`, []string{"hooks.permission: questions.tier.floors[0]"}},
+		{"too many question floors", `{"hooks":{"permission":{"tiers":["jev"],"questions":{"tier":{"floors":[0.5,0.5]}}}}}`, []string{"questions.tier: 2 floors for 1 tiers"}},
+		{"enabled is a boolean", `{"hooks":{"permission":{"questions":{"intent":{"enabled":"yes"}}}}}`, []string{"x.json"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -338,4 +342,111 @@ func TestUserFileMergesThresholdsAndActionsOverDefaults(t *testing.T) {
 	if r.Thresholds["a"] != 0.1 || r.Thresholds["b"] != 0.9 || r.Actions["m"]["x"] != ActionAsk || r.Actions["m"]["y"] != ActionBlock || r.Actions["n"]["z"] != ActionAllow {
 		t.Errorf("%+v", r)
 	}
+}
+
+func TestQuestions(t *testing.T) {
+	user := `{"hooks":{"permission":{"tiers":["jev","local"],"floors":[0.8],
+		"questions":{"tier":{"floors":[0.6]},"intent":{"enabled":false}}}}}`
+	t.Run("a user file sets them field by field", func(t *testing.T) {
+		home := t.TempDir()
+		write(t, home, FileName, user)
+		write(t, home, "second.json", `{"hooks":{"permission":{"questions":{"intent":{"floors":[0.9]}}}}}`)
+		l, err := Load(LoadOptions{Home: home, Backends: backends})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := l.Policy.Hook(HookPermission)
+		applyUser(&l.Policy, mustParse(t, home, "second.json"))
+		q := l.Policy.Hook(HookPermission).Questions["intent"]
+		if q.Enabled == nil || *q.Enabled || len(q.Floors) != 1 || q.Floors[0] != 0.9 {
+			t.Errorf("intent %+v: the second file's floors join the first file's enabled", q)
+		}
+		if p.Questions["intent"].Floors != nil {
+			t.Error("merging changed the earlier policy's map")
+		}
+	})
+	t.Run("accessors", func(t *testing.T) {
+		p := mustParse(t, writeTo(t, user), FileName).Hooks[HookPermission]
+		if got := p.FloorsFor("tier"); len(got) != 1 || got[0] != 0.6 {
+			t.Errorf("tier floors %v", got)
+		}
+		if got := p.FloorsFor("intent"); len(got) != 1 || got[0] != 0.8 {
+			t.Errorf("intent floors %v: the hook's", got)
+		}
+		if p.QuestionEnabled("intent", true) || !p.QuestionEnabled("other", true) || p.QuestionEnabled("other", false) {
+			t.Error("QuestionEnabled")
+		}
+		if diff := cmp.Diff(map[string][]float64{"tier": {0.6}}, p.QuestionFloors()); diff != "" {
+			t.Errorf("QuestionFloors (-want +got):\n%s", diff)
+		}
+		if (HookPolicy{}).QuestionFloors() != nil {
+			t.Error("no questions, no floors")
+		}
+	})
+	t.Run("a project may enable a question and raise its floors", func(t *testing.T) {
+		l := loadBoth(t, user, `{"hooks":{"permission":{"questions":{
+			"intent":{"enabled":true,"floors":[0.95]},
+			"tier":{"floors":[0.7]}}}}}`)
+		if len(l.Warnings) != 0 {
+			t.Errorf("warnings %v", l.Warnings)
+		}
+		p := l.Policy.Hook(HookPermission)
+		if !p.QuestionEnabled("intent", false) || p.FloorsFor("intent")[0] != 0.95 || p.FloorsFor("tier")[0] != 0.7 {
+			t.Errorf("%+v", p.Questions)
+		}
+	})
+	t.Run("a project may not disable a question or lower its floors", func(t *testing.T) {
+		l := loadBoth(t, `{"hooks":{"permission":{"tiers":["jev","local"],"floors":[0.8],
+			"questions":{"intent":{"enabled":true}}}}}`, `{"hooks":{"permission":{"questions":{
+			"intent":{"enabled":false,"floors":[0.5,0.9]},
+			"tier":{"floors":[0.9,0.1,0.2]}}}}}`)
+		p := l.Policy.Hook(HookPermission)
+		if !p.QuestionEnabled("intent", false) {
+			t.Error("the project disabled intent")
+		}
+		// intent: 0.5 is below the hook's 0.8 and ignored; tier gets 0.9 at tier 0, and tier 1's
+		// floor is added (the user had none there), while index 2 has no tier.
+		if diff := cmp.Diff([]float64{0.8, 0.9}, p.FloorsFor("intent")); diff != "" {
+			t.Errorf("intent floors (-want +got):\n%s", diff)
+		}
+		if diff := cmp.Diff([]float64{0.9, 0.1}, p.FloorsFor("tier")); diff != "" {
+			t.Errorf("tier floors (-want +got):\n%s", diff)
+		}
+		got := strings.Join(l.Warnings, "\n")
+		for _, want := range []string{"questions.intent: a project cannot disable a question", "questions.intent.floors[0] 0.5 is lower than the user's 0.8", "questions.tier.floors[2] has no tier"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("warnings lack %q:\n%s", want, got)
+			}
+		}
+	})
+	t.Run("question floors are counted against the resolved tiers", func(t *testing.T) {
+		home := t.TempDir()
+		write(t, home, FileName, `{"hooks":{"permission":{"questions":{"tier":{"floors":[0.5,0.5]}}}}}`)
+		if _, err := Load(LoadOptions{Home: home, Backends: backends}); err == nil || !strings.Contains(err.Error(), "questions.tier: 2 floors for 0 tiers") {
+			t.Errorf("%v", err)
+		}
+		if _, err := LoadFile(filepath.Join(home, FileName), backends); err == nil {
+			t.Error("LoadFile: no error")
+		}
+	})
+}
+
+func writeTo(t *testing.T, content string) string {
+	t.Helper()
+	dir := t.TempDir()
+	write(t, dir, FileName, content)
+	return dir
+}
+
+func mustParse(t *testing.T, dir, name string) Policy {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := Parse(name, data, backends)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
 }

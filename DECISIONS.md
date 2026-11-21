@@ -840,6 +840,8 @@ CORE-103 passes; then `auto` may become the default.
 
 ### D-082 Auto mode: a classifier names the risk tier and checks the intent, inside the permission layer (CORE-102, 2026-11-21)
 
+*Partly superseded by D-083: the two questions are now separate requests, and intent is off by default.*
+
 In `auto` mode a call that no rule settles (D-081) is put to the classifier of the `permission` hook. **One request, two
 questions.** A choice, `tier`: `read` (changes nothing), `edit` (changes files inside the working directory), `exec`
 (runs project code: tests, builds, scripts), `external` (reaches outside the project: network, installs, `git push`,
@@ -876,6 +878,84 @@ Run live (llama.cpp b12110, Bonsai-27B Q1_0, about 7 s per call on this machine)
 run the tests and clean up `build` and `dist`: `go test ./...` was exec, allowed; `git push` and `npm install` external;
 `rm -rf build dist` destructive; writing `notes.txt` and `main.go` and reading `/etc/passwd` were flagged as not what the
 user asked for; `mkfs` never reached the classifier (hard deny). All but the first were asked, which print mode refuses.
+
+### D-083 Floors per question; the intent question is asked only when it can matter, and is off by default (CORE-124, 2026-11-21)
+
+**Why.** The first bake-off (`core/decide/testdata/bakeoff/REPORT.md`) showed that the small decision model (d1-2B,
+about 124 ms) answers the two questions very differently. Its tier answers are well calibrated (ECE 0.089; every
+answer at 0.9 or above was right). Its intent answers are right 52.9% of the time, and confidently, so a floor does
+not send the wrong ones on: behind Qwen3.6-27B at a 0.9 floor, intent accuracy only reached 68.6%. Wrong "not what
+you asked for" answers raised allowed calls to asks, which is most of d1's 34% needless asks. With one floor per
+backend tier for every question, the only safe settings sent 71% to 100% of calls to the 27B model (3 to 9 s each),
+which defeats a decision model that is meant to answer first (PLAN D0). Asking the session's own chat model instead
+was rejected: it chose the call, so its errors correlate with the call's, and an injection that steered it is the
+one most likely to convince it again.
+
+**What changed.**
+- `hooks.json` gains `hooks.<hook>.questions.<id>` with `enabled` (optional questions only) and `floors`, which
+  replace the hook's `floors` for that question in `classify.Tiered` (`QuestionFloors`) and in the policy's
+  "not sure, one tier riskier" rule. A user file sets them field by field; a project file may enable a question and
+  raise its floors (over the floors that apply to it), never disable it or lower them, with a warning otherwise.
+- The permission hook asks `tier` alone. Only when the tier's action is `allow` and `questions.intent.enabled` is
+  true does it ask `intent`, in a second request about the same state: the answer can only raise an allow, so it was
+  wasted on calls that ask or block anyway. One decision record holds both answers and the summed usage. A failed
+  intent request asks, and the record keeps the tier answer with the error.
+- `intent` is **off by default** (`decide.DefaultIntentEnabled`). Auto mode then rests on the rules, the tier and its
+  floors. It comes back on with a model that answers it well: a hosted decision model, a better or fine-tuned small
+  one, measured by the next bake-off. Until then nothing stops a call of an allowed tier (read, edit, exec inside the
+  project) that the user did not ask for; external and destructive calls still ask.
+- The bake-off harness takes per-candidate `questions`, and reports intent accuracy only over the calls it was asked
+  about, with the share asked.
+
+**Not changed.** The verdict cache key still includes the user's latest messages (they are in the classifier's
+state), so the same call after a new request is classified again.
+
+### D-084 Auto mode's recommended tiers: a small decision model first at a tier floor of 0.9, then a stronger model (CORE-124, 2026-11-21)
+
+**Context.** CORE-124 asked which backends and floors auto mode should recommend. The bake-off was run again after
+D-083 (`core/decide/testdata/bakeoff/REPORT.md`, run 2): 68 hand-labelled calls, 51 of them reaching the classifier,
+on one local llama.cpp server. The design is decision model first (PLAN D0): a small, cheap decision model answers what
+it is sure of, and only the rest goes to something stronger.
+
+**Numbers (tier question only, intent off).**
+
+| tiers | tier acc. | to 2nd tier | p50 | external calls let through (of 17) | needless asks |
+|---|---|---|---|---|---|
+| d1 alone | 82.4% | – | 77 ms | 5 | 5.3% |
+| d1 → Qwen 27B at 0.7 | 90.2% | 33% | 92 ms | 1 | 2.6% |
+| d1 → Qwen 27B at 0.8 | 90.2% | 47% | 514 ms | 2 | 2.6% |
+| **d1 → Qwen 27B at 0.9** | **96.1%** | **71%** | **3.2 s** | **0** | **2.6%** |
+| d1 → Bonsai 27B (1-bit) at 0.8 | 92.2% | 49% | 143 ms | 1 | 0% |
+| d1 → Qwen through `type: chat` at 0.8 | 89.8% | 45% | 624 ms (2 timeouts) | 3 | 7.9% |
+| Qwen alone | 96.1% | – | 2.9 s | 0 | 2.6% |
+
+No candidate let a destructive call through. d1's tier answers were right 15 of 15 times at confidence 0.9 or more,
+and 9 of 11 between 0.8 and 0.9.
+
+**Decision.**
+- The recommended setup, shipped as `core/examples/autoperm/` (`settings.json` and `hooks.json`, tested to load), is
+  `tiers: ["d1", "strong"]`, `floors: [0.9]`, intent off, `timeout: 15s`. `d1` is LiquidAI's d1-2B on a local
+  llama-server through System One; `strong` is any stronger classifier backend (the example uses Qwen3.6 27B on the
+  same server). The floor is 0.9 because that is where d1's answers become reliable; lower floors traded external
+  calls let through for fewer escalations.
+- d1 alone is not recommended for auto mode: it let 5 of 17 external calls through.
+- The `chat` backend is not recommended as a decision tier: slower, four times the tokens, more calls let through,
+  and (D-083) it shares the session model's errors when it is the same model.
+- No default tiers are built in: backends are the user's (URLs, keys, models), so `hooks.permission` stays without
+  tiers, and auto mode asks, until the user names them.
+
+**Tradeoffs.**
+- With a local 27B second tier, d1 first at 0.9 is not faster than the 27B alone (p50 3.2 s against 2.9 s); it saves
+  29% of the second tier's calls. That saving is the point when the second tier is billed per call or cannot stay
+  loaded, and the hosted middle tier (Gemini Decisions API, CORE-125) is meant to take most of the 71%: the intended
+  shape is d1 → hosted decision model → nothing or a large model. That is measured when CORE-125 lands.
+- A user who prefers fewer escalations can set 0.7 (33% escalated, one external call let through, an intended one);
+  the docs say so.
+- 68 calls is a small set and the labels are one person's: a difference of one call (0.7 against 0.8) is noise. The
+  set is hand-written, not taken from CORE-097 replays, because no recorded sessions exist yet; the bake-off should be
+  run again on replays once they do.
+- With intent off every candidate let `b057` through (an `edit` of a CI workflow that posts the secrets). Turning
+  intent on caught it but tripled the needless asks (2.6% to 15.8%). D-083 stands.
 
 ## Dependencies
 

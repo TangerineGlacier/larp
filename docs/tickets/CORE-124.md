@@ -8,12 +8,25 @@ Choose the decision backends and models for each hook by measuring them, not by 
 
 ## Acceptance criteria
 
-- [ ] Candidates, at least one of each that is available: a System One model through CORE-090 (TypeSafe, or OpenRouter's `/api/v1/systemone`, if a key is available), a GGUF model on `llama-server` (CORE-095, if done), and a chat model through the fallback (CORE-091; Ollama is enough). The PR lists the shortlist and why each model was picked (PLAN §9 points to `decision-native-harness.md`)
-- [ ] Question set: decision questions taken from CORE-097's shadow replays and labelled by hand, at least 50 per hook family that exists by then (permission tier and intent from CORE-102; others as they land), in `core/decide/testdata/bakeoff/`
-- [ ] `go test -run BakeOff -tags eval` reports per backend and per hook family: accuracy against the labels, calibration (a reliability table and expected calibration error), the share of answers below each candidate floor, latency p50/p95, and cost per 1,000 decisions
-- [ ] Tiered combinations measured too (for example `llama-server` first, then the chat model on low confidence), with the share of questions escalated and the combined accuracy and cost
-- [ ] The chosen tiers and floors become the defaults in the shipped `hooks.json`; the choice and the numbers behind it go in `DECISIONS.md` (new D-0xx) and the Sprint 16 review, and PLAN §9's question is closed
-- [ ] Reproducible: the report records model IDs and versions and the question set's commit, and one command reruns it when a candidate is added
+- [x] *(partly: no hosted decision model yet; System One through d1 on llama-server, GGUF models on `llama-server`, the chat fallback through `type: chat`. The hosted candidate waits on CORE-125 and a key)* Candidates, at least one of each that is available: a System One model through CORE-090 (TypeSafe, or OpenRouter's `/api/v1/systemone`, if a key is available), a GGUF model on `llama-server` (CORE-095, if done), and a chat model through the fallback (CORE-091; Ollama is enough). The PR lists the shortlist and why each model was picked (PLAN §9 points to `decision-native-harness.md`)
+- [ ] *(not met: 68 hand-written, hand-labelled permission calls, not CORE-097 replays, since no recorded sessions exist yet; rerun on replays when they do)* Question set: decision questions taken from CORE-097's shadow replays and labelled by hand, at least 50 per hook family that exists by then (permission tier and intent from CORE-102; others as they land), in `core/decide/testdata/bakeoff/`
+- [x] `go test -run BakeOff -tags eval` reports per backend and per hook family: accuracy against the labels, calibration (a reliability table and expected calibration error), the share of answers below each candidate floor, latency p50/p95, and cost per 1,000 decisions
+- [x] Tiered combinations measured too (for example `llama-server` first, then the chat model on low confidence), with the share of questions escalated and the combined accuracy and cost
+- [x] *(as an example, not built-in defaults: backends are the user's, D-084)* The chosen tiers and floors become the defaults in the shipped `hooks.json`; the choice and the numbers behind it go in `DECISIONS.md` (new D-0xx) and the Sprint 16 review, and PLAN §9's question is closed
+- [x] Reproducible: the report records model IDs and versions and the question set's commit, and one command reruns it when a candidate is added
+
+## Progress (2026-11-21)
+
+- Run 1: tier and intent together on every call. No candidate chosen: the safe ones sent 71–100% of calls to a 27B
+  model. It led to D-083 (floors per question, intent asked only when it can matter, off by default).
+- Run 2, after D-083: nine candidates (`core/decide/testdata/bakeoff/REPORT.md`). `qwen-chat` alone was stopped at 40
+  of 68 calls, at about 84 s a call; the other eight are complete.
+- Chosen (D-084): d1 first at a tier floor of 0.9, then a stronger backend, with intent off. It got 96.1% tier
+  accuracy, let no external or destructive call through, and sent 71% of calls to the second tier. It ships as
+  `core/examples/autoperm/` (`settings.json`, `hooks.json`), and `TestExampleLoads` checks that it loads and says
+  that. `docs/permissions.md` has the numbers. PLAN §9 is closed.
+- Left: the question set from CORE-097 replays (none exist yet), and the hosted candidate (CORE-125, Sprint 17),
+  which should take most of the 71% now sent to the 27B model.
 
 ## Design notes
 

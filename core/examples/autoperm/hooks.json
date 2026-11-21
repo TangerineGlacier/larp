@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "permission": {
+      "mode": "on",
+      "tiers": ["d1", "strong"],
+      "floors": [0.9],
+      "timeout": "15s"
+    }
+  }
+}
