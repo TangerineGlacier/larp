@@ -638,6 +638,59 @@ spinner), `glamour/v2` (markdown), `chroma/v2` (code highlighting; already a gla
 (`ctrl+y` copies the last code block), and `charmbracelet/x/ansi` in tests. The TUI teammate keeps owning M7, now in
 this module. Tool-call approvals (Phase 3) need an approval dialog here, not only over RPC.
 
+### D-072 Credentials in `$LARP_HOME/auth.json`, pi's shape (2026-11-21)
+`core/auth` (layer 1) stores provider credentials in pi's `auth.json` shape, `{"<provider>": {"type": "api_key",
+"key": "…"}}`, with 0600 permissions and atomic replacement. Each write re-reads the file first, so two larp processes
+do not undo each other's changes. Entries of other types (pi's `oauth`) are kept verbatim and ignored, so PLAN L1 can
+add OAuth to the same file. A stored key takes precedence over the provider's environment variable, as in pi:
+`app.UseCredentials` gives bifrostx's default client a `Getenv` that checks the store first. Because that lookup
+happens at request time, a key added with the TUI's `/login` works on the next request without restarting. Both
+binaries use it. This partly supersedes D-068's "API keys are not settings": they are still not in `settings.json`,
+but they are no longer environment-only. The OS keychain (`go-keyring`) is left for L1.
+
+### D-073 Tool-call approvals as a `BeforeToolCall` extension (2026-11-21)
+`core/approval` (layer 3, no UI) implements the human-in-the-loop half of PLAN D3's "risk tier, block, ask" as a
+`contract.Extension`, so it needs no engine change. It works in three steps:
+
+1. **Classify.** `Classify` gives each call a risk. `read`, `grep`, `find` and `ls` are read-only. Every other tool
+   is a change. A change counts as **large** when a write or edit touches 200 lines or more. It counts as
+   **destructive** when it writes over an existing file, or when the shell command matches a deletion or overwrite
+   pattern: `rm`, `find -delete`, `git reset --hard`, `git clean -f`, a force push, a `>` redirect other than to
+   `/dev/null`, `dd`, `mkfs`, `mv`/`cp`, recursive `chmod`/`chown`, `DROP TABLE`, `sudo`. The patterns err towards
+   asking.
+2. **Decide whether to ask.** The **mode** decides: `ask` asks about every change, `risky` asks only about large or
+   destructive ones, and `off` never asks. The mode can change at any time, including during a run, because it is
+   read for each call. The answer **always** allows that tool for the rest of the session.
+3. **Block on a refusal.** A denied call is blocked. The model is told the user declined and should wait for
+   instructions, so it does not try an alternative right away. An abort while a question is open blocks the call
+   without an error event.
+
+`Prompter` turns the asker into a channel that a Bubble Tea program can wait on. Tool calls are prepared in order, so
+questions arrive one at a time. Only interactive sessions ask. Print and JSON modes, `larp-rpc` and `RunTask` keep
+running every call. The web UI's dialog (RPC `extension_ui_request`, D3) can reuse the gate with its own asker.
+
+### D-074 `core/app` assembles the agent; the TUI is its own package (2026-11-21)
+`cmd/larp` built the agent inline (settings, session, tools, prompt, compaction, model choice, skills), and the TUI
+sat in `package main` beside it, holding the agent, the skills and the env. That setup now lives in **`core/app`**
+(layer 5, no Charm): `app.Open(ctx, app.Config)` returns a `Runtime`, and front ends change things at runtime only
+through it:
+
+- the model: `SwitchModel`, which also saves the choice as the default in `settings.json` as pi's selector does, and
+  lists models with `Models`;
+- credentials: `SetAPIKey`, `RemoveAPIKey` and `Providers`;
+- approvals: `SetApprovalMode` and `SaveApprovalMode`, which writes `approvalMode` to `settings.json`.
+
+An interactive runtime with no usable model no longer exits. It starts on a placeholder provider, "none", whose
+requests fail with a hint to use `/login` or `/model`. A session saved on the placeholder picks a model again when it
+is resumed.
+
+The TUI moved to **`core/cmd/larp/internal/tui`** (archtest rank 6, under `cmd/`, so the Charm-at-the-edges rule is
+unchanged). It imports only `app`, `approval`, `teabridge` and `contract`, and it gained `/model`, `/login`,
+`/logout`, `/approvals`, `/help`, ⇧tab to cycle the approval mode, and the approval dialog. `main.go` keeps only
+flags, print mode and the call to `tui.Run`. This keeps D-071's single binary. `larp-rpc` uses
+`app.UseCredentials`; moving its per-session agent setup onto `app` is left for later, because `rpc.Options` builds
+agents itself.
+
 ## Dependencies
 
 | Module | Used in | Justification |

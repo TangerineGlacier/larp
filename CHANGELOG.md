@@ -5,6 +5,23 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **TUI decoupled from the CLI** (D-074): `core/app` builds the agent (settings, credentials, session, tools,
+  prompt, compaction, skills, model, approvals) for both print mode and the TUI. The TUI moved to
+  `core/cmd/larp/internal/tui` and only renders events and forwards input through `app.Runtime`.
+- **`/model` in the TUI:** a filterable picker over every provider's models. Providers with a key come first, and the
+  current model is marked. Choosing a model whose provider has no key asks for one. `/model provider/id[:level]`
+  switches directly, and a reference the catalog lacks (`ollama/<model>`) can be typed. The choice is saved as
+  `defaultProvider`/`defaultModel`.
+- **Providers and credentials** (D-072): `/login [provider]` stores an API key in `$LARP_HOME/auth.json` (pi's shape,
+  0600), and `/logout <provider>` removes it. A stored key wins over the environment variable. `larp-rpc` reads the
+  same file. `larp` without any key now opens the TUI with a hint instead of exiting.
+- **Tool-call approvals** (D-073): before a tool call runs, the TUI shows what it will do (the command, the edit as
+  `-`/`+` lines, the start of a written file) and why it is risky. The answers are **y** (allow), **a** (always allow
+  this tool for the session) and **n** (deny; the model is told to wait). There are three modes: `ask` asks about
+  every change, `risky` asks only about destructive or large changes, and `off` never asks. Change the mode with ⇧tab
+  or `/approvals ask|risky|off` at any time, save it as the default with `/approvals save`, or start with
+  `larp --approve <mode>` or `approvalMode` in `settings.json`. Read-only tools never ask, and print mode never asks.
+
 - **Interactive TUI** (M7, first cut; D-071): `larp` without `-p` opens a Bubble Tea TUI in `core/cmd/larp` with
   streamed markdown replies (glamour), highlighted code blocks (`ctrl+y` copies the last one), tool calls with live
   output, steering while the agent runs, `esc` to abort, and a status bar with the model, turns and tokens.

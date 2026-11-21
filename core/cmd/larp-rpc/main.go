@@ -25,7 +25,8 @@ import (
 	"charm.land/log/v2"
 	"github.com/spf13/cobra"
 
-	"github.com/TangerineGlacier/larp/core/bifrostx" // registers the real providers
+	"github.com/TangerineGlacier/larp/core/app"
+	_ "github.com/TangerineGlacier/larp/core/bifrostx" // registers the real providers
 	"github.com/TangerineGlacier/larp/core/compaction"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/larptest"
@@ -95,7 +96,12 @@ func serve(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writ
 	if err != nil {
 		return err
 	}
-	provider, thinking, err := openProvider(f, st, logger)
+	creds, err := app.UseCredentials(home) // keys stored by larp's /login, then the environment
+	if err != nil {
+		return err
+	}
+	usable := func(provider string) bool { return app.Source(creds, provider) != app.KeyNone }
+	provider, thinking, err := openProvider(f, st, usable, logger)
 	if err != nil {
 		return err
 	}
@@ -130,7 +136,7 @@ func serve(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writ
 
 // openProvider opens the model the flags and settings choose, and returns the thinking level for
 // new sessions ("" for a mock or an exact --provider/--model, which keep the engine default).
-func openProvider(f flags, st settings.Settings, logger *slog.Logger) (contract.Provider, contract.ThinkingLevel, error) {
+func openProvider(f flags, st settings.Settings, usable func(string) bool, logger *slog.Logger) (contract.Provider, contract.ThinkingLevel, error) {
 	switch {
 	case f.mock != "" && (f.provider != "" || f.model != ""):
 		return nil, "", errors.New("use either --mock or --provider/--model, not both")
@@ -144,7 +150,7 @@ func openProvider(f flags, st settings.Settings, logger *slog.Logger) (contract.
 		p, err := contract.OpenProvider(f.provider, f.model)
 		return p, st.DefaultThinkingLevel, err
 	}
-	c, err := settings.NewResolver(contract.Providers(), hasKey).Pick(f.model, st)
+	c, err := settings.NewResolver(contract.Providers(), usable).Pick(f.model, st)
 	if err != nil {
 		return nil, "", fmt.Errorf("%w (registered providers: %s)", err, strings.Join(contract.Providers(), ", "))
 	}
@@ -153,10 +159,4 @@ func openProvider(f flags, st settings.Settings, logger *slog.Logger) (contract.
 	}
 	p, err := contract.OpenProvider(c.Model.Provider, c.Model.ID)
 	return p, c.Thinking, err
-}
-
-// hasKey reports whether a provider's API key is set in the environment.
-func hasKey(provider string) bool {
-	env := bifrostx.EnvVar(provider)
-	return env != "" && os.Getenv(env) != ""
 }

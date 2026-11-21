@@ -4,8 +4,8 @@ Status: **Implemented** (Sprints 0–7, then pi parity in Sprints 8–10; releas
 Language: **Go 1.27.4+** · Terminal stack: **Charm** (charm.sh) · Contract version: `2.0.0` (pi-shaped messages, sessions and RPC; `0.1.0` was frozen at the end of Sprint 0, `1.0.0` was never tagged)
 
 L.A.R.P. is a minimal, extensible coding-agent harness, written in Go on the Charm ecosystem. This document covers
-`core/`, the engine that every other part plugs into. The interactive TUI (Bubble Tea, in `core/cmd/larp`, D-071) is
-built by the TUI teammate inside this module; prompt caching, benchmarking and the web UI are built by teammates
+`core/`, the engine that every other part plugs into. The interactive TUI (Bubble Tea, in `core/cmd/larp/internal/tui`
+over `core/app`, D-071, D-074) is built by the TUI teammate inside this module; prompt caching, benchmarking and the web UI are built by teammates
 against the contracts defined here.
 
 The design draws on Pi (`earendil-works/pi`, studied at commit `bd3c9b8`). No Pi code is copied, and Pi is TypeScript,
@@ -66,6 +66,8 @@ larp/
     │   ├── rpc.go                RPC command/response/event line types
     │   └── version.go            const ContractVersion
     ├── event/                    Bus: Subscribe, Events (iter.Seq), Chan; seq/ts stamping
+    ├── auth/                     credential store: $LARP_HOME/auth.json, pi's shape, 0600 (D-072)
+    ├── approval/                 tool-call approval gate: risk classifier + BeforeToolCall extension (D-073)
     ├── execenv/                  LocalEnv, path resolution, process-tree kill, FileTracker
     │   └── docker/               ExecEnv inside a container via docker exec (reference implementation)
     ├── tool/                     Registry, argument validation, truncation helpers, typed-tool helper
@@ -77,10 +79,12 @@ larp/
     ├── compaction/               token estimation, cut points, Digest and Summary compactors
     ├── extension/                hook runner
     ├── headless/                 RunTask
+    ├── app/                      the larp binary's composition root: settings, credentials, session, agent, model, approvals (D-074)
     ├── rpc/                      JSON-lines server (stdin/stdout)
     ├── teabridge/                Bubble Tea adapter (the ONLY core package importing bubbletea)
     ├── larptest/                 MockProvider, script builders, fixture streams, AssertConsistent, goleak helpers
-    ├── cmd/larp/                 the CLI: interactive TUI (Bubble Tea) by default, print and JSON modes with -p
+    ├── cmd/larp/                 the CLI: flags, print and JSON modes with -p; otherwise runs the TUI
+    │   └── internal/tui/         the interactive TUI (Bubble Tea) over app.Runtime: /model, /login, approvals
     ├── cmd/larp-rpc/             RPC binary (Fang + Cobra)
     ├── examples/minimal/         engine + MockProvider; prints events with Lip Gloss (not the TUI)
     └── examples/extensions/      bashguard, cachebreak (see docs/extensions.md)
@@ -92,12 +96,12 @@ A package may import only core packages in a strictly lower layer:
 | Layer | Packages |
 |---|---|
 | 0 | `contract` |
-| 1 | `event`, `execenv`, `larptest`, `catalog` (pi's models, embedded), `internal/...` helpers |
+| 1 | `event`, `execenv`, `larptest`, `catalog` (pi's models, embedded), `auth` (credentials), `internal/...` helpers |
 | 2 | `tool`, `execenv/docker`, `bifrostx` (the only importer of Bifrost, D-061) |
-| 3 | `tool/builtin`, `prompt`, `compaction`, `extension`, `session` |
-| 4 | `agent` |
-| 5 | `headless`, `teabridge` |
-| 6 | `rpc`, `examples/extensions/...` (example extension libraries) |
+| 3 | `tool/builtin`, `prompt`, `compaction`, `extension`, `session`, `approval` |
+| 4 | `agent`, `settings` |
+| 5 | `headless`, `teabridge`, `app` (the binary's composition root; no UI) |
+| 6 | `rpc`, `examples/extensions/...` (example extension libraries), `cmd/larp/internal/...` (larp's TUI) |
 | 7 | `cmd/...`, other `examples/...`, `internal/archtest`, `internal/cmd/...` |
 
 Binaries blank-import `bifrostx` to register the real providers (`anthropic`, `openai`, `google`, …). Teammates import `contract`, plus `larptest` for MockProvider and `teabridge` for the TUI.
@@ -105,7 +109,9 @@ Binaries blank-import `bifrostx` to register the real providers (`anthropic`, `o
 - `contract` imports only the standard library.
 - `tool/...` must not import `os`, `os/exec`, or `syscall`. Only `execenv` and `session` touch the OS.
 - `agent` depends on the `contract.Provider` interface, never on a concrete provider.
-- Only `teabridge`, `cmd/`, and `examples/` may import `charm.land/...` packages.
+- Only `teabridge`, `cmd/`, and `examples/` may import `charm.land/...` packages (the TUI is under `cmd/`).
+- Front ends do not assemble agents: `app.Open` does, and they change the model, credentials and approval mode only
+  through `app.Runtime`.
 - Exported APIs never use `any`/`interface{}` as a value type. Raw JSON is `json.RawMessage`, unions are sealed
   interfaces, and `any` appears only as a generic constraint. An AST test enforces this.
 

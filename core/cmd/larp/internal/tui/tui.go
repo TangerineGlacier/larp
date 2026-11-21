@@ -1,11 +1,13 @@
-package main
+// Package tui is the larp binary's interactive mode (M7, D-071): a Bubble Tea program over an
+// app.Runtime. It renders the agent's event stream (through teabridge) and forwards input; the
+// agent, its session, model, credentials and the approval gate are the runtime's (D-074).
+package tui
 
 import (
 	"context"
 	"fmt"
 	"image/color"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -17,8 +19,9 @@ import (
 	"github.com/atotto/clipboard"
 
 	"github.com/TangerineGlacier/larp/core/agent"
+	"github.com/TangerineGlacier/larp/core/app"
+	"github.com/TangerineGlacier/larp/core/approval"
 	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/prompt"
 	"github.com/TangerineGlacier/larp/core/teabridge"
 )
 
@@ -54,11 +57,17 @@ const (
 )
 
 type tuiModel struct {
-	ctx    context.Context
-	agent  *agent.Agent
-	sub    *teabridge.Sub
-	skills []prompt.Skill
-	env    contract.ExecEnv
+	ctx   context.Context
+	rt    *app.Runtime
+	agent *agent.Agent
+	sub   *teabridge.Sub
+	env   contract.ExecEnv
+	done  chan struct{} // closed when the program ends; stops waitApproval
+
+	approvals *approval.Prompter
+	pending   *approval.Pending // the question on screen, if any
+	picker    *picker           // the model or provider picker, if open
+	keyEntry  *keyEntry         // the API key prompt, if open
 
 	view  viewport.Model
 	input textinput.Model
@@ -75,13 +84,14 @@ type tuiModel struct {
 	last        block
 
 	width    int
+	height   int
 	status   string
 	state    tuiState
 	running  bool
 	quitting bool
 }
 
-func newTUIModel(ctx context.Context, a *agent.Agent, skills []prompt.Skill, env contract.ExecEnv, initial []string) *tuiModel {
+func newTUIModel(ctx context.Context, rt *app.Runtime, initial []string) *tuiModel {
 	ti := textinput.New()
 	ti.Placeholder = "Ask anything, or /quit to exit..."
 	ti.Prompt = "❯ "
@@ -93,12 +103,15 @@ func newTUIModel(ctx context.Context, a *agent.Agent, skills []prompt.Skill, env
 	ti.SetStyles(st)
 	ti.Focus()
 
+	a := rt.Agent()
 	m := &tuiModel{
 		ctx:         ctx,
+		rt:          rt,
 		agent:       a,
 		sub:         teabridge.Subscribe(a, teabridge.Coalesce(16*time.Millisecond)),
-		skills:      skills,
-		env:         env,
+		env:         rt.Env(),
+		done:        make(chan struct{}),
+		approvals:   rt.Approvals(),
 		view:        viewport.New(viewport.WithWidth(80), viewport.WithHeight(20)),
 		input:       ti,
 		spin:        spinner.New(spinner.WithSpinner(spinner.MiniDot), spinner.WithStyle(lipgloss.NewStyle().Foreground(colTool))),
@@ -108,18 +121,45 @@ func newTUIModel(ctx context.Context, a *agent.Agent, skills []prompt.Skill, env
 		md:          newMarkdownRenderer(76),
 		pendingMsgs: append([]string(nil), initial...),
 		width:       80,
+		height:      24,
 		status:      "ready",
 	}
 	m.seedHistory(a.Messages())
+	if n := rt.Notice(); n != "" {
+		m.appendInfo(n)
+	}
 	m.refresh()
 	return m
 }
 
-func runTUI(ctx context.Context, a *agent.Agent, skills []prompt.Skill, env contract.ExecEnv, initial []string) error {
-	m := newTUIModel(ctx, a, skills, env, initial)
-	defer m.sub.Close()
+// Run runs the TUI on rt until the person quits. initial messages are sent in turn, as if typed.
+func Run(ctx context.Context, rt *app.Runtime, initial []string) error {
+	m := newTUIModel(ctx, rt, initial)
+	defer m.close()
 	_, err := tea.NewProgram(m).Run()
 	return err
+}
+
+// close stops the event subscription and the approval wait. It may be called more than once.
+func (m *tuiModel) close() {
+	m.sub.Close()
+	select {
+	case <-m.done:
+	default:
+		close(m.done)
+	}
+}
+
+// quit aborts any run and ends the program.
+func (m *tuiModel) quit() tea.Cmd {
+	m.quitting = true
+	if m.pending != nil {
+		m.pending.Respond(approval.Answer{Decision: approval.Deny})
+		m.pending = nil
+	}
+	m.agent.Abort()
+	m.close()
+	return tea.Quit
 }
 
 func (m *tuiModel) seedHistory(msgs contract.Messages) {
@@ -140,8 +180,9 @@ func (m *tuiModel) seedHistory(msgs contract.Messages) {
 	}
 }
 
+// Init implements tea.Model: it starts the event and approval waits and sends the first message.
 func (m *tuiModel) Init() tea.Cmd {
-	cmds := []tea.Cmd{m.sub.Next(), textinput.Blink}
+	cmds := []tea.Cmd{m.sub.Next(), textinput.Blink, m.waitApproval()}
 	if len(m.pendingMsgs) > 0 {
 		msg := m.pendingMsgs[0]
 		m.pendingMsgs = m.pendingMsgs[1:]
@@ -151,13 +192,16 @@ func (m *tuiModel) Init() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
+// Update implements tea.Model.
 func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.width = msg.Width
+		m.width, m.height = msg.Width, msg.Height
 		m.view.SetWidth(msg.Width)
-		m.view.SetHeight(max(msg.Height-2-inputFrameHeight, 1)) // header, frame, status bar
+		m.layout()
 		m.input.SetWidth(max(msg.Width-8, 10))
+		m.picker.setWidth(msg.Width)
+		m.keyEntry.setWidth(msg.Width)
 		m.md.SetWidth(max(msg.Width-4, 20))
 		for idx, entry := range m.mdLines {
 			if idx < len(m.lines) {
@@ -176,9 +220,16 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case approvalMsg:
+		return m, m.showApproval(msg.p)
+
 	case teabridge.EventMsg:
 		wasRunning := m.running
 		m.apply(msg.Event)
+		if m.pending != nil && m.pending.Expired() {
+			m.pending = nil // the run was aborted while the question was open
+			m.layout()
+		}
 		m.refresh()
 		cmds := []tea.Cmd{m.sub.Next()}
 		if !wasRunning && m.running {
@@ -199,12 +250,22 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 
 	case tea.KeyPressMsg:
+		if msg.String() == "ctrl+c" {
+			return m, m.quit()
+		}
+		if m.pending != nil {
+			return m, m.approvalKey(msg)
+		}
+		if m.keyEntry != nil {
+			return m, m.keyEntryKey(msg)
+		}
+		if m.picker != nil {
+			return m, m.pickerKey(msg)
+		}
 		switch msg.String() {
-		case "ctrl+c":
-			m.quitting = true
-			m.agent.Abort()
-			m.sub.Close()
-			return m, tea.Quit
+		case "shift+tab":
+			m.cycleApprovalMode()
+			return m, nil
 		case "esc":
 			if m.running {
 				m.agent.Abort()
@@ -233,23 +294,8 @@ func (m *tuiModel) handleSubmit() tea.Cmd {
 		return nil
 	}
 	m.input.SetValue("")
-	if text == "/quit" || text == "/exit" {
-		m.quitting = true
-		m.agent.Abort()
-		m.sub.Close()
-		return tea.Quit
-	}
-	if text == "/copy" || strings.HasPrefix(text, "/copy ") {
-		idx := 0
-		if rest := strings.TrimSpace(strings.TrimPrefix(text, "/copy")); rest != "" {
-			n, err := strconv.Atoi(rest)
-			if err != nil || n < 1 {
-				m.status = "usage: /copy [block-number]"
-				return nil
-			}
-			idx = n
-		}
-		return m.copyCodeBlock(idx)
+	if cmd, ok := m.runCommand(text); ok {
+		return cmd
 	}
 	if m.running {
 		if _, _, err := m.agent.Steer(m.ctx, contract.Blocks{&contract.TextBlock{Text: text}}); err != nil {
@@ -266,7 +312,7 @@ func (m *tuiModel) handleSubmit() tea.Cmd {
 }
 
 func (m *tuiModel) sendPrompt(text string) {
-	expanded, _, err := prompt.ExpandSkillCommand(m.ctx, text, m.skills, m.env)
+	expanded, err := m.rt.Expand(m.ctx, text)
 	if err != nil {
 		m.appendError("skill error", err.Error())
 		m.refresh()
@@ -340,6 +386,9 @@ func (m *tuiModel) apply(e contract.Event) {
 	case *contract.AgentEnd:
 		m.running = false
 		clear(m.activeTools)
+		if m.pending != nil && m.pending.Expired() {
+			m.pending = nil
+		}
 		switch e.Reason {
 		case contract.EndAborted:
 			m.state = stateAborted
@@ -383,6 +432,13 @@ func (m *tuiModel) startAssistantBlock() {
 func (m *tuiModel) appendError(label, msg string) {
 	m.gap()
 	m.lines = append(m.lines, renderError(label, msg))
+	m.last = blockOther
+}
+
+// appendInfo adds a note from larp itself (command results, hints).
+func (m *tuiModel) appendInfo(text string) {
+	m.gap()
+	m.lines = append(m.lines, renderInfo(text, m.width))
 	m.last = blockOther
 }
 
@@ -459,33 +515,73 @@ func (m *tuiModel) refresh() {
 	m.view.GotoBottom()
 }
 
+// bottom renders what sits between the transcript and the status bar: the approval question, the
+// API key prompt, or the input.
+func (m *tuiModel) bottom() string {
+	switch {
+	case m.pending != nil:
+		return m.renderApproval()
+	case m.keyEntry != nil:
+		return m.keyEntry.view(m.width)
+	}
+	frame := tuiInputFrame.Width(max(m.width, 12))
+	if m.running {
+		frame = frame.BorderForeground(colFaint)
+	}
+	return frame.Render(m.input.View())
+}
+
+// layout gives the transcript (or the picker) the rows the header, the bottom and the status bar
+// leave.
+func (m *tuiModel) layout() {
+	h := max(m.height-2-lipgloss.Height(m.bottom()), 1)
+	if h != m.view.Height() {
+		m.view.SetHeight(h)
+		m.view.GotoBottom()
+	}
+	m.picker.setHeight(h)
+}
+
+// View implements tea.Model.
 func (m *tuiModel) View() tea.View {
 	if m.quitting {
 		return tea.NewView("")
 	}
-	frame := tuiInputFrame.Width(max(m.width, 12))
 	var hints string
-	if m.running {
-		frame = frame.BorderForeground(colFaint)
-		hints = keyHints("enter", "steer", "esc", "abort", "^c", "quit")
-	} else {
-		hints = keyHints("enter", "send", "^y", "copy", "^c", "quit")
+	switch {
+	case m.pending != nil:
+		hints = keyHints("y", "allow", "a", "always", "n", "deny")
+	case m.keyEntry != nil:
+		hints = keyHints("enter", "save", "esc", "cancel")
+	case m.picker != nil:
+		hints = keyHints("↑↓", "move", "enter", "select", "esc", "close")
+	case m.running:
+		hints = keyHints("enter", "steer", "esc", "abort", "⇧tab", "approvals")
+	default:
+		hints = keyHints("enter", "send", "/help", "commands", "⇧tab", "approvals")
 	}
 	status := m.status
 	if m.running {
 		status = m.spin.View() + " " + status
 	}
 	label, color := m.pill()
+	body := m.view.View()
+	if m.picker != nil {
+		body = m.picker.view()
+	}
+	m.layout()
 	return tea.NewView(strings.Join([]string{
 		m.header(),
-		m.view.View(),
-		frame.Render(m.input.View()),
+		body,
+		m.bottom(),
 		statusBar(label, color, status, hints, m.width),
 	}, "\n"))
 }
 
 func (m *tuiModel) pill() (string, color.Color) {
 	switch {
+	case m.pending != nil:
+		return "APPROVE?", colTool
 	case m.running:
 		return "WORKING", colTool
 	case m.state == stateAborted:
@@ -509,6 +605,9 @@ func (m *tuiModel) header() string {
 			cwd = "~" + strings.TrimPrefix(cwd, home)
 		}
 		parts = append(parts, cwd)
+	}
+	if m.rt != nil {
+		parts = append(parts, "approvals: "+string(m.rt.ApprovalMode()))
 	}
 	brand := " " + tuiBrandStyle.Render("◆ larp")
 	if len(parts) == 0 {

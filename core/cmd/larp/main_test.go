@@ -194,6 +194,7 @@ func TestFlagErrors(t *testing.T) {
 		"no key":            {"-p", "hi"},
 		"typo":              {"-p", "--model", "anthropic/claude-sonet-5-5", "hi"},
 		"bad resume":        {"-p", "-r", "does-not-exist", "hi"},
+		"bad approve":       {"--approve", "sometimes", "--mock", hello, "hi"},
 	}
 	for name, args := range cases {
 		if r := larp(t, home, "", append(args, "-C", t.TempDir())...); r.err == nil {
@@ -243,4 +244,11 @@ func firstUser(msgs contract.Messages) string {
 		}
 	}
 	return ""
+}
+
+func TestHelpers(t *testing.T) {
+	if got := (exitError{130}).Error(); got != "exit status 130" {
+		t.Errorf("exitError = %q", got)
+	}
+	_ = stdinPiped() // a pipe or a terminal, depending on how the tests run; it must not panic
 }

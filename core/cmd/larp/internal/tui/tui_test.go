@@ -1,4 +1,4 @@
-package main
+package tui
 
 import (
 	"context"
@@ -8,7 +8,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/TangerineGlacier/larp/core/agent"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/larptest"
 	"github.com/TangerineGlacier/larp/core/teabridge"
@@ -34,21 +33,17 @@ func TestTUIRendersRun(t *testing.T) {
 		larptest.Turn().Delay(5*time.Millisecond).Chunk(4).
 			Text("Done.").Build(),
 	)
-	a, err := agent.New(agent.Options{Provider: p})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer a.Close()
+	rt := newRuntime(t, p, "")
 
-	m := newTUIModel(context.Background(), a, nil, nil, []string{"What's here?"})
-	defer m.sub.Close()
+	m := newTUIModel(context.Background(), rt, []string{"What's here?"})
+	defer m.close()
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
 	m.Init()
 
 	drainRun(t, m)
 
 	view := plain(m.View().Content)
-	for _, want := range []string{"◆ larp", "you", "What's here?", "⏺ ls", "path=.", "✗", "Done.", "completed", "READY"} {
+	for _, want := range []string{"◆ larp", "you", "What's here?", "⏺ ls", "path=.", "✓", "Done.", "completed", "READY"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("view missing %q:\n%s", want, view)
 		}
@@ -72,14 +67,10 @@ func TestTUIInteractiveSubmitAndQuit(t *testing.T) {
 	p := larptest.NewMockProvider(
 		larptest.Turn().Text("First reply.").Build(),
 	)
-	a, err := agent.New(agent.Options{Provider: p})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer a.Close()
+	rt := newRuntime(t, p, "")
 
-	m := newTUIModel(context.Background(), a, nil, nil, nil)
-	defer m.sub.Close()
+	m := newTUIModel(context.Background(), rt, nil)
+	defer m.close()
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 25})
 	m.Init()
 
@@ -108,14 +99,10 @@ func TestTUIAbortWithEsc(t *testing.T) {
 	p := larptest.NewMockProvider(
 		larptest.Turn().Delay(200 * time.Millisecond).Text("slow response").Build(),
 	)
-	a, err := agent.New(agent.Options{Provider: p})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer a.Close()
+	rt := newRuntime(t, p, "")
 
-	m := newTUIModel(context.Background(), a, nil, nil, []string{"start"})
-	defer m.sub.Close()
+	m := newTUIModel(context.Background(), rt, []string{"start"})
+	defer m.close()
 	m.Init()
 
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
@@ -133,11 +120,8 @@ func TestTUISeedsHistory(t *testing.T) {
 	defer verifyNoLeaks(t)
 
 	p := larptest.NewMockProvider(larptest.Turn().Text("ok").Build())
-	a, err := agent.New(agent.Options{Provider: p})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer a.Close()
+	rt := newRuntime(t, p, "")
+	a := rt.Agent()
 
 	r, err := a.PromptText(context.Background(), "prior question")
 	if err != nil {
@@ -145,8 +129,8 @@ func TestTUISeedsHistory(t *testing.T) {
 	}
 	r.Wait()
 
-	m := newTUIModel(context.Background(), a, nil, nil, nil)
-	defer m.sub.Close()
+	m := newTUIModel(context.Background(), rt, nil)
+	defer m.close()
 	view := plain(m.View().Content)
 	if !strings.Contains(view, "▌ prior question") || !strings.Contains(view, "ok") {
 		t.Errorf("seeded history missing from view:\n%s", view)
