@@ -1,0 +1,169 @@
+package permission
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/TangerineGlacier/larp/core/internal/bashparse"
+)
+
+// sensitiveHome are paths under the home directory that hold credentials or keys.
+var sensitiveHome = []string{
+	".ssh", ".aws", ".gnupg", ".azure", ".kube", ".netrc", ".git-credentials", ".npmrc", ".pypirc",
+	filepath.Join(".config", "gh"), filepath.Join(".config", "gcloud"), filepath.Join(".docker", "config.json"),
+}
+
+// sensitiveSystem are system files that hold secrets.
+var sensitiveSystem = []string{"/etc/shadow", "/etc/gshadow", "/etc/sudoers", "/etc/sudoers.d"}
+
+// harmlessEnvSuffixes are .env files that hold examples, not secrets.
+var harmlessEnvSuffixes = []string{"example", "sample", "template", "dist"}
+
+// SensitivePath reports whether abs is a file or directory that typically holds credentials:
+// SSH, GPG and cloud keys and tokens under the home directory, /etc/shadow and /etc/sudoers,
+// and .env files anywhere (except .env.example and the like). A call that touches one is asked
+// about in ask and auto mode, wherever it is: inside the working directory, in an additional
+// directory, whatever the classifier says. Only an allow rule or grant that names the tool or
+// command lets it run.
+func SensitivePath(abs, home string) bool {
+	if abs == "" {
+		return false
+	}
+	base := filepath.Base(abs)
+	if base == ".env" {
+		return true
+	}
+	if rest, ok := strings.CutPrefix(base, ".env."); ok && !slices.Contains(harmlessEnvSuffixes, rest) {
+		return true
+	}
+	if home != "" {
+		for _, rel := range sensitiveHome {
+			if ancestorOrSelf(filepath.Join(home, rel), abs) {
+				return true
+			}
+		}
+	}
+	for _, p := range sensitiveSystem {
+		if ancestorOrSelf(p, abs) {
+			return true
+		}
+	}
+	return false
+}
+
+// scope is the directories that count as inside the working directory for a call: the working
+// directory, permissions.additionalDirectories, and the directory rules among the allow rules and
+// the session's grants.
+func (l *Layer) scope(cwd string, grants []Rule) []string {
+	dirs := []string{filepath.Clean(cwd)}
+	dirs = append(dirs, l.dirs...)
+	for _, r := range slices.Concat(l.allow, grants) {
+		if r.Dir != "" {
+			dirs = append(dirs, r.Dir)
+		}
+	}
+	return dirs
+}
+
+func inScope(abs string, scope []string) bool {
+	return slices.ContainsFunc(scope, func(d string) bool { return ancestorOrSelf(d, abs) })
+}
+
+// prepare builds the Call for a tool call: the analysis of a command or the path of a file tool,
+// with every path inside the scope marked Inside, and the paths outside it and the sensitive
+// paths it touches.
+func (l *Layer) prepare(c Call, scope []string) Call {
+	c.Bash, c.Path, c.Outside, c.Sensitive = nil, nil, nil, nil
+	note := func(abs string, inside bool) {
+		if abs == "" {
+			return
+		}
+		if !inside && !harmlessDevice(abs) && !slices.Contains(c.Outside, abs) {
+			c.Outside = append(c.Outside, abs)
+		}
+		if SensitivePath(abs, l.home) && !slices.Contains(c.Sensitive, abs) {
+			c.Sensitive = append(c.Sensitive, abs)
+		}
+	}
+	if c.ToolName == "bash" {
+		a := bashparse.Analyze(commandOf(c.Args), bashparse.WithCWD(c.CWD), bashparse.WithHome(l.home))
+		mark := func(p *bashparse.PathRef) {
+			if p == nil || p.Unknown || p.Abs == "" {
+				return
+			}
+			if !p.Inside && inScope(p.Abs, scope) {
+				p.Inside = true
+			}
+			note(p.Abs, p.Inside)
+		}
+		for i := range a.Commands {
+			cmd := &a.Commands[i]
+			for j := range cmd.Paths {
+				mark(&cmd.Paths[j])
+			}
+			for j := range cmd.Redirects {
+				mark(cmd.Redirects[j].Path)
+			}
+		}
+		for j := range a.Redirects {
+			mark(a.Redirects[j].Path)
+		}
+		c.Bash = &a
+	} else if p, ok := l.pathArg(c); ok {
+		p.Inside = inScope(p.Abs, scope)
+		note(p.Abs, p.Inside)
+		c.Path = &p
+	}
+	return c
+}
+
+// touchesSensitive reports whether a simple command names a sensitive path.
+func (l *Layer) touchesSensitive(cmd bashparse.Command) bool {
+	for _, p := range cmd.Paths {
+		if !p.Unknown && SensitivePath(p.Abs, l.home) {
+			return true
+		}
+	}
+	for _, r := range cmd.Redirects {
+		if r.Path != nil && !r.Path.Unknown && SensitivePath(r.Path.Abs, l.home) {
+			return true
+		}
+	}
+	return false
+}
+
+// grantDirs is the directory rules an "allow always" answer could add for a call that is asked
+// about only because it reads outside the working directory: for each outside path, the
+// directory itself or the file's directory. It is nil when the call touches a sensitive path,
+// when a directory would be too broad (a filesystem root, the home directory or a directory
+// above it or above the working directory), or when the directories would not make the call
+// allowed by the rules.
+func (l *Layer) grantDirs(c Call, scope []string, grants []Rule) []Rule {
+	if len(c.Outside) == 0 || len(c.Sensitive) > 0 {
+		return nil
+	}
+	var dirs []string
+	for _, abs := range c.Outside {
+		d := abs
+		if fi, err := os.Stat(abs); err != nil || !fi.IsDir() {
+			d = filepath.Dir(abs)
+		}
+		if d == filepath.Dir(d) || ancestorOrSelf(d, l.home) || ancestorOrSelf(d, filepath.Clean(c.CWD)) {
+			return nil
+		}
+		if !slices.Contains(dirs, d) {
+			dirs = append(dirs, d)
+		}
+	}
+	trial := l.prepare(c, append(slices.Clone(scope), dirs...))
+	if !l.allowed(trial, grants) {
+		return nil
+	}
+	out := make([]Rule, len(dirs))
+	for i, d := range dirs {
+		out[i] = Rule{Dir: d}
+	}
+	return out
+}

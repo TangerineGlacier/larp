@@ -127,6 +127,49 @@ func TestPermissionDeciderJudgesTheTier(t *testing.T) {
 	}
 }
 
+func TestPermissionDeciderTreatsOutsidePathsAsExternal(t *testing.T) {
+	cwd := filepath.Join(t.TempDir(), "proj")
+	tests := []struct {
+		name, tier string
+		outside    []string
+		hp         policy.HookPolicy
+		action     permission.Action
+		reason     string
+	}{
+		{
+			"a read outside is external", "read",
+			[]string{"/etc/passwd"},
+			policy.HookPolicy{},
+			permission.Ask,
+			"auto: external, asked; p=0.95; /etc/passwd outside the working directory, treated as external (was read)",
+		},
+		{"exec outside is external", "exec", []string{"/a", "/b", "/c", "/d"}, policy.HookPolicy{}, permission.Ask, "/a, /b, /c, … outside"},
+		{"destructive stays destructive", "destructive", []string{"/etc/passwd"}, policy.HookPolicy{}, permission.Ask, "auto: destructive, asked; p=0.95"},
+		{"nothing outside, nothing changes", "read", nil, policy.HookPolicy{}, permission.Allow, "auto: read, allowed; p=0.95"},
+		{
+			"the policy's action for external applies", "read",
+			[]string{"/var/log/x"},
+			policy.HookPolicy{Actions: map[string]map[string]policy.Action{"auto": {"external": "allow"}}},
+			permission.Allow, "auto: external, allowed",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			mock := larptest.NewMockClassifier().Choice("tier", tc.tier, 0.95)
+			d := permissionLayer(t, tc.hp, mock).PermissionDecider()
+			c, _ := bashCall(t, cwd, "cat x", permission.ModeAuto)
+			c.Outside = tc.outside
+			v, err := d.Decide(context.Background(), c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v.Action != tc.action || !strings.Contains(v.Reason, tc.reason) {
+				t.Errorf("verdict %+v, want action %v and a reason containing %q", v, tc.action, tc.reason)
+			}
+		})
+	}
+}
+
 func TestPermissionDeciderRecordsTheDecision(t *testing.T) {
 	cwd := filepath.Join(t.TempDir(), "proj")
 	mock := larptest.NewMockClassifier().Choice("tier", "external", 0.71).Bool("intent", 0.9)

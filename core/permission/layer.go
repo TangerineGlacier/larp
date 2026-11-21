@@ -54,6 +54,13 @@ type Call struct {
 	// Path is the file a tool call names (the path argument of read, write, edit, grep, find
 	// and ls; the working directory when it is left out); nil for other tools.
 	Path *Path
+	// Outside are the absolute paths the call names that are outside the working directory and
+	// the additional directories (paths with an expansion in them are not known and not listed).
+	// Auto mode counts such a call as at least "external".
+	Outside []string
+	// Sensitive are the paths the call names that can hold credentials (SensitivePath). Such a
+	// call is asked about in ask and auto mode.
+	Sensitive []string
 	// UserMessages are the text of the user's latest messages, oldest first. They are the only
 	// conversation a classifier is shown: not the assistant's text and not tool output, which
 	// a prompt injection could control.
@@ -69,7 +76,8 @@ type Path struct {
 	Raw string
 	// Abs is the absolute path.
 	Abs string
-	// Inside is true when Abs is the working directory or below it.
+	// Inside is true when Abs is the working directory or below it, or in an additional
+	// directory.
 	Inside bool
 }
 
@@ -118,6 +126,7 @@ type Layer struct {
 	mode        atomic.Value // Mode
 	allow, deny []Rule
 	projectDeny []Rule
+	dirs        []string // permissions.additionalDirectories, absolute
 	home        string
 	overrideCWD bool
 	auto        Decider
@@ -144,6 +153,12 @@ func New(opts Options) (*Layer, error) {
 	}
 	if l.home == "" {
 		l.home = homeDir()
+	}
+	for _, d := range opts.Config.AdditionalDirectories {
+		if d == "~" || strings.HasPrefix(d, "~/") {
+			d = filepath.Join(l.home, d[1:])
+		}
+		l.dirs = append(l.dirs, filepath.Clean(d))
 	}
 	if l.log == nil {
 		l.log = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -306,20 +321,20 @@ var readTools = []string{"read", "grep", "find", "ls"}
 
 // check decides one call: hard deny, then allow, then the mode.
 func (l *Layer) check(ctx context.Context, api contract.ExtensionAPI, st *session, info contract.ToolCallInfo) contract.BeforeDecision {
+	grants := st.snapshot()
 	c := Call{ToolCallInfo: info, CWD: api.CWD(), Mode: l.Mode(), API: api}
-	if info.ToolName == "bash" {
-		a := bashparse.Analyze(commandOf(info.Args), bashparse.WithCWD(c.CWD), bashparse.WithHome(l.home))
-		c.Bash = &a
-	} else if p, ok := l.pathArg(c); ok {
-		c.Path = &p
-	}
+	scope := l.scope(c.CWD, grants)
+	c = l.prepare(c, scope)
 
 	if reason := l.denied(c); reason != "" {
 		return contract.BeforeDecision{Block: true, Reason: reason}
 	}
-	grants := st.snapshot()
 	if l.allowed(c, grants) {
 		return contract.BeforeDecision{}
+	}
+	// Credentials are asked about whatever the classifier would say (D-085).
+	if len(c.Sensitive) > 0 && c.Mode != ModeOff {
+		return l.ask(api, st, c, grants, scope, "it touches "+strings.Join(c.Sensitive, ", ")+", which can hold credentials", "high")
 	}
 
 	// No rule settles the call: the classifier, if there is one, and then the mode.
@@ -330,13 +345,13 @@ func (l *Layer) check(ctx context.Context, api contract.ExtensionAPI, st *sessio
 		case Block:
 			return contract.BeforeDecision{Block: true, Reason: v.Reason}
 		default:
-			return l.ask(api, st, c, grants, v.Reason, v.Tier)
+			return l.ask(api, st, c, grants, scope, v.Reason, v.Tier)
 		}
 	}
 	if c.Mode == ModeOff {
 		return contract.BeforeDecision{}
 	}
-	return l.ask(api, st, c, grants, "", "")
+	return l.ask(api, st, c, grants, scope, "", "")
 }
 
 // classify asks the Decider about a call, and says whether its verdict is to be acted on. In
@@ -431,9 +446,9 @@ func (l *Layer) denied(c Call) string {
 				"Choose a narrower command, or ask the user to run it themselves."
 		}
 	case "write", "edit":
-		if abs, inside := l.resolve(c.CWD, pathOf(c.Args)); !inside && !l.overrideCWD {
+		if c.Path != nil && !c.Path.Inside && !l.overrideCWD {
 			return fmt.Sprintf("Blocked: %s is outside the working directory %s, and L.A.R.P. does not write there. "+
-				"Use a path inside the working directory, or ask the user to make this change.", filepath.ToSlash(abs), filepath.ToSlash(c.CWD))
+				"Use a path inside the working directory, or ask the user to make this change.", filepath.ToSlash(c.Path.Abs), filepath.ToSlash(c.CWD))
 		}
 	}
 	return ""
@@ -452,8 +467,7 @@ func (l *Layer) allowed(c Call, grants []Rule) bool {
 		return l.bashAllowed(c.Bash, rules)
 	}
 	if slices.Contains(readTools, c.ToolName) {
-		_, inside := l.resolve(c.CWD, pathOf(c.Args))
-		return inside
+		return c.Path != nil && c.Path.Inside && len(c.Sensitive) == 0
 	}
 	return false
 }
@@ -481,7 +495,7 @@ func (l *Layer) bashVerdict(a *bashparse.Analysis, rules []Rule) (uncovered []ba
 		writesFile = writesFile || (r.Writes && !harmlessDevice(r.Path.Abs))
 	}
 	for _, c := range a.Commands {
-		if !writesFile && readOnly(c) {
+		if !writesFile && readOnly(c) && !l.touchesSensitive(c) {
 			continue
 		}
 		if !c.Sudo && !slices.Contains(c.Wrappers, "xargs") && !c.Opaque &&
@@ -497,9 +511,12 @@ func (l *Layer) bashVerdict(a *bashparse.Analysis, rules []Rule) (uncovered []ba
 }
 
 // ask builds the question for a call that no rule settles.
-func (l *Layer) ask(api contract.ExtensionAPI, st *session, c Call, grants []Rule, reason, tier string) contract.BeforeDecision {
+func (l *Layer) ask(api contract.ExtensionAPI, st *session, c Call, grants []Rule, scope []string, reason, tier string) contract.BeforeDecision {
 	req := &contract.ApprovalRequest{Tier: tier}
 	var grant []Rule
+	// A call asked about only because it reads outside the working directory is offered its
+	// directory, for the rest of the session (D-085).
+	dirs := l.grantDirs(c, scope, grants)
 
 	if c.Bash != nil {
 		cmd := commandOf(c.Args)
@@ -519,6 +536,9 @@ func (l *Layer) ask(api contract.ExtensionAPI, st *session, c Call, grants []Rul
 			}
 		}
 		grant = grantFor(c.Bash, uncovered)
+		if dirs != nil {
+			grant = dirs
+		}
 	} else {
 		req.Title = fmt.Sprintf("Allow the %s tool?", c.ToolName)
 		req.Message = askSummary(c)
@@ -531,8 +551,12 @@ func (l *Layer) ask(api contract.ExtensionAPI, st *session, c Call, grants []Rul
 				req.Tier = "low"
 			}
 		}
-		// "Allow always" for a read outside the working directory would allow reads everywhere.
-		if !slices.Contains(readTools, c.ToolName) {
+		// "Allow always" for a read outside the working directory would allow reads everywhere
+		// if it named the tool, so it names the directory, when one can be granted.
+		switch {
+		case dirs != nil:
+			grant = dirs
+		case !slices.Contains(readTools, c.ToolName):
 			grant = []Rule{{Tool: c.ToolName}}
 		}
 	}

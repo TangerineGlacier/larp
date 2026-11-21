@@ -56,7 +56,10 @@ type harness struct {
 
 func newHarness(t *testing.T, opts permission.Options) *harness {
 	t.Helper()
-	h := &harness{t: t, home: t.TempDir()}
+	h := &harness{t: t, home: opts.Home}
+	if h.home == "" {
+		h.home = t.TempDir()
+	}
 	h.cwd = filepath.Join(h.home, "proj")
 	opts.Home = h.home
 	l, err := permission.New(opts)
@@ -252,13 +255,15 @@ func TestReadsInsideTheWorkingDirectoryAreAllowedInAskMode(t *testing.T) {
 				t.Errorf("%s %v is %s", tool, args, kind(d))
 			}
 		}
-		for _, p := range []string{"/etc/passwd", "..", "../x", "~/.ssh/id_rsa"} {
+		// Allow-always offers the directory (D-085), never one so broad that it would allow reads
+		// everywhere, and nothing for credentials.
+		for p, rule := range map[string]string{"/etc/passwd": "dir(/etc)", "..": "", "../x": "", "~/.ssh/id_rsa": ""} {
 			d := h.call(tool, obj{"path": p})
 			if kind(d) != "ask" {
 				t.Errorf("%s %q outside the directory is %s, want ask", tool, p, kind(d))
 			}
-			if d.Ask != nil && d.Ask.Rule != "" {
-				t.Errorf("allow-always for a read outside the directory would allow reads everywhere: %q", d.Ask.Rule)
+			if d.Ask != nil && d.Ask.Rule != rule {
+				t.Errorf("%s %q: allow-always offers %q, want %q", tool, p, d.Ask.Rule, rule)
 			}
 		}
 	}

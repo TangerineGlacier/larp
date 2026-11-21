@@ -3,6 +3,7 @@ package permission
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -49,6 +50,11 @@ type Config struct {
 	// AllowWritesOutsideCWD lifts the built-in refusal of write and edit outside the working
 	// directory. It is the override of that deny rule.
 	AllowWritesOutsideCWD bool `json:"allowWritesOutsideCWD,omitempty"`
+	// AdditionalDirectories are directories outside the working directory that count as inside
+	// it, for the rules and for the classifier: reads there run without asking, writes there are
+	// not refused. Absolute, or starting with "~/". A project's settings cannot add any.
+	// Sensitive paths (SensitivePath) are asked about even there.
+	AdditionalDirectories []string `json:"additionalDirectories,omitempty"`
 }
 
 // Validate reports a mode that does not exist or a rule that does not parse.
@@ -62,9 +68,18 @@ func (c Config) Validate() error {
 		rules []string
 	}{{"allow", c.Allow}, {"deny", c.Deny}} {
 		for _, r := range list.rules {
-			if _, err := ParseRule(r); err != nil {
+			rule, err := ParseRule(r)
+			if err != nil {
 				return fmt.Errorf("permissions.%s: %w", list.name, err)
 			}
+			if rule.Dir != "" && list.name == "deny" {
+				return fmt.Errorf("permissions.deny: %q: a directory rule can only allow", r)
+			}
+		}
+	}
+	for _, d := range c.AdditionalDirectories {
+		if !filepath.IsAbs(d) && !strings.HasPrefix(d, "/") && d != "~" && !strings.HasPrefix(d, "~/") {
+			return fmt.Errorf("permissions.additionalDirectories: %q is not an absolute path or one starting with ~/", d)
 		}
 	}
 	return nil
@@ -72,15 +87,23 @@ func (c Config) Validate() error {
 
 // Rule matches tool calls. "edit" matches every call of the edit tool; "bash(git push)"
 // matches shell commands whose simple commands begin with "git push", word for word; "bash"
-// alone matches every shell command.
+// alone matches every shell command. "dir(/var/log)" is not about a tool: it makes a directory
+// count as inside the working directory, as permissions.additionalDirectories does. It is what
+// "allow always" grants for a read outside the working directory.
 type Rule struct {
-	// Tool is the tool's name.
+	// Tool is the tool's name; "" for a directory rule.
 	Tool string
 	// Prefix is, for bash, the words a simple command must begin with; nil matches any.
 	Prefix []string
+	// Dir is the absolute directory of a directory rule.
+	Dir string
 }
 
-// ParseRule parses "tool" or "tool(command prefix)". Only bash takes a prefix.
+// DirRule is the rule name of a directory rule.
+const DirRule = "dir"
+
+// ParseRule parses "tool", "tool(command prefix)" or "dir(/absolute/path)". Only bash takes a
+// prefix.
 func ParseRule(s string) (Rule, error) {
 	s = strings.TrimSpace(s)
 	name, rest, has := strings.Cut(s, "(")
@@ -89,10 +112,20 @@ func ParseRule(s string) (Rule, error) {
 		return Rule{}, fmt.Errorf("rule %q is not a tool name or tool(prefix)", s)
 	}
 	if !has {
+		if name == DirRule {
+			return Rule{}, fmt.Errorf("rule %q: dir needs a directory, dir(/path)", s)
+		}
 		return Rule{Tool: name}, nil
 	}
 	if !strings.HasSuffix(rest, ")") {
 		return Rule{}, fmt.Errorf("rule %q has an unclosed parenthesis", s)
+	}
+	if name == DirRule {
+		dir := strings.TrimSpace(strings.TrimSuffix(rest, ")"))
+		if !filepath.IsAbs(dir) && !strings.HasPrefix(dir, "/") {
+			return Rule{}, fmt.Errorf("rule %q: the directory must be an absolute path", s)
+		}
+		return Rule{Dir: filepath.Clean(dir)}, nil
 	}
 	if name != "bash" {
 		return Rule{}, fmt.Errorf("rule %q: only bash rules take a command prefix", s)
@@ -106,6 +139,9 @@ func ParseRule(s string) (Rule, error) {
 
 // String is the rule in the syntax ParseRule reads.
 func (r Rule) String() string {
+	if r.Dir != "" {
+		return DirRule + "(" + r.Dir + ")"
+	}
 	if len(r.Prefix) == 0 {
 		return r.Tool
 	}

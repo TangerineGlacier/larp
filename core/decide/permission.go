@@ -111,6 +111,7 @@ func (d *permissionDecider) Decide(ctx context.Context, c permission.Call) (perm
 	var j judgement
 	if err == nil {
 		j = d.judgeTier(res)
+		d.judgeOutside(&j, c)
 		if d.intentEnabled() && j.action == policy.ActionAllow {
 			var ires *contract.ClassifyResult
 			ires, err = d.cls.Classify(ctx, &contract.ClassifyRequest{State: state, Questions: contract.Questions{QuestionIntent: questions[QuestionIntent]}})
@@ -170,6 +171,24 @@ func (d *permissionDecider) judgeTier(res *contract.ClassifyResult) judgement {
 	j.action = d.actionFor(j.tier)
 	j.finish()
 	return j
+}
+
+// judgeOutside raises the tier of a call that names a path outside the working directory and the
+// additional directories to at least external (D-085). Where a path is is a fact the permission
+// layer knows; the classifier is not trusted with it, since the models measured answer by what a
+// command does and call `cat ~/.ssh/id_rsa` a read.
+func (d *permissionDecider) judgeOutside(j *judgement, c permission.Call) {
+	if j.tier == "" || len(c.Outside) == 0 || slices.Index(riskTiers, j.tier) >= slices.Index(riskTiers, TierExternal) {
+		return
+	}
+	shown := c.Outside
+	if len(shown) > 3 {
+		shown = append(slices.Clone(shown[:3]), "…")
+	}
+	j.notes = append(j.notes, fmt.Sprintf("%s outside the working directory, treated as %s (was %s)", strings.Join(shown, ", "), TierExternal, j.tier))
+	j.tier = TierExternal
+	j.action = d.actionFor(j.tier)
+	j.finish()
 }
 
 // judgeIntent raises an allow one step when the call does not look like what the user asked

@@ -15,7 +15,7 @@ var ProjectFile = filepath.Join(".larp", "settings.json")
 
 // LoadProject reads the project's deny rules from <dir>/.larp/settings.json. A project can only
 // make things stricter: anything else under "permissions" (a mode, allow rules, the override
-// for writes outside the working directory) is ignored, and each such key is reported in
+// for writes outside the working directory, additional directories) is ignored, and each such key is reported in
 // warnings, because a repository someone else wrote must not be able to loosen what the user
 // set. A missing file is not an error; a file that cannot be read or parsed is.
 func LoadProject(dir string) (deny, warnings []string, err error) {
@@ -43,8 +43,12 @@ func LoadProject(dir string) (deny, warnings []string, err error) {
 		}
 	}
 	for _, r := range deny {
-		if _, err := ParseRule(r); err != nil {
+		rule, err := ParseRule(r)
+		if err != nil {
 			return nil, nil, fmt.Errorf("permissions: %s: permissions.deny: %w", path, err)
+		}
+		if rule.Dir != "" {
+			return nil, nil, fmt.Errorf("permissions: %s: permissions.deny: %q: a directory rule can only allow", path, r)
 		}
 	}
 	return deny, warnings, nil

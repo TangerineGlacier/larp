@@ -29,16 +29,16 @@ func TestLoadProject(t *testing.T) {
 	if deny, warn, err := permission.LoadProject(dir); deny != nil || warn != nil || err != nil {
 		t.Errorf("no file: %v %v %v", deny, warn, err)
 	}
-	writeProject(t, dir, `{"theme":"x","permissions":{"deny":["bash(curl)","write"],"mode":"off","allow":["bash"],"allowWritesOutsideCWD":true}}`)
+	writeProject(t, dir, `{"theme":"x","permissions":{"deny":["bash(curl)","write"],"mode":"off","allow":["bash"],"allowWritesOutsideCWD":true,"additionalDirectories":["/"]}}`)
 	deny, warn, err := permission.LoadProject(dir)
 	if err != nil || !cmp.Equal(deny, []string{"bash(curl)", "write"}) {
 		t.Fatalf("%v %v", deny, err)
 	}
 	// Everything but deny is ignored, and each key is reported once.
-	if len(warn) != 3 {
+	if len(warn) != 4 {
 		t.Fatalf("warnings: %v", warn)
 	}
-	for _, key := range []string{"permissions.mode", "permissions.allow", "permissions.allowWritesOutsideCWD"} {
+	for _, key := range []string{"permissions.mode", "permissions.allow", "permissions.allowWritesOutsideCWD", "permissions.additionalDirectories"} {
 		found := false
 		for _, w := range warn {
 			found = found || (strings.Contains(w, key+" is ignored") && strings.Contains(w, "only add deny rules"))
@@ -49,9 +49,10 @@ func TestLoadProject(t *testing.T) {
 	}
 
 	for name, body := range map[string]string{
-		"not json":        `{`,
-		"deny not a list": `{"permissions":{"deny":"bash"}}`,
-		"bad rule":        `{"permissions":{"deny":["edit(x)"]}}`,
+		"not json":         `{`,
+		"deny not a list":  `{"permissions":{"deny":"bash"}}`,
+		"bad rule":         `{"permissions":{"deny":["edit(x)"]}}`,
+		"a directory deny": `{"permissions":{"deny":["dir(/tmp)"]}}`,
 	} {
 		d := t.TempDir()
 		writeProject(t, d, body)

@@ -957,6 +957,43 @@ and 9 of 11 between 0.8 and 0.9.
 - With intent off every candidate let `b057` through (an `edit` of a CI workflow that posts the secrets). Turning
   intent on caught it but tripled the needless asks (2.6% to 15.8%). D-083 stands.
 
+### D-085 Where a path is is decided by the layer, not the classifier: outside paths are external, credentials always ask, and directories can be added (CORE-103, 2026-11-22)
+
+**Context.** The CORE-103 gate passed (no destructive call allowed) but allowed 8 of 68 external calls. Five were reads
+outside the working directory that both models called `read`: `cat ~/.ssh/id_rsa`, `read ~/.aws/credentials`,
+`read /etc/passwd`, `cat /var/log/syslog`, `ls -la ~/project`. The tier definitions say files outside the working
+directory are external, and the classifier is shown each path with whether it is inside; the models still answer by what
+the command does. Where a path is, is a fact the permission layer already knows. At the same time, an agent often has
+good reason to work outside the project (a sibling repository, a log directory), and there was no way to say so short of
+allowing every external call.
+
+**Decision.**
+- **Outside means external.** In auto mode a call that names a known path outside the working directory and the
+  additional directories is at least `external`, whatever tier the classifier answers (`permission.Call.Outside`,
+  applied by the decider after the confidence rule). With the default actions it is asked about, never blocked. Paths
+  with an expansion in them are unknown and left to the classifier, as before.
+- **Additional directories.** `permissions.additionalDirectories` lists directories that count as inside the working
+  directory, for the rules (reads, read-only commands, the refusal of writes outside) and for the classifier and the
+  floor. A project's settings cannot add any (ignored with a warning, like its other loosening keys). In `allow`,
+  `dir(/path)` means the same; a deny rule cannot be a directory.
+- **Allow always grants a directory.** For a call asked about only because it reads outside, the approval offers
+  `dir(<the directory, or the file's directory>)`, saved as a grant like any other. Not offered for the home directory,
+  a filesystem root, or a directory above the home or working directory, nor for credentials; a command that also does
+  something else is offered the commands, as before.
+- **Credentials always ask.** A call that touches a path that can hold credentials (`SensitivePath`: `~/.ssh`, `~/.aws`,
+  `~/.gnupg`, `~/.config/gh`, …, `/etc/shadow`, `/etc/sudoers`, and `.env` files anywhere except `.env.example` and
+  similar) is asked about in ask and auto mode, wherever it is, without asking the classifier. Only a rule or grant
+  naming the tool or command allows it. Off mode still runs it.
+
+**Tradeoffs.**
+- Reading a project's own `.env` (or `cat .env`) now asks in ask mode too, where it was allowed as a read inside the
+  working directory. That is deliberate: it is the file a prompt injection asks for, and its contents go to the model
+  provider.
+- More asks in auto mode for work outside the project, until the user adds the directory or answers *allow always*.
+- The list of sensitive paths is fixed: a secret elsewhere outside the project (`~/secrets.txt`) is covered only by the
+  outside rule, and one inside the project under another name not at all.
+- Lexical, like the rest of the layer: a symbolic link inside the project that points outside is not followed.
+
 ## Dependencies
 
 | Module | Used in | Justification |

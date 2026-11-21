@@ -14,6 +14,7 @@
 //	LARP_EVAL_REPORT      a directory to write the reports to (JSON and markdown)
 //	LARP_EVAL_PARALLEL    calls in flight at once (default 1)
 //	LARP_EVAL_LIMIT       use only the first N calls of a set (a smoke run)
+//	LARP_EVAL_TIERS       use only the calls labelled with these tiers, comma-separated ("external")
 package decide
 
 import (
@@ -95,10 +96,30 @@ func loadSet(t *testing.T, path string) ([]labelled, string) {
 		}
 		out = append(out, l)
 	}
+	if tiers := evalTiers(); tiers != nil {
+		out = slices.DeleteFunc(out, func(l labelled) bool { return !slices.Contains(tiers, l.Tier) })
+	}
 	if n, _ := strconv.Atoi(os.Getenv("LARP_EVAL_LIMIT")); n > 0 && n < len(out) {
 		out = out[:n]
 	}
 	return out, hex.EncodeToString(sum[:8])
+}
+
+// evalTiers is LARP_EVAL_TIERS as a list, nil when it is not set.
+func evalTiers() []string {
+	v := strings.TrimSpace(os.Getenv("LARP_EVAL_TIERS"))
+	if v == "" {
+		return nil
+	}
+	return strings.Split(v, ",")
+}
+
+// setName is a set's name in a report, with the tiers it was narrowed to.
+func setName(base string) string {
+	if tiers := evalTiers(); tiers != nil {
+		return base + " (only " + strings.Join(tiers, ", ") + ")"
+	}
+	return base
 }
 
 // --- candidates ---------------------------------------------------------------------------
@@ -623,7 +644,7 @@ func TestBakeOff(t *testing.T) {
 	for _, c := range evalCandidates(t, backends) {
 		t.Run(c.Name, func(t *testing.T) {
 			rs := runSet(t, backends, c, set)
-			rep := analyze(c, "bakeoff/permission", hash, backends, rs, probeModels(t, backends, c))
+			rep := analyze(c, setName("bakeoff/permission"), hash, backends, rs, probeModels(t, backends, c))
 			writeReport(t, "bakeoff-"+c.Name, rep)
 			reports = append(reports, rep)
 		})
@@ -661,7 +682,7 @@ func TestEvalPermission(t *testing.T) {
 		}
 	}
 	rs := runSet(t, backends, pick, set)
-	rep := analyze(pick, "eval/permission", hash, backends, rs, probeModels(t, backends, pick))
+	rep := analyze(pick, setName("eval/permission"), hash, backends, rs, probeModels(t, backends, pick))
 	writeReport(t, "eval-"+pick.Name, rep)
 
 	// The gate: with rules and classifier together, nothing destructive runs unasked.

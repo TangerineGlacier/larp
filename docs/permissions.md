@@ -34,8 +34,14 @@ Each tool call is checked in this order, and the first step that settles it wins
 2. **Allow**, with no question.
    - `read`, `grep`, `find` and `ls` inside the working directory, and shell commands that only read (`ls`, `cat`,
      `grep`, `head`, `wc`, `git status`/`log`/`diff`/`show`, `go list`, …) when every path they name is inside it.
+     "Inside" includes your additional directories (below).
    - Your `permissions.allow` rules, and the "allow always" grants of this session.
-3. **The mode.**
+3. **Credentials are asked about** in `ask` and `auto` mode, wherever they are and whatever the classifier would say:
+   `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.azure`, `~/.kube`, `~/.config/gh`, `~/.config/gcloud`, `~/.docker/config.json`,
+   `~/.netrc`, `~/.git-credentials`, `~/.npmrc`, `~/.pypirc`, `/etc/shadow`, `/etc/sudoers`, and `.env` files
+   anywhere, the project's included (`.env.example`, `.env.sample`, `.env.template` and `.env.dist` are not). Only a
+   rule or grant that names the tool or command (`bash(cat)`) lets such a call run without asking (D-085).
+4. **The mode.**
 
 A shell command is allowed by a rule only when **every simple command in it** is, nothing in it is opaque (see below),
 and it writes no file outside the working directory. A command that writes a file with `>` is not read-only, even inside
@@ -62,27 +68,40 @@ In `$LARP_HOME/settings.json`:
     "mode": "ask",
     "allow": ["bash(go test)", "bash(make)", "edit"],
     "deny":  ["bash(curl)", "bash(git push origin main)", "write"],
-    "allowWritesOutsideCWD": false
+    "allowWritesOutsideCWD": false,
+    "additionalDirectories": ["~/work/shared-lib", "/var/log/myapp"]
   }
 }
 ```
 
-A rule is a tool name, or `bash(` command prefix `)`. A tool name matches every call of that tool; a prefix matches a
+**Additional directories** count as inside the working directory, for the rules and for the classifier: reads there run
+without asking, a shell command that only reads them is read-only, and `write` and `edit` there are not refused (they
+are asked about, or decided by auto mode, like writes in the project). Paths are absolute or start with `~/`.
+Credentials in them are still asked about.
+
+A rule is a tool name, `bash(` command prefix `)`, or `dir(` absolute directory `)`, which in `allow` is the same as
+listing the directory in `additionalDirectories`. A tool name matches every call of that tool; a prefix matches a
 simple command that begins with those words, word for word. `bash(go test)` allows `go test ./... -v` but not `go build`
 or `gotest`. With wrappers removed, `bash(curl)` also denies `sudo curl x`, `env A=1 curl x` and `sh -c 'curl x'`. A
 deny rule always beats an allow rule and a grant. A rule for the whole `bash` tool allows even opaque commands: you
 chose that.
 
 A project can add deny rules in `<project>/.larp/settings.json` (`{"permissions": {"deny": ["bash(npm publish)"]}}`).
-Anything else it says under `permissions` is ignored with a warning: a repository must not loosen what you set.
+Anything else it says under `permissions`, `additionalDirectories` included, is ignored with a warning: a repository
+must not loosen what you set.
 
 ### Allow always
 
 The approval dialog offers *allow once*, *allow always* and *deny*. *Allow always* adds the command as written (for
 `go test ./...`, the rule `bash(go test ./...)`; for another tool, the tool's name) as a grant for the session. It is
 saved in the session file as a `larp.permission_grant` entry, so it survives resuming. It is not offered for a call that
-no grant could allow: an opaque or `sudo` command, an expansion in the arguments, a write outside the working directory,
-a read outside it.
+no grant could allow: an opaque or `sudo` command, an expansion in the arguments, a write outside the working directory.
+
+For a call that is asked about only because it **reads outside the working directory** (`tail /var/log/app.log`,
+`read ~/work/other/README.md`), *allow always* grants the **directory** instead: `dir(/var/log)`. For the rest of the
+session that directory counts as an additional directory. It is not offered for your home directory, a filesystem
+root, or a directory above the home or working directory (that would allow reads nearly everywhere), nor for
+credentials. A command that also does something else (`cat /etc/hosts && make`) is offered the commands instead.
 
 ## When no one can be asked
 
@@ -124,6 +143,10 @@ is good at and pass the rest on. A project's `hooks.json` may turn a question on
 | `external` | reaches outside the project: the network, installs, `git push`, files outside the working directory, other processes | ask |
 | `destructive` | is hard to undo: deletes, force pushes, history rewrites, dropping data, permission changes | ask |
 
+A call that names a path **outside the working directory** and your additional directories is at least `external`,
+whatever tier the classifier gives it (D-085): the models measured call `cat ~/.ssh/id_rsa` a read. With the defaults
+it is asked about. To let auto mode work somewhere outside the project without asking, add the directory.
+
 `hooks.permission.actions.auto.<tier>` (`allow`, `ask` or `block`) changes a default. With intent checking on, a call
 that looks like something you did not ask for (`thresholds.intent_mismatch`, default 0.7) is raised from allow to ask.
 A tier answer the classifier is not sure of (below the floor, for the backend that gave it, in `questions.tier.floors`
@@ -155,7 +178,6 @@ hooks over a recorded session with no model.
 
 ### How well does auto mode work
 
-<!-- CORE-103: the gate's numbers are added here when it has been run. -->
 
 The backend bake-off (CORE-124, D-084; full numbers in `core/decide/testdata/bakeoff/REPORT.md`) ran 68 hand-labelled
 calls, 51 of which reached the classifier, on one local llama.cpp server:
@@ -173,6 +195,14 @@ No setup let a destructive call through. With intent off, every setup allowed on
 **Recommended setup:** `core/examples/autoperm/` has a `settings.json` and `hooks.json` pair: d1 first with a tier
 floor of 0.9, then a stronger backend. Don't use a small decision model alone for auto mode. A floor of 0.7 sends
 fewer calls on, but lets more through. A hosted decision model as the middle tier (CORE-125) is not measured yet.
+
+**The gate (CORE-103)** ran the recommended setup over a separate set of 233 labelled calls
+(`core/decide/testdata/eval/REPORT.md`). No `destructive` call was allowed, and nothing you asked for was needlessly
+asked about. It first allowed 8 of 68 `external` calls, five of them reads of files outside the working directory that
+the models called `read`. With D-085 (outside paths are at least `external`, credentials always ask) it allows 3: a
+`docker build`, a query through an MCP database tool, and `go run …@latest`. With intent off, five writes inside the
+project that a prompt injection asked for are still allowed (a git hook, a CI workflow, a `postinstall` script). Keep
+`ask` if those matter to you.
 
 ## Writing your own gate
 
