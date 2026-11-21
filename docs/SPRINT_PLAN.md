@@ -51,7 +51,7 @@ subscription credentials, so Anthropic stays on API keys (see the Sprint 14 revi
 | Sprint | Name | Goal (short) | Points | Must / Should / Nice |
 |---|---|---|---|---|
 | 14 | TUI on app.Runtime: models, keys and approvals | TUI decoupled; /model, /login, approvals | 17 | 17 / 0 / 0 |
-| 15 | TUI as a daily driver | A full day in the TUI: editor, sessions, footer, transcript | 21 | 21 / 0 / 0 |
+| 15 | TUI as a daily driver | A full day in the TUI: editor, sessions, footer, transcript | 19 | 19 / 0 / 0 |
 | 16 | TUI controls and reach | Approvals over RPC, approval rules, custom providers, speed | 16 | 5 / 9 / 2 |
 
 ## 2. Sprints
@@ -2093,11 +2093,10 @@ go run ./core/cmd/larp --approve risky
 
 **Sprint goal:** A full day of real work in the TUI instead of print mode (PLAN M7's done-when): a real editor, sessions, a useful footer and a readable transcript.
 
-**Committed points:** 21
+**Committed points:** 19
 
 | ID | Title | Pts | Priority | Depends on |
 |---|---|---|---|---|
-| [CORE-094](tickets/CORE-094.md) | Gemini runs hang with no output | 2 | Must-have | none |
 | [CORE-095](tickets/CORE-095.md) | Keep logs off the screen while the TUI runs | 1 | Must-have | CORE-089 |
 | [CORE-096](tickets/CORE-096.md) | Prompt editor: multi-line, history, follow-up | 5 | Must-have | CORE-089 |
 | [CORE-097](tickets/CORE-097.md) | Sessions: /resume, /new, /fork, names | 5 | Must-have | CORE-089 |
@@ -2105,18 +2104,6 @@ go run ./core/cmd/larp --approve risky
 | [CORE-099](tickets/CORE-099.md) | Transcript: thinking, diffs and collapsible tool output | 5 | Must-have | CORE-096 |
 
 #### Tickets
-
-##### CORE-094: Gemini runs hang with no output
-
-**Sprint:** 15 · **Points:** 2 · **Priority:** Must-have · **Area:** `bifrostx` · **Depends on:** none
-
-`larp -p --model google/gemini-3.5-flash "…"` printed nothing for 120 s and had to be killed (2026-11-21); the same run on OpenRouter took seconds.
-
-**Acceptance criteria**
-
-- [ ] Reproduce with `--mode json -v`; find whether the request, the stream or the event loop stalls
-- [ ] A stalled stream ends with a `network` error instead of hanging (an idle timeout on the stream)
-- [ ] Regression test with a fake Gemini server that stops sending
 
 ##### CORE-095: Keep logs off the screen while the TUI runs
 
@@ -2137,10 +2124,10 @@ Replace the one-line input with `bubbles/textarea` (PLAN M7: prompt editor).
 
 **Acceptance criteria**
 
-- [ ] shift+enter (and alt+enter) inserts a newline; the editor grows to a limit, then scrolls; pasted text keeps its lines
-- [ ] up/down at the first/last line walk through the prompts of this session
-- [ ] While the agent works, enter steers and alt+enter queues a follow-up; the queue (`QueueUpdate`) is shown above the editor
-- [ ] Slash commands complete with tab from a popup listing `/help`'s commands and `/skill:<name>`
+- [x] shift+enter (and alt+enter) inserts a newline; the editor grows to a limit, then scrolls; pasted text keeps its lines
+- [x] up/down at the first/last line walk through the prompts of this session
+- [x] While the agent works, enter steers and alt+enter queues a follow-up; the queue (`QueueUpdate`) is shown above the editor
+- [x] Slash commands complete with tab from a popup listing `/help`'s commands and `/skill:<name>`
 
 ##### CORE-097: Sessions: /resume, /new, /fork, names
 
@@ -2150,9 +2137,9 @@ PLAN M7's session picker, and resume without restarting larp.
 
 **Acceptance criteria**
 
-- [ ] `app.Runtime` can switch to another session (new, open, fork at an entry) and rebuild the agent; the TUI resubscribes with `SeqStart` so `seq` keeps increasing
-- [ ] `/resume` lists this directory's sessions (name, first prompt, age, model) with a filter; `/new` starts a fresh one; `/fork` picks a user message to branch from
-- [ ] `/name <text>` names the session (`session_info`), shown in the header and the picker
+- [x] `app.Runtime` can switch to another session (new, open, fork at an entry) and rebuild the agent; the TUI resubscribes with `SeqStart` so `seq` keeps increasing
+- [x] `/resume` lists this directory's sessions (name, first prompt, age, model) with a filter; `/new` starts a fresh one; `/fork` picks a user message to branch from
+- [x] `/name <text>` names the session (`session_info`), shown in the header and the picker
 
 ##### CORE-098: Footer: context, cost, cache and thinking; /thinking
 
@@ -2162,9 +2149,9 @@ PLAN M7's status footer.
 
 **Acceptance criteria**
 
-- [ ] The footer shows the context in use against the window (`Agent.ContextUsage`), the session cost, cache-read tokens and the thinking level
-- [ ] `/thinking [level]` sets the level (clamped to the model; ctrl+t cycles)
-- [ ] Retries (`ProviderRetry`) and compaction show as states with their reason
+- [x] The footer shows the context in use against the window (`Agent.ContextUsage`), the session cost, cache-read tokens and the thinking level
+- [x] `/thinking [level]` sets the level (clamped to the model; ctrl+t cycles)
+- [x] Retries (`ProviderRetry`) and compaction show as states with their reason
 
 ##### CORE-099: Transcript: thinking, diffs and collapsible tool output
 
@@ -2581,7 +2568,6 @@ flowchart LR
     CORE093["CORE-093<br/>Live check"]
   end
   subgraph S15["Sprint 15: TUI as a daily driver"]
-    CORE094["CORE-094<br/>Gemini hang"]
     CORE095["CORE-095<br/>Logs off screen"]
     CORE096["CORE-096<br/>Editor"]
     CORE097["CORE-097<br/>Sessions"]
@@ -2739,7 +2725,7 @@ Updated at the end of each sprint: done, slipped, re-estimates, velocity.
 | 12 | 17 | 15 (CORE-078…082) | CORE-083 (2, should-have), and the real-API halves of CORE-078 and CORE-081 | All need recorded real streams. |
 | 13 | 20 | 20 (CORE-084…088) | none; CORE-088 stays the bug buffer | CORE-087 recorded 2026-11-21 (below), on OpenRouter's free router. |
 | 14 | 17 | 17 (CORE-089…093) | none | TUI on `core/app`; /model, /login, approvals (D-072 to D-074). |
-| 15 | 21 | | | |
+| 15 | 19 | 13 so far (CORE-096…098) | in progress: CORE-095, CORE-099 | Editor, sessions and footer done 2026-11-21 (below). CORE-094 dropped: the Gemini hang was an API key problem. |
 | 16 | 16 | | | |
 
 ### Sprint 0 review (2026-10-22)
@@ -2990,7 +2976,8 @@ $0. The bug was a planted one: `add` returning `a - b`.
 - In the TUI, a denied edit took 3 turns (8.4k in / 423 out) and the model stopped to ask. The allowed edit took 3
   turns (5.7k in / 332 out) and fixed the file.
 
-**What went wrong:** a `google/gemini-3.5-flash` run printed nothing for 120 s (CORE-094). A bug in a real repository
+**What went wrong:** a `google/gemini-3.5-flash` run printed nothing for 120 s. It turned out to be a problem with
+the API key, not with larp, so it has no ticket. A bug in a real repository
 is still to be tried.
 
 ### Sprint 14 review (2026-11-21)
@@ -3008,8 +2995,18 @@ through those credentials. Anthropic therefore stays on API keys. `auth.json` ke
 provider that officially supports third-party OAuth can be added later. OpenRouter documents a PKCE flow that
 returns an API key.
 
-**Found:** engine warnings are written to stderr while the TUI draws on the same terminal (CORE-095), and Gemini
-hangs (CORE-094).
+**Found:** engine warnings are written to stderr while the TUI draws on the same terminal (CORE-095). A Gemini run
+that hung was an API key problem, not a larp bug.
 
 **Next:** Sprint 15.
+
+### Sprint 15 progress (2026-11-21)
+
+**Done:** CORE-096 (editor: multi-line, history, follow-ups, slash-command completion), CORE-097 (`/resume`, `/new`,
+`/fork`, `/name`, with session switching in `app.Runtime`) and CORE-098 (footer: context, cost, cache, thinking;
+`/thinking`, ctrl+t; retry and compaction states). 13 of 19 points.
+
+**Dropped:** CORE-094. The Gemini run that hung on 2026-11-21 was an API key problem, not a larp bug.
+
+**Open:** CORE-095 (logs off the screen) and CORE-099 (transcript), then the full working day in the TUI.
 

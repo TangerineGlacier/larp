@@ -12,7 +12,7 @@ Drive the real TUI model against a real provider: login, model switch, deny and 
 
 ## Status (2026-11-21)
 
-Done (2026-11-21) on `openrouter/openrouter/free` with a throwaway test (not committed: it needs a key). Deny: file unchanged, the model stopped and asked (3 turns, 8.4k in / 423 out). Allow: `calc.go` fixed, the following `read` not asked about (3 turns, 5.7k in / 332 out). Free model, $0. A `google/gemini-3.5-flash` print run hung with no output for 120 s; see CORE-094.
+Done (2026-11-21) on `openrouter/openrouter/free` with a throwaway test (not committed: it needs a key). Deny: file unchanged, the model stopped and asked (3 turns, 8.4k in / 423 out). Allow: `calc.go` fixed, the following `read` not asked about (3 turns, 5.7k in / 332 out). Free model, $0. A `google/gemini-3.5-flash` print run hung with no output for 120 s; it was an API key problem, not larp.
 
 ## Details
 

@@ -83,7 +83,13 @@ func TestTUIStreamingMarkdown(t *testing.T) {
 		},
 	})
 	m.Update(tea.WindowSizeMsg{Width: 24, Height: 24})
-	if len(m.mdLines) != 1 {
-		t.Errorf("expected 1 stored markdown line, got %d", len(m.mdLines))
+	md := 0
+	for _, b := range m.blocks {
+		if b.kind == kindMarkdown {
+			md++
+		}
+	}
+	if md != 1 {
+		t.Errorf("expected 1 markdown block, got %d", md)
 	}
 }

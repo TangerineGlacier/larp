@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"charm.land/bubbles/v2/spinner"
-	"charm.land/bubbles/v2/textinput"
+	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -24,11 +24,6 @@ import (
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/teabridge"
 )
-
-type mdLineEntry struct {
-	raw       string
-	baseIndex int
-}
 
 type clipboardCopiedMsg struct {
 	index int
@@ -46,21 +41,29 @@ const (
 	stateError
 )
 
-// block is the kind of the last thing appended to the transcript, which decides spacing and labels.
-type block int
+// lastKind is the kind of the last thing appended to the transcript, which decides spacing and labels.
+type lastKind int
 
 const (
-	blockNone block = iota
+	blockNone lastKind = iota
 	blockUser
 	blockAssistant
 	blockOther
 )
 
+// subMsg is a message from one generation of the event subscription. A session switch starts a new
+// generation; messages from an older one (its last ClosedMsg) are dropped.
+type subMsg struct {
+	gen int
+	msg tea.Msg
+}
+
 type tuiModel struct {
 	ctx   context.Context
 	rt    *app.Runtime
-	agent *agent.Agent
+	agent *agent.Agent // rt.Agent(), read again after a session switch
 	sub   *teabridge.Sub
+	gen   int // the subscription's generation
 	env   contract.ExecEnv
 	done  chan struct{} // closed when the program ends; stops waitApproval
 
@@ -69,19 +72,23 @@ type tuiModel struct {
 	picker    *picker           // the model or provider picker, if open
 	keyEntry  *keyEntry         // the API key prompt, if open
 
-	view  viewport.Model
-	input textinput.Model
-	spin  spinner.Model
+	view   viewport.Model
+	editor *editor
+	spin   spinner.Model
 
-	lines       []string
-	mdLines     map[int]mdLineEntry // line index -> raw markdown for resize re-wrapping
+	steering, followUp int                   // queued messages (QueueUpdate)
+	phase              string                // "RETRY" or "COMPACT" while one is under way
+	usage              contract.Usage        // the session's usage so far
+	ctxUsage           contract.ContextUsage // the context the next request would carry
+
+	blocks      []*block // the transcript, re-rendered for each width (transcript.go)
 	codeBlocks  []codeBlock
 	copyFn      func(string) error
 	stream      strings.Builder
-	activeTools map[string]int
+	activeTools map[string]*block // a running tool call's progress line
 	pendingMsgs []string
 	md          *markdownRenderer
-	last        block
+	last        lastKind
 
 	width    int
 	height   int
@@ -92,17 +99,6 @@ type tuiModel struct {
 }
 
 func newTUIModel(ctx context.Context, rt *app.Runtime, initial []string) *tuiModel {
-	ti := textinput.New()
-	ti.Placeholder = "Ask anything, or /quit to exit..."
-	ti.Prompt = "❯ "
-	st := ti.Styles()
-	st.Focused.Prompt = tuiBrandStyle
-	st.Focused.Placeholder = tuiFaintStyle
-	st.Blurred.Prompt = tuiFaintStyle
-	st.Cursor.Color = colAccent
-	ti.SetStyles(st)
-	ti.Focus()
-
 	a := rt.Agent()
 	m := &tuiModel{
 		ctx:         ctx,
@@ -112,11 +108,10 @@ func newTUIModel(ctx context.Context, rt *app.Runtime, initial []string) *tuiMod
 		env:         rt.Env(),
 		done:        make(chan struct{}),
 		approvals:   rt.Approvals(),
-		view:        viewport.New(viewport.WithWidth(80), viewport.WithHeight(20)),
-		input:       ti,
+		view:        newTranscriptView(),
+		editor:      newEditor(),
 		spin:        spinner.New(spinner.WithSpinner(spinner.MiniDot), spinner.WithStyle(lipgloss.NewStyle().Foreground(colTool))),
-		activeTools: make(map[string]int),
-		mdLines:     make(map[int]mdLineEntry),
+		activeTools: make(map[string]*block),
 		copyFn:      clipboard.WriteAll,
 		md:          newMarkdownRenderer(76),
 		pendingMsgs: append([]string(nil), initial...),
@@ -128,8 +123,21 @@ func newTUIModel(ctx context.Context, rt *app.Runtime, initial []string) *tuiMod
 	if n := rt.Notice(); n != "" {
 		m.appendInfo(n)
 	}
+	m.refreshStats()
 	m.refresh()
 	return m
+}
+
+// next waits for the subscription's next message, tagged with its generation.
+func (m *tuiModel) next() tea.Cmd {
+	sub, gen := m.sub, m.gen
+	return func() tea.Msg { return subMsg{gen: gen, msg: sub.Next()()} }
+}
+
+// refreshStats reads the session's usage and context size for the footer.
+func (m *tuiModel) refreshStats() {
+	m.usage = m.rt.SessionUsage()
+	m.ctxUsage = m.agent.ContextUsage()
 }
 
 // Run runs the TUI on rt until the person quits. initial messages are sent in turn, as if typed.
@@ -168,6 +176,7 @@ func (m *tuiModel) seedHistory(msgs contract.Messages) {
 		case *contract.UserMessage:
 			if text := msg.Content.Text(); text != "" {
 				m.appendUser(text)
+				m.editor.remember(text)
 			}
 		case *contract.AssistantMessage:
 			if text := msg.Content.Text(); text != "" {
@@ -175,14 +184,15 @@ func (m *tuiModel) seedHistory(msgs contract.Messages) {
 			}
 		case *contract.ToolResultMessage:
 			m.startAssistantBlock()
-			m.lines = append(m.lines, renderToolEnd(msg.IsError, msg.ToolName+": "+firstLine(msg.Content.Text()), 0, m.width))
+			isErr, summary := msg.IsError, msg.ToolName+": "+firstLine(msg.Content.Text())
+			m.add(kindPlain, func(w int) string { return renderToolEnd(isErr, summary, 0, w) })
 		}
 	}
 }
 
 // Init implements tea.Model: it starts the event and approval waits and sends the first message.
 func (m *tuiModel) Init() tea.Cmd {
-	cmds := []tea.Cmd{m.sub.Next(), textinput.Blink, m.waitApproval()}
+	cmds := []tea.Cmd{m.next(), textarea.Blink, m.waitApproval()}
 	if len(m.pendingMsgs) > 0 {
 		msg := m.pendingMsgs[0]
 		m.pendingMsgs = m.pendingMsgs[1:]
@@ -199,17 +209,10 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.view.SetWidth(msg.Width)
 		m.layout()
-		m.input.SetWidth(max(msg.Width-8, 10))
+		m.editor.setWidth(msg.Width)
 		m.picker.setWidth(msg.Width)
 		m.keyEntry.setWidth(msg.Width)
-		m.md.SetWidth(max(msg.Width-4, 20))
-		for idx, entry := range m.mdLines {
-			if idx < len(m.lines) {
-				rendered, _ := m.md.RenderWithBlocks(entry.raw, entry.baseIndex)
-				m.lines[idx] = rendered
-			}
-		}
-		m.refresh()
+		m.refresh() // every block re-renders for the new width
 		return m, nil
 
 	case clipboardCopiedMsg:
@@ -223,6 +226,12 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case approvalMsg:
 		return m, m.showApproval(msg.p)
 
+	case subMsg:
+		if msg.gen != m.gen {
+			return m, nil // from the subscription of a session switched away from
+		}
+		return m.Update(msg.msg)
+
 	case teabridge.EventMsg:
 		wasRunning := m.running
 		m.apply(msg.Event)
@@ -231,7 +240,7 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.layout()
 		}
 		m.refresh()
-		cmds := []tea.Cmd{m.sub.Next()}
+		cmds := []tea.Cmd{m.next()}
 		if !wasRunning && m.running {
 			cmds = append(cmds, m.spin.Tick)
 		}
@@ -240,6 +249,24 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case teabridge.ClosedMsg:
 		m.running = false
 		return m, nil
+
+	case tea.MouseWheelMsg:
+		// The wheel scrolls the transcript (or moves through an open picker), never the terminal.
+		if m.picker != nil {
+			switch msg.Button {
+			case tea.MouseWheelUp:
+				m.picker.move(-1)
+			case tea.MouseWheelDown:
+				m.picker.move(1)
+			}
+			return m, nil
+		}
+		var cmd tea.Cmd
+		m.view, cmd = m.view.Update(msg)
+		return m, cmd
+
+	case tea.MouseMsg:
+		return m, nil // clicks and motion: nothing to do
 
 	case spinner.TickMsg:
 		if !m.running {
@@ -266,34 +293,45 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "shift+tab":
 			m.cycleApprovalMode()
 			return m, nil
-		case "esc":
-			if m.running {
-				m.agent.Abort()
-				m.status = "aborting..."
-			}
+		case "ctrl+t":
+			m.cycleThinking()
 			return m, nil
 		case "ctrl+y":
 			return m, m.copyCodeBlock(0)
-		case "enter":
-			return m, m.handleSubmit()
-		case "pgup", "pgdown", "up", "down":
+		case "pgup", "pgdown":
 			var cmd tea.Cmd
 			m.view, cmd = m.view.Update(msg)
 			return m, cmd
 		}
+		if cmd, handled := m.editorKey(msg); handled {
+			return m, cmd
+		}
+		if msg.String() == "esc" && m.running {
+			m.agent.Abort()
+			m.status = "aborting..."
+		}
+		return m, nil
 	}
 
+	// Anything else (a paste, the cursor's blink) is the editor's.
 	var cmd tea.Cmd
-	m.input, cmd = m.input.Update(msg)
+	before := m.editor.value()
+	m.editor.ta, cmd = m.editor.ta.Update(msg)
+	if m.editor.value() != before {
+		m.editor.complete(m.completions())
+	}
 	return m, cmd
 }
 
 func (m *tuiModel) handleSubmit() tea.Cmd {
-	text := strings.TrimSpace(m.input.Value())
+	text := strings.TrimSpace(m.editor.value())
 	if text == "" {
 		return nil
 	}
-	m.input.SetValue("")
+	m.editor.setValue("")
+	m.editor.menu = nil
+	m.editor.remember(text)
+	m.view.GotoBottom() // whatever comes next belongs at the bottom
 	if cmd, ok := m.runCommand(text); ok {
 		return cmd
 	}
@@ -308,6 +346,24 @@ func (m *tuiModel) handleSubmit() tea.Cmd {
 	if m.running {
 		return m.spin.Tick
 	}
+	return nil
+}
+
+// queueFollowUp queues what is typed to run when the agent would otherwise stop (alt+enter).
+func (m *tuiModel) queueFollowUp() tea.Cmd {
+	text := strings.TrimSpace(m.editor.value())
+	if text == "" {
+		return nil
+	}
+	m.editor.setValue("")
+	m.editor.menu = nil
+	m.editor.remember(text)
+	if _, _, err := m.agent.FollowUp(m.ctx, contract.Blocks{&contract.TextBlock{Text: text}}); err != nil {
+		m.appendError("follow-up error", err.Error())
+		m.refresh()
+		return nil
+	}
+	m.status = "follow-up queued"
 	return nil
 }
 
@@ -337,7 +393,14 @@ func (m *tuiModel) apply(e contract.Event) {
 		m.state = stateWorking
 		m.status = "starting"
 	case *contract.TurnStart:
+		m.phase = ""
 		m.status = fmt.Sprintf("turn %d", e.Turn)
+	case *contract.MessageStart:
+		m.phase = ""
+	case *contract.QueueUpdate:
+		m.steering, m.followUp = e.Steering, e.FollowUp
+	case *contract.UsageReport:
+		m.refreshStats()
 	case *contract.ThinkingDelta:
 		m.status = "thinking"
 	case *contract.TextDelta:
@@ -346,26 +409,27 @@ func (m *tuiModel) apply(e contract.Event) {
 	case *contract.ToolExecutionStart:
 		m.status = "running " + e.ToolName
 		m.startAssistantBlock()
-		m.lines = append(m.lines, renderToolStart(e.ToolName, e.Args, m.width))
-		m.lines = append(m.lines, renderToolProgress("", m.width))
-		m.activeTools[e.ToolCallID] = len(m.lines) - 1
+		name, args := e.ToolName, e.Args
+		m.add(kindPlain, func(w int) string { return renderToolStart(name, args, w) })
+		m.activeTools[e.ToolCallID] = m.add(kindPlain, func(w int) string { return renderToolProgress("", w) })
 	case *contract.ToolExecutionUpdate:
-		if idx, ok := m.activeTools[e.ToolCallID]; ok && idx < len(m.lines) {
-			text := e.Update.Chunk
-			if text == "" {
-				text = e.Update.Message
+		if b, ok := m.activeTools[e.ToolCallID]; ok {
+			out := e.Update.Chunk
+			if out == "" {
+				out = e.Update.Message
 			}
-			if preview := lastNonEmptyLine(text); preview != "" {
-				m.lines[idx] = renderToolProgress(preview, m.width)
+			if preview := lastNonEmptyLine(out); preview != "" {
+				b.set(func(w int) string { return renderToolProgress(preview, w) })
 			}
 		}
 	case *contract.ToolExecutionEnd:
-		summary := renderToolEnd(e.Result.IsError, firstLine(e.Result.Content.Text()), e.DurationMs, m.width)
-		if idx, ok := m.activeTools[e.ToolCallID]; ok && idx < len(m.lines) {
-			m.lines[idx] = summary
+		isErr, summary, ms := e.Result.IsError, firstLine(e.Result.Content.Text()), e.DurationMs
+		end := func(w int) string { return renderToolEnd(isErr, summary, ms, w) }
+		if b, ok := m.activeTools[e.ToolCallID]; ok {
+			b.set(end)
 			delete(m.activeTools, e.ToolCallID)
 		} else {
-			m.lines = append(m.lines, summary)
+			m.add(kindPlain, end)
 		}
 	case *contract.MessageEnd:
 		switch msg := e.Message.(type) {
@@ -378,13 +442,24 @@ func (m *tuiModel) apply(e contract.Event) {
 			}
 		}
 	case *contract.ProviderRetry:
-		m.status = fmt.Sprintf("retrying (%d)", e.Attempt)
+		m.phase = "RETRY"
+		m.status = fmt.Sprintf("retry %d in %.1fs: %s", e.Attempt, float64(e.DelayMs)/1000, firstLine(e.Error.Message))
 	case *contract.CompactionStart:
-		m.status = "compacting"
+		m.phase = "COMPACT"
+		m.status = fmt.Sprintf("compacting (%s, %s tokens)", e.Reason, shortTokens(int64(e.TokensBefore)))
+	case *contract.CompactionEnd:
+		m.phase = ""
+		if e.Aborted {
+			m.status = "compaction aborted"
+		} else {
+			m.status = "compacted to " + shortTokens(int64(e.TokensAfter)) + " tokens"
+		}
 	case *contract.ErrorEvent:
 		m.appendError("error", e.Message)
 	case *contract.AgentEnd:
 		m.running = false
+		m.phase = ""
+		m.steering, m.followUp = 0, 0
 		clear(m.activeTools)
 		if m.pending != nil && m.pending.Expired() {
 			m.pending = nil
@@ -398,6 +473,7 @@ func (m *tuiModel) apply(e contract.Event) {
 			m.state = stateReady
 		}
 		m.status = fmt.Sprintf("%s · %d turns · %s in / %s out", e.Reason, e.Turns, shortTokens(e.Usage.InputTokens), shortTokens(e.Usage.OutputTokens))
+		m.refreshStats()
 		if len(m.pendingMsgs) > 0 && e.Reason == contract.EndCompleted {
 			next := m.pendingMsgs[0]
 			m.pendingMsgs = m.pendingMsgs[1:]
@@ -408,14 +484,14 @@ func (m *tuiModel) apply(e contract.Event) {
 
 // gap separates a new block from the one before it.
 func (m *tuiModel) gap() {
-	if len(m.lines) > 0 {
-		m.lines = append(m.lines, "")
+	if len(m.blocks) > 0 {
+		m.add(kindPlain, fixed(""))
 	}
 }
 
 func (m *tuiModel) appendUser(text string) {
 	m.gap()
-	m.lines = append(m.lines, renderUser(text, m.width))
+	m.add(kindPlain, func(w int) string { return renderUser(text, w) })
 	m.last = blockUser
 }
 
@@ -425,38 +501,37 @@ func (m *tuiModel) startAssistantBlock() {
 		return
 	}
 	m.gap()
-	m.lines = append(m.lines, assistantLabel())
+	m.add(kindLabel, fixed(assistantLabel()))
 	m.last = blockAssistant
 }
 
 func (m *tuiModel) appendError(label, msg string) {
 	m.gap()
-	m.lines = append(m.lines, renderError(label, msg))
+	m.add(kindPlain, func(w int) string { return renderError(label, msg, w) })
 	m.last = blockOther
 }
 
 // appendInfo adds a note from larp itself (command results, hints).
 func (m *tuiModel) appendInfo(text string) {
 	m.gap()
-	m.lines = append(m.lines, renderInfo(text, m.width))
+	m.add(kindPlain, func(w int) string { return renderInfo(text, w) })
 	m.last = blockOther
 }
 
 func (m *tuiModel) appendAssistantMarkdown(text string) {
 	m.startAssistantBlock()
 	if !m.afterLabel() {
-		m.lines = append(m.lines, "") // text after this reply's tool calls
+		m.add(kindPlain, fixed("")) // text after this reply's tool calls
 	}
 	base := len(m.codeBlocks) + 1
-	rendered, blocks := m.md.RenderWithBlocks(text, base)
-	m.mdLines[len(m.lines)] = mdLineEntry{raw: text, baseIndex: base}
+	_, blocks := splitFencedCodeBlocks(text)
 	m.codeBlocks = append(m.codeBlocks, blocks...)
-	m.lines = append(m.lines, rendered)
+	m.add(kindMarkdown, m.markdown(text, base))
 }
 
 // afterLabel reports whether the transcript ends with the assistant label.
 func (m *tuiModel) afterLabel() bool {
-	return len(m.lines) > 0 && m.lines[len(m.lines)-1] == assistantLabel()
+	return len(m.blocks) > 0 && m.blocks[len(m.blocks)-1].kind == kindLabel
 }
 
 func (m *tuiModel) copyCodeBlock(index int) tea.Cmd {
@@ -492,7 +567,7 @@ func (m *tuiModel) copyCodeBlock(index int) tea.Cmd {
 }
 
 func (m *tuiModel) refresh() {
-	content := strings.Join(m.lines, "\n")
+	content := m.transcript(m.width)
 	if m.stream.Len() > 0 {
 		// Laid out as appendAssistantMarkdown will lay out the finished message.
 		var head []string
@@ -505,14 +580,19 @@ func (m *tuiModel) refresh() {
 		case !m.afterLabel():
 			head = append(head, "")
 		}
-		rendered, _ := m.md.RenderWithBlocks(m.stream.String(), len(m.codeBlocks)+1)
+		rendered := m.markdown(m.stream.String(), len(m.codeBlocks)+1)(m.width)
 		if content != "" {
 			content += "\n"
 		}
 		content += strings.Join(append(head, rendered), "\n")
 	}
+	// Follow new output only when the transcript is already at the bottom: someone who scrolled up
+	// to read keeps their place until they scroll back down or send something.
+	follow := m.view.AtBottom()
 	m.view.SetContent(content)
-	m.view.GotoBottom()
+	if follow {
+		m.view.GotoBottom()
+	}
 }
 
 // bottom renders what sits between the transcript and the status bar: the approval question, the
@@ -528,16 +608,33 @@ func (m *tuiModel) bottom() string {
 	if m.running {
 		frame = frame.BorderForeground(colFaint)
 	}
-	return frame.Render(m.input.View())
+	var parts []string
+	if menu := m.editor.menuView(m.width); menu != "" {
+		parts = append(parts, menu)
+	}
+	if m.steering+m.followUp > 0 {
+		var q []string
+		if m.steering > 0 {
+			q = append(q, plural(m.steering, "steering message"))
+		}
+		if m.followUp > 0 {
+			q = append(q, plural(m.followUp, "follow-up"))
+		}
+		parts = append(parts, tuiFaintStyle.Render(" queued: "+strings.Join(q, " · ")))
+	}
+	return strings.Join(append(parts, frame.Render(m.editor.ta.View())), "\n")
 }
 
 // layout gives the transcript (or the picker) the rows the header, the bottom and the status bar
 // leave.
 func (m *tuiModel) layout() {
-	h := max(m.height-2-lipgloss.Height(m.bottom()), 1)
+	h := max(m.height-3-lipgloss.Height(m.bottom()), 1) // header, status bar, footer
 	if h != m.view.Height() {
+		follow := m.view.AtBottom()
 		m.view.SetHeight(h)
-		m.view.GotoBottom()
+		if follow {
+			m.view.GotoBottom()
+		}
 	}
 	m.picker.setHeight(h)
 }
@@ -547,6 +644,7 @@ func (m *tuiModel) View() tea.View {
 	if m.quitting {
 		return tea.NewView("")
 	}
+	m.layout() // before rendering the transcript: the bottom (menu, editor, dialog) may have changed size
 	var hints string
 	switch {
 	case m.pending != nil:
@@ -555,33 +653,49 @@ func (m *tuiModel) View() tea.View {
 		hints = keyHints("enter", "save", "esc", "cancel")
 	case m.picker != nil:
 		hints = keyHints("↑↓", "move", "enter", "select", "esc", "close")
+	case len(m.editor.menu) > 0:
+		hints = keyHints("tab", "complete", "↑↓", "choose", "esc", "close")
 	case m.running:
-		hints = keyHints("enter", "steer", "esc", "abort", "⇧tab", "approvals")
+		hints = keyHints("enter", "steer", "⌥enter", "follow-up", "esc", "abort")
 	default:
-		hints = keyHints("enter", "send", "/help", "commands", "⇧tab", "approvals")
+		hints = keyHints("enter", "send", "⇧enter", "newline", "/help", "commands")
 	}
 	status := m.status
 	if m.running {
 		status = m.spin.View() + " " + status
+	}
+	if !m.view.AtBottom() && m.picker == nil {
+		status += tuiFaintStyle.Render(fmt.Sprintf(" · scrolled up (%.0f%%), pgdn or wheel to follow", m.view.ScrollPercent()*100))
 	}
 	label, color := m.pill()
 	body := m.view.View()
 	if m.picker != nil {
 		body = m.picker.view()
 	}
-	m.layout()
-	return tea.NewView(strings.Join([]string{
-		m.header(),
+	// One-line parts are clipped to the width: a line the terminal wraps would push the frame out
+	// of the window.
+	clip := lipgloss.NewStyle().MaxWidth(max(m.width, 1))
+	v := tea.NewView(strings.Join([]string{
+		clip.Render(m.header()),
 		body,
 		m.bottom(),
-		statusBar(label, color, status, hints, m.width),
+		clip.Render(statusBar(label, color, status, hints, m.width)),
+		clip.Render(m.footer()),
 	}, "\n"))
+	// The alternate screen keeps the TUI inside the window: there is no terminal scrollback to
+	// scroll into, and the wheel arrives as MouseWheelMsg for the transcript instead. Selecting
+	// text then takes shift+drag in most terminals.
+	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
+	return v
 }
 
 func (m *tuiModel) pill() (string, color.Color) {
 	switch {
 	case m.pending != nil:
 		return "APPROVE?", colTool
+	case m.running && m.phase != "":
+		return m.phase, colTool
 	case m.running:
 		return "WORKING", colTool
 	case m.state == stateAborted:
@@ -595,6 +709,9 @@ func (m *tuiModel) pill() (string, color.Color) {
 // header shows the brand, the model and the working directory.
 func (m *tuiModel) header() string {
 	var parts []string
+	if name := m.rt.SessionName(); name != "" {
+		parts = append(parts, "“"+name+"”")
+	}
 	if p := m.agent.Provider(); p != nil {
 		info := p.Info()
 		parts = append(parts, info.Provider+"/"+info.ID)
@@ -606,9 +723,7 @@ func (m *tuiModel) header() string {
 		}
 		parts = append(parts, cwd)
 	}
-	if m.rt != nil {
-		parts = append(parts, "approvals: "+string(m.rt.ApprovalMode()))
-	}
+	parts = append(parts, "approvals: "+string(m.rt.ApprovalMode()))
 	brand := " " + tuiBrandStyle.Render("◆ larp")
 	if len(parts) == 0 {
 		return brand

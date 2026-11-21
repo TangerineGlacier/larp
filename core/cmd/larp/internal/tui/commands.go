@@ -31,6 +31,11 @@ func init() {
 		{"login", "[provider]", "store an API key for a provider in $LARP_HOME/auth.json", (*tuiModel).cmdLogin},
 		{"logout", "<provider>", "remove a provider's stored API key", (*tuiModel).cmdLogout},
 		{"approvals", "[ask|risky|off|save|reset]", "when to ask before a tool call runs (⇧tab cycles)", (*tuiModel).cmdApprovals},
+		{"thinking", "[level]", "set the thinking level: off, minimal, low, medium, high (ctrl+t cycles)", (*tuiModel).cmdThinking},
+		{"resume", "[session-id]", "pick a session of this directory to continue", (*tuiModel).cmdResume},
+		{"new", "", "start a new session", (*tuiModel).cmdNew},
+		{"fork", "", "branch a new session from an earlier message", (*tuiModel).cmdFork},
+		{"name", "<text>", "name this session", (*tuiModel).cmdName},
 		{"copy", "[n]", "copy code block n (default: the last one)", (*tuiModel).cmdCopy},
 		{"quit", "", "leave larp (also /exit, ctrl+c)", func(m *tuiModel, _ string) tea.Cmd { return m.quit() }},
 		{"exit", "", "", func(m *tuiModel, _ string) tea.Cmd { return m.quit() }},
@@ -73,7 +78,8 @@ func (m *tuiModel) cmdHelp(string) tea.Cmd {
 		fmt.Fprintf(&b, "\n  %-42s %s", usage, c.help)
 	}
 	b.WriteString("\n  /skill:<name> [args]                       send a skill's instructions")
-	b.WriteString("\nKeys: enter send (steer while working) · esc abort · ⇧tab approval mode · ^y copy code · pgup/pgdn scroll")
+	b.WriteString("\nKeys: enter send (steer while working) · ⇧enter or ^j new line · ⌥enter queue a follow-up · ↑↓ history ·" +
+		" tab complete · esc abort · ⇧tab approval mode · ^t thinking · ^y copy code · pgup/pgdn scroll")
 	m.appendInfo(b.String())
 	return nil
 }

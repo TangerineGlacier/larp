@@ -38,7 +38,9 @@ larp -c -p "now update the docs"                     # continue the latest sessi
 Without `-p`, `larp` opens the interactive TUI. `/model` picks a model, and `/login <provider>` stores an API key in
 `$LARP_HOME/auth.json`, which takes precedence over the environment variable. Before a tool call changes anything, the
 TUI asks: **y** allows it, **a** always allows that tool, and **n** denies it. ⇧tab or `/approvals ask|risky|off`
-changes when it asks: before every change, only before destructive or large changes, or never. `/help` lists the rest.
+changes when it asks: before every change, only before destructive or large changes, or never. `/resume`, `/new`,
+`/fork` and `/name` manage sessions, and `/thinking` (or ctrl+t) sets the thinking level. shift+enter adds a line,
+↑/↓ recall earlier prompts, and `/` opens a completion menu. `/help` lists the rest.
 
 Skills (the Agent Skills format) are found in `$LARP_HOME/skills` and `.agents/skills` from the repository root down
 to the working directory; the model sees their names and descriptions and reads a skill with `read` when it needs it,

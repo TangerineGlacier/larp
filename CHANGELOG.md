@@ -5,6 +5,37 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **Fix: the transcript re-wraps when the window is resized.** Only assistant replies were re-rendered for a new
+  width. User messages, tool lines, notes and errors kept the wrapping of the width they arrived at, so the text
+  broke apart when a window opened beside the terminal.
+  - The transcript is now a list of blocks that render themselves for the current width, cached per width.
+  - Errors wrap like everything else.
+  - The viewport soft-wraps whatever a block cannot, such as a long code line, instead of cutting it off.
+
+- **Fix: scrolling left the TUI.** The mouse wheel scrolled the terminal's own scrollback, past the TUI.
+  - The TUI now draws in the alternate screen and takes the mouse. The wheel scrolls the transcript, or the list
+    in an open picker.
+  - New output no longer pulls the view back down while you read further up; the status line says it is scrolled
+    up, and sending something returns to the end.
+  - Selecting text now takes shift+drag, as in other full-screen terminal apps.
+  - Also fixed: when the completion menu opened or the editor grew, one frame was drawn taller than the window, and
+    a long status line could wrap onto an extra row.
+
+- **Prompt editor** (CORE-096):
+  - Multi-line editing: shift+enter, or ctrl+j where the terminal cannot tell shift+enter apart. The editor grows
+    to 8 rows.
+  - ↑/↓ walk the session's prompts.
+  - While the agent works, alt+enter queues a follow-up; the queue is shown above the editor.
+  - Typing `/` opens a completion menu of the commands and skills; tab or enter accepts.
+- **Sessions in the TUI** (CORE-097): `/resume [id]` (a filterable list of this directory's sessions), `/new`,
+  `/fork` (branch before an earlier message, which comes back in the editor) and `/name <text>`. `app.Runtime`
+  switches the agent, keeping the model, the approval gate and increasing `seq`.
+- **Footer and `/thinking`** (CORE-098):
+  - A line under the status bar shows context use against the window, session cost, cache reads, tokens and the
+    thinking level.
+  - `/thinking [level]` sets the level, and ctrl+t cycles it.
+  - Retries and compaction show in the status pill.
+
 - **TUI decoupled from the CLI** (D-074): `core/app` builds the agent (settings, credentials, session, tools,
   prompt, compaction, skills, model, approvals) for both print mode and the TUI. The TUI moved to
   `core/cmd/larp/internal/tui` and only renders events and forwards input through `app.Runtime`.

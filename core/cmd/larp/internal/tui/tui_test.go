@@ -74,7 +74,7 @@ func TestTUIInteractiveSubmitAndQuit(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 25})
 	m.Init()
 
-	m.input.SetValue("hello agent")
+	m.editor.setValue("hello agent")
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if !m.running {
 		t.Fatal("expected model to be running after submit")
@@ -86,7 +86,7 @@ func TestTUIInteractiveSubmitAndQuit(t *testing.T) {
 		t.Errorf("missing reply in view:\n%s", m.View().Content)
 	}
 
-	m.input.SetValue("/quit")
+	m.editor.setValue("/quit")
 	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd == nil || !m.quitting {
 		t.Error("/quit did not quit")
