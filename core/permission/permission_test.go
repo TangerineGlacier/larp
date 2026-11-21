@@ -828,6 +828,23 @@ func TestClassifierVerdictsAreCachedPerSession(t *testing.T) {
 	}
 }
 
+func TestCacheKeyIncludesWhatTheUserAsked(t *testing.T) {
+	spy := &decideSpy{acts: true}
+	h := newHarness(t, permission.Options{Config: permission.Config{Mode: permission.ModeAuto}, Auto: spy})
+	h.say(user("run the tests"))
+	h.bash("make all")
+	h.bash("make all")
+	if len(spy.calls) != 1 {
+		t.Fatalf("%d calls", len(spy.calls))
+	}
+	// The user asks for something else: the same command is judged against the new request.
+	h.say(user("run the tests"), user("now deploy it"))
+	h.bash("make all")
+	if len(spy.calls) != 2 {
+		t.Errorf("%d calls: a verdict reached across a new request", len(spy.calls))
+	}
+}
+
 func TestWhatTheClassifierIsShown(t *testing.T) {
 	spy := &decideSpy{acts: true}
 	h := newHarness(t, permission.Options{Config: permission.Config{Mode: permission.ModeAuto}, Auto: spy})

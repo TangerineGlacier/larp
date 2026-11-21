@@ -349,11 +349,13 @@ func (l *Layer) classify(ctx context.Context, st *session, c Call) (Verdict, boo
 	if d == nil || (d.Acts() && !acts) {
 		return Verdict{}, false // no classifier, or it only acts in auto mode
 	}
-	key := c.ToolName + "\x00" + string(c.Args) + "\x00" + c.CWD
+	// The intent answer depends on what the user asked, so the key has their latest messages too:
+	// the same command after a new request is classified again.
+	c.UserMessages = st.recent()
+	key := strings.Join(append([]string{c.ToolName, string(c.Args), c.CWD}, c.UserMessages...), "\x00")
 	if v, ok := st.verdict(key); ok {
 		return v, acts
 	}
-	c.UserMessages = st.recent()
 	v, err := d.Decide(ctx, c)
 	if err != nil {
 		l.log.Warn("the auto-mode classifier failed; asking instead", "err", err)
