@@ -37,7 +37,7 @@ func init() {
 		{"fork", "", "branch a new session from an earlier message", (*tuiModel).cmdFork},
 		{"name", "<text>", "name this session", (*tuiModel).cmdName},
 		{"copy", "[n]", "copy code block n (default: the last one)", (*tuiModel).cmdCopy},
-		{"quit", "", "leave larp (also /exit, ctrl+c)", func(m *tuiModel, _ string) tea.Cmd { return m.quit() }},
+		{"quit", "", "leave larp (also /exit, :q, ctrl+c)", func(m *tuiModel, _ string) tea.Cmd { return m.quit() }},
 		{"exit", "", "", func(m *tuiModel, _ string) tea.Cmd { return m.quit() }},
 	}
 }
@@ -48,6 +48,10 @@ var commandLike = regexp.MustCompile(`^/([a-z][a-z-]*)(\s|$)`)
 
 // runCommand runs text as a slash command. ok is false for text that is a message for the model.
 func (m *tuiModel) runCommand(text string) (cmd tea.Cmd, ok bool) {
+	switch text {
+	case ":q", ":q!", ":wq", ":qa": // vim's quit, for the hands that type it anyway
+		return m.quit(), true
+	}
 	sub := commandLike.FindStringSubmatch(text)
 	if sub == nil {
 		return nil, false

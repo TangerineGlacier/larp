@@ -152,3 +152,15 @@ func TestTruncateLeft(t *testing.T) {
 		}
 	}
 }
+
+func TestColonQQuits(t *testing.T) {
+	for _, in := range []string{":q", ":q!", ":wq"} {
+		rt := newRuntime(t, larptest.NewMockProvider(), "")
+		m := newTUIModel(context.Background(), rt, nil)
+		cmd := submit(m, in)
+		if !m.quitting || cmd == nil {
+			t.Errorf("%q did not quit", in)
+		}
+		m.close()
+	}
+}
