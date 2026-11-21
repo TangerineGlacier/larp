@@ -212,16 +212,46 @@ A hook that returns an error or panics never crashes the run. The engine does th
 
 ## Examples
 
-Both live in `core/examples/extensions/` and have tests.
+All three live in `core/examples/extensions/` and have tests.
 
 - **`bashguard`** blocks destructive shell commands (`rm -rf /`, force pushes, `git reset --hard`, `mkfs`, writes to
   raw devices, …) with a `BeforeToolCall` hook and tells the model why. It matches text, so it is a guard rail
   against mistakes, not a security boundary. Use a sandboxed `ExecEnv` for untrusted work. `Guard.Rules` replaces the
   default rules. The engine's own hard deny rules (`core/permission`, D-081) now do this job in every mode and read the
   command through a parser instead of matching text; `bashguard` stays as an example of writing a rule of your own.
+- **`permissiongate`** asks the user before the bash tool runs a command that matches a pattern (`rm -rf`, `sudo`,
+  `chmod 777`), as pi's `permission-gate.ts` does. It returns `BeforeDecision{Ask: …}` and leaves the rest to the engine:
+  the host's `Approver` answers (the TUI dialog, RPC's `extension_ui_request`, `--approve-tty`), and when there is no
+  one to ask the call is refused with a reason that tells the model it needs approval, so the extension has no "is there
+  a UI?" branch. See "Writing a gate" below.
 - **`cachebreak`** marks prompt-cache breakpoints on the last section and the last tool definition of the leading system message, and
   optionally on the newest message, with a `TransformContext` hook. Its test checks that the provider receives the
   hints and that neither the agent's messages nor the session file contain them.
+
+## Writing a gate
+
+A `BeforeToolCall` hook decides about a call in one of three ways: return the zero `BeforeDecision` to let it run,
+`BeforeDecision{Block: true, Reason: …}` to refuse it (the model sees the reason), or `BeforeDecision{Ask: &req}` to put a
+question to the user:
+
+```go
+api.BeforeToolCall(func(ctx context.Context, call contract.ToolCallInfo) (contract.BeforeDecision, error) {
+    if call.ToolName != "bash" || !risky(call.Args) {
+        return contract.BeforeDecision{}, nil
+    }
+    return contract.BeforeDecision{Ask: &contract.ApprovalRequest{
+        Title: "Dangerous command", Message: command(call.Args), Tier: "high",
+        Rule:  "bash(" + command(call.Args) + ")", // set it to offer "allow always"; the answer comes to Resolved
+        Resolved: func(resp contract.ApprovalResponse, by contract.ApprovalBy) { /* store the rule if resp.Choice == contract.AllowAlways */ },
+    }}, nil
+})
+```
+
+The engine presents the question to the host's `Approver` one at a time, in call order. A `Block` from any hook wins over
+an `Ask`; several asks about one call are merged into one question. With no `Approver` the call is blocked. These asks
+share the engine's own permission layer's behaviour (`docs/permissions.md`): put your gate in `Extensions` after
+`permission.Layer` if you want the engine's hard deny rules to refuse first. `core/examples/extensions/permissiongate` is
+a complete example with tests.
 
 ## Testing an extension
 

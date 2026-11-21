@@ -97,7 +97,7 @@ larp/
     ├── cmd/larp/                 the CLI: interactive TUI (Bubble Tea) by default, print and JSON modes with -p
     ├── cmd/larp-rpc/             RPC binary (Fang + Cobra)
     ├── examples/minimal/         engine + MockProvider; prints events with Lip Gloss (not the TUI)
-    └── examples/extensions/      bashguard, cachebreak (see docs/extensions.md)
+    └── examples/extensions/      bashguard, cachebreak, permissiongate (see docs/extensions.md)
 ```
 
 **Layering rule** (enforced by `core/internal/archtest` in `go test`, mirrored by `depguard` for editor feedback).

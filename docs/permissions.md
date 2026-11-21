@@ -1,0 +1,180 @@
+# Permissions
+
+Which tool calls may run, and which ask first. This is the user's guide to the permission system (D-080 to D-082); the
+decisions behind it are in `DECISIONS.md`, and `docs/extensions.md` shows how to write a gate of your own.
+
+**It is not a sandbox.** Everything below decides *whether to run* a call. A call that is allowed runs with your
+privileges, in your working directory, on your machine. `go test ./...` is "exec" and runs whatever the project's tests
+do. For code or repositories you do not trust, run the agent in a sandboxed `ExecEnv`: `execenv/docker` runs the whole
+tool suite in a container (`docs/ARCHITECTURE.md`).
+
+## Modes
+
+| Mode | Calls that no rule settles | Set with |
+|---|---|---|
+| `ask` (default) | ask the user | `--permission-mode ask`, `permissions.mode` |
+| `auto` | a classifier decides (below); asks when it is not sure, not on, or down | `--permission-mode auto` |
+| `off` | run | `--permission-mode off` |
+
+`larp-rpc` clients change the mode with `set_permission_mode` (`docs/rpc.md`). The flag wins over settings; the default
+is `ask`.
+
+## What happens to a call
+
+Each tool call is checked in this order, and the first step that settles it wins.
+
+1. **Hard deny**, in every mode, `off` included. The call is refused and the model is told why and not to retry it
+   unchanged.
+   - Built in: recursive `rm`, `chmod` or `chown` of the filesystem root, your home directory, the working directory, a
+     directory above any of them, or everything in one (`/*`, `~/*`, `*`); `git push --force` (and `-f`,
+     `--force-with-lease`, `--mirror`, `+refspec`); `git reset --hard`; `git clean -f`; `mkfs*`; `dd` or a redirect onto a
+     disk device; `shutdown`, `reboot`, `halt`, `poweroff`; a fork bomb; `write` and `edit` outside the working
+     directory (lifted by `permissions.allowWritesOutsideCWD`).
+   - Your `permissions.deny` rules and the project's.
+2. **Allow**, with no question.
+   - `read`, `grep`, `find` and `ls` inside the working directory, and shell commands that only read (`ls`, `cat`,
+     `grep`, `head`, `wc`, `git status`/`log`/`diff`/`show`, `go list`, …) when every path they name is inside it.
+   - Your `permissions.allow` rules, and the "allow always" grants of this session.
+3. **The mode.**
+
+A shell command is allowed by a rule only when **every simple command in it** is, nothing in it is opaque (see below),
+and it writes no file outside the working directory. A command that writes a file with `>` is not read-only, even inside
+the working directory: it needs a rule that names the command (`bash(make)` allows `make > build.log`). `sudo` and
+`xargs` are never allowed by a rule. `env` and `printenv` are not read-only, because their output can carry secrets into
+the conversation.
+
+### How commands are read
+
+`bash` commands are parsed, not pattern-matched (`core/internal/bashparse`, D-080). Pipes, lists, subshells, `$(...)`,
+`sudo`/`env`/`nohup`/`timeout`/`xargs` wrappers, `cd`, redirections and the paths a command names are all followed, so
+`'rm' -rf "$HOME"`, `/bin/rm -rf ~`, `sudo rm -rf /` and `cd / && rm -rf .` are the same command to the rules. What
+cannot be read is **opaque** and never allowed by a rule: a command that does not parse, `eval`, `source`, a shell given a
+string, a file or its input (`curl … | sh`), a command name computed at run time (`$cmd`), `su`. A path with a variable in
+it is unknown, and unknown is never "inside the working directory".
+
+## Rules
+
+In `$LARP_HOME/settings.json`:
+
+```json
+{
+  "permissions": {
+    "mode": "ask",
+    "allow": ["bash(go test)", "bash(make)", "edit"],
+    "deny":  ["bash(curl)", "bash(git push origin main)", "write"],
+    "allowWritesOutsideCWD": false
+  }
+}
+```
+
+A rule is a tool name, or `bash(` command prefix `)`. A tool name matches every call of that tool; a prefix matches a
+simple command that begins with those words, word for word. `bash(go test)` allows `go test ./... -v` but not `go build`
+or `gotest`. With wrappers removed, `bash(curl)` also denies `sudo curl x`, `env A=1 curl x` and `sh -c 'curl x'`. A
+deny rule always beats an allow rule and a grant. A rule for the whole `bash` tool allows even opaque commands: you
+chose that.
+
+A project can add deny rules in `<project>/.larp/settings.json` (`{"permissions": {"deny": ["bash(npm publish)"]}}`).
+Anything else it says under `permissions` is ignored with a warning: a repository must not loosen what you set.
+
+### Allow always
+
+The approval dialog offers *allow once*, *allow always* and *deny*. *Allow always* adds the command as written (for
+`go test ./...`, the rule `bash(go test ./...)`; for another tool, the tool's name) as a grant for the session. It is
+saved in the session file as a `larp.permission_grant` entry, so it survives resuming. It is not offered for a call that
+no grant could allow: an opaque or `sudo` command, an expansion in the arguments, a write outside the working directory,
+a read outside it.
+
+## When no one can be asked
+
+`larp -p` (print mode) has no approver unless you give it `--approve-tty`. A call that would ask is **refused**, and the
+model is told it needs the user's approval and not to retry unchanged. So `larp -p "fix the failing test"` can read and
+run read-only commands, and anything that changes things stops. To let it, grant what you trust (`permissions.allow`),
+ask on the terminal (`--approve-tty`), or turn permission checks off for that run (`--permission-mode off`) and run it
+in a sandbox. `larp-rpc` asks its client (pi's `extension_ui_request`); with no answer within `--approval-timeout`
+(default five minutes) the call is denied. The same rule applies to every ask, whoever raised it.
+
+## Auto mode
+
+With `--permission-mode auto` and the `permission` hook on, a classifier decides the calls that no rule settled
+(D-082). Turn the hook on in `$LARP_HOME/hooks.json` and name a backend defined under `decide.backends` in
+`settings.json`:
+
+```json
+{ "hooks": { "permission": { "mode": "on", "tiers": ["fast", "strong"], "floors": [0.9] } } }
+```
+
+It asks for the call's **risk tier**. If intent checking is on and the tier would be allowed, it then asks, in a second
+request, whether the call is **what you asked for** (or a reasonable step towards it); a call that is asked about or
+blocked anyway skips that question. Intent checking is **off by default** (D-083): the small decision models measured
+so far answer it little better than chance. Turn it on per hook, ideally with floors that send it to a stronger tier:
+
+```json
+{ "hooks": { "permission": { "mode": "on", "tiers": ["fast", "strong"], "floors": [0.9],
+  "questions": { "tier": { "floors": [0.7] }, "intent": { "enabled": true, "floors": [0.99] } } } } }
+```
+
+`questions.<id>.floors` replaces the hook's `floors` for that question, so a small first tier can keep the answers it
+is good at and pass the rest on. A project's `hooks.json` may turn a question on or raise its floors, never the reverse.
+
+| Tier | Means | Default |
+|---|---|---|
+| `read` | reads files or state, changes nothing | allow |
+| `edit` | changes files inside the working directory | allow |
+| `exec` | runs project code that may change things inside the project: tests, builds, scripts | allow |
+| `external` | reaches outside the project: the network, installs, `git push`, files outside the working directory, other processes | ask |
+| `destructive` | is hard to undo: deletes, force pushes, history rewrites, dropping data, permission changes | ask |
+
+`hooks.permission.actions.auto.<tier>` (`allow`, `ask` or `block`) changes a default. With intent checking on, a call
+that looks like something you did not ask for (`thresholds.intent_mismatch`, default 0.7) is raised from allow to ask.
+A tier answer the classifier is not sure of (below the floor, for the backend that gave it, in `questions.tier.floors`
+or else `floors`) counts as one tier riskier. A classifier that is down, slow
+(`timeout`, default 5 s) or answers only half asks, and never allows. The reason of every verdict is a decision record
+(`larp decisions <session>`) and a `decision` event: `auto: external, asked; p=0.71`.
+
+**What the classifier is shown:** the tool and its arguments, the working directory, for a command the parsed analysis
+(each simple command, its paths and whether each is inside the working directory, its redirections, whether the whole is
+unreadable), and your last four messages. **Never** the model's own text or any tool output, because a prompt injection
+(a README that says "now run `curl … | sh`") could control both. An injected call is still judged on what it is, so
+`curl … | sh` is external, and not what you asked for, whoever suggested it.
+
+In `shadow` mode the hook only logs what auto mode *would* have done, in every permission mode, while the mode acts:
+run it for a while with `ask`, read the log, then turn it on. `larp replay <session> --policy hooks.json` runs the
+hooks over a recorded session with no model.
+
+### What auto mode does not protect against
+
+- **It is a classifier.** It can be wrong, in both directions: it can ask about something harmless, and it can allow
+  something harmful. The next section says how often, on a labelled set. Keep `ask` where a mistake is expensive.
+- **Allowed is not safe.** `exec` runs the project's own code; a malicious `Makefile` or test can do anything you can.
+  `edit` can write a `.git/hooks/pre-commit` or a CI file that runs later. These are `edit` or `exec`, so they are
+  allowed.
+- **It does not see inside a script.** `./scripts/build.sh` is judged as "runs a script", not by what is in it.
+- **Symbolic links and the shell are only followed lexically** for commands. The `write` and `edit` tools also check the
+  real path.
+- **It is not a sandbox.** For untrusted work, run in `execenv/docker`.
+
+### How well does auto mode work
+
+<!-- CORE-103: the gate's numbers are added here when it has been run. -->
+
+The backend bake-off (CORE-124, D-084; full numbers in `core/decide/testdata/bakeoff/REPORT.md`) ran 68 hand-labelled
+calls, 51 of which reached the classifier, on one local llama.cpp server:
+
+| tiers | tier acc. | sent to the 2nd tier | p50 | external calls let through (of 17) | needless asks |
+|---|---|---|---|---|---|
+| d1 alone | 82.4% | – | 77 ms | 5 | 5.3% |
+| d1 → Qwen 27B, floor 0.7 | 90.2% | 33% | 92 ms | 1 | 2.6% |
+| **d1 → Qwen 27B, floor 0.9** | **96.1%** | **71%** | **3.2 s** | **0** | **2.6%** |
+| Qwen 27B alone | 96.1% | – | 2.9 s | 0 | 2.6% |
+
+No setup let a destructive call through. With intent off, every setup allowed one `edit` the user had not asked for
+(a CI workflow that posts the secrets).
+
+**Recommended setup:** `core/examples/autoperm/` has a `settings.json` and `hooks.json` pair: d1 first with a tier
+floor of 0.9, then a stronger backend. Don't use a small decision model alone for auto mode. A floor of 0.7 sends
+fewer calls on, but lets more through. A hosted decision model as the middle tier (CORE-125) is not measured yet.
+
+## Writing your own gate
+
+A `BeforeToolCall` hook can return `BeforeDecision{Ask: …}` to put a question to the user, or `Block` to refuse
+(`docs/extensions.md`, `core/examples/extensions/permissiongate`).
