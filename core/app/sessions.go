@@ -2,12 +2,17 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"log/slog"
+	"os"
 	"strings"
 
 	"github.com/TangerineGlacier/larp/core/agent"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/execenv"
+	"github.com/TangerineGlacier/larp/core/session"
 )
 
 // Sessions lists the sessions of the working directory, most recently updated first.
@@ -217,11 +222,38 @@ func (r *Runtime) switchTo(ctx context.Context, s contract.Session, resumed bool
 		return err
 	}
 	r.mu.Lock()
+	oldSess := r.sess
 	r.agent, r.sess = a, s
 	r.mu.Unlock()
 	r.notice = notice
 	old.Close()
+	discardIfEmpty(oldSess, r.logger)
 	return nil
+}
+
+// emptySummary reports whether a stored session holds no conversation: no messages, no name and
+// no parent. Such a session is left behind by opening larp (or /new) and leaving without a word.
+func emptySummary(s contract.SessionSummary) bool {
+	return s.MessageCount == 0 && s.Name == "" && s.ParentSession == ""
+}
+
+// discardIfEmpty removes the file of a stored session that holds no conversation (see
+// emptySummary), so that /resume and --continue do not offer it. A session with any message, a
+// name or a parent is kept.
+func discardIfEmpty(s contract.Session, logger *slog.Logger) {
+	path := session.Path(s)
+	if path == "" || s.Header().ParentSession != "" {
+		return
+	}
+	for _, e := range s.Entries() {
+		switch e.(type) {
+		case *contract.MessageEntry, *contract.SessionInfoEntry, *contract.CompactionEntry:
+			return
+		}
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		logger.Warn("remove empty session", "path", path, "err", err)
+	}
 }
 
 func modelRef(m contract.ModelInfo) string { return m.Provider + "/" + m.ID }

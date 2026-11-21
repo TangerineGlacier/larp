@@ -122,6 +122,7 @@ func TestResumeSessionWithUnknownModel(t *testing.T) {
 	p := larptest.NewMockProvider()
 	rt := open(t, Config{Provider: p})
 	first := rt.Session().Header().ID
+	saySomething(t, rt) // an empty session would be discarded by NewSession
 	// The session records a model on a provider this process cannot open.
 	if _, err := rt.Session().Append(ctx, &contract.ModelChangeEntry{Provider: "gone", Model: "x"}); err != nil {
 		t.Fatal(err)
@@ -161,5 +162,49 @@ func TestSessionCommandsRefusedWhileRunning(t *testing.T) {
 	}
 	if list, _ := rt.Sessions(ctx); len(list) != 2 {
 		t.Errorf("memory sessions %d", len(list))
+	}
+}
+
+func TestEmptySessionsAreDiscarded(t *testing.T) {
+	ctx := context.Background()
+	home, cwd := t.TempDir(), t.TempDir()
+	p := larptest.NewMockProvider()
+
+	// A session with a message is kept; one opened and left without a word is not.
+	rt := open(t, Config{Home: home, CWD: cwd, Provider: p})
+	kept := rt.Session().Header().ID
+	saySomething(t, rt)
+	if err := rt.NewSession(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.NewSession(ctx); err != nil { // the first new one is left empty
+		t.Fatal(err)
+	}
+	if list, _ := rt.Sessions(ctx); len(list) != 2 {
+		t.Errorf("after two /new: %+v", list)
+	}
+	rt.Close()
+	list, err := rt.Sessions(ctx)
+	if err != nil || len(list) != 1 || list[0].ID != kept {
+		t.Fatalf("after Close: %+v %v", list, err)
+	}
+
+	// A named session is kept even without messages.
+	rt = open(t, Config{Home: home, CWD: cwd, Provider: p})
+	if err := rt.SetSessionName(ctx, "plans"); err != nil {
+		t.Fatal(err)
+	}
+	named := rt.Session().Header().ID
+	rt.Close()
+	if list, _ = rt.Sessions(ctx); len(list) != 2 {
+		t.Errorf("named empty session discarded: %+v", list)
+	}
+
+	// --continue skips an empty session left by a crash (it was never closed).
+	rt = open(t, Config{Home: home, CWD: cwd, Provider: p})
+	_ = rt // left open: its empty file stays, as after a crash
+	rt2 := open(t, Config{Home: home, CWD: cwd, Provider: p, Continue: true})
+	if got := rt2.Session().Header().ID; got != named {
+		t.Errorf("--continue opened %s, want the named session %s", got, named)
 	}
 }

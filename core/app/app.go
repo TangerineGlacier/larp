@@ -176,8 +176,11 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 	return r, nil
 }
 
-// Close ends the agent's session.
-func (r *Runtime) Close() { r.Agent().Close() }
+// Close ends the agent's session, removing its file when nothing was said in it.
+func (r *Runtime) Close() {
+	r.Agent().Close()
+	discardIfEmpty(r.Session(), r.logger)
+}
 
 // Agent returns the agent. Front ends drive it directly (Prompt, Steer, Abort, …).
 // It changes when the session does (NewSession, ResumeSession, Fork): front ends read it again
@@ -254,15 +257,19 @@ func openSession(ctx context.Context, cfg Config, home, cwd string) (store contr
 		s, err = jsonl.Open(ctx, cfg.Resume)
 		return jsonl, s, true, err
 	case cfg.Continue:
-		list, err := jsonl.List(ctx, contract.ListFilter{CWD: cwd, Limit: 1})
+		list, err := jsonl.List(ctx, contract.ListFilter{CWD: cwd})
 		if err != nil {
 			return nil, nil, false, err
 		}
-		if len(list) == 0 {
-			return nil, nil, false, fmt.Errorf("no session to continue in %s", cwd)
+		// The newest session with something in it: one opened and left without a word is no
+		// conversation to continue.
+		for _, sum := range list {
+			if !emptySummary(sum) {
+				s, err = jsonl.Open(ctx, sum.ID)
+				return jsonl, s, true, err
+			}
 		}
-		s, err = jsonl.Open(ctx, list[0].ID)
-		return jsonl, s, true, err
+		return nil, nil, false, fmt.Errorf("no session to continue in %s", cwd)
 	}
 	s, err = jsonl.Create(ctx, contract.CreateOptions{CWD: cwd})
 	return jsonl, s, false, err

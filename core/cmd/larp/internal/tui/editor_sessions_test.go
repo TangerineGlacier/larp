@@ -234,6 +234,16 @@ func TestSessionsNewResumeForkName(t *testing.T) {
 	if m.status != "already in this session" {
 		t.Errorf("/resume <current>: %q", m.status)
 	}
+	// The session /new left empty is no longer offered; an unknown ID says so.
+	submit(m, "/resume")
+	if m.picker == nil || len(m.picker.all) != 1 || m.picker.all[0].value != first {
+		t.Fatalf("/resume after leaving an empty session: %+v", m.picker)
+	}
+	m.Update(press("esc"))
+	submit(m, "/resume zzzz")
+	if !strings.HasPrefix(m.status, "no session zzzz") {
+		t.Errorf("/resume <unknown>: %q", m.status)
+	}
 
 	// /fork from the second question: the new session holds only the first exchange, and the
 	// question comes back in the editor.

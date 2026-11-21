@@ -136,3 +136,19 @@ func TestTUISeedsHistory(t *testing.T) {
 		t.Errorf("seeded history missing from view:\n%s", view)
 	}
 }
+
+func TestTruncateLeft(t *testing.T) {
+	for _, c := range []struct {
+		in   string
+		w    int
+		want string
+	}{
+		{"~/code/larp", 20, "~/code/larp"},
+		{"/very/long/path/to/project", 12, "…/to/project"},
+		{"abc", 1, "abc"},
+	} {
+		if got := truncateLeft(c.in, c.w); got != c.want {
+			t.Errorf("truncateLeft(%q, %d) = %q, want %q", c.in, c.w, got, c.want)
+		}
+	}
+}

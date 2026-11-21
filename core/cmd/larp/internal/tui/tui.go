@@ -706,7 +706,9 @@ func (m *tuiModel) pill() (string, color.Color) {
 	return "READY", colOK
 }
 
-// header shows the brand, the model and the working directory.
+// header shows the brand, the session name, the model, the approval mode and the working
+// directory. The directory comes last and loses its start first, so the rest stays readable in a
+// narrow window or a deep directory.
 func (m *tuiModel) header() string {
 	var parts []string
 	if name := m.rt.SessionName(); name != "" {
@@ -716,19 +718,29 @@ func (m *tuiModel) header() string {
 		info := p.Info()
 		parts = append(parts, info.Provider+"/"+info.ID)
 	}
+	parts = append(parts, "approvals: "+string(m.rt.ApprovalMode()))
+	brand := " " + tuiBrandStyle.Render("◆ larp")
+	room := m.width - lipgloss.Width(brand) - 3
+	text := strings.Join(parts, " · ")
 	if m.env != nil {
 		cwd := m.env.CWD()
 		if home, err := os.UserHomeDir(); err == nil && home != "" && strings.HasPrefix(cwd, home) {
 			cwd = "~" + strings.TrimPrefix(cwd, home)
 		}
-		parts = append(parts, cwd)
+		if left := room - lipgloss.Width(text) - 3; left >= 12 {
+			text += " · " + truncateLeft(cwd, left)
+		}
 	}
-	parts = append(parts, "approvals: "+string(m.rt.ApprovalMode()))
-	brand := " " + tuiBrandStyle.Render("◆ larp")
-	if len(parts) == 0 {
-		return brand
+	return brand + "  " + tuiStatusStyle.Render(truncate(text, room))
+}
+
+// truncateLeft shortens s to width runes by dropping its start, marked with "…".
+func truncateLeft(s string, width int) string {
+	r := []rune(s)
+	if width <= 1 || len(r) <= width {
+		return s
 	}
-	return brand + "  " + tuiStatusStyle.Render(truncate(strings.Join(parts, " · "), m.width-lipgloss.Width(brand)-3))
+	return "…" + string(r[len(r)-width+1:])
 }
 
 func firstLine(s string) string {

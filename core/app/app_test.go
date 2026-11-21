@@ -204,6 +204,7 @@ func TestEnvKeyAndResumeAfterNoModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	saySomething(t, rt) // an empty session would be discarded on Close
 	rt.Close()
 	// …continues on a real model once a key is in the environment.
 	t.Setenv("GEMINI_API_KEY", "g-test")
@@ -236,5 +237,15 @@ func TestApprovalSettings(t *testing.T) {
 	}
 	if m := open(t, Config{Home: home, Provider: p, NoSession: true, Interactive: true, Approval: approval.ModeOff}).ApprovalMode(); m != approval.ModeOff {
 		t.Errorf("configured mode not used: %q", m)
+	}
+}
+
+// saySomething appends a user message to the runtime's session, so that it is kept on Close.
+func saySomething(t *testing.T, rt *Runtime) {
+	t.Helper()
+	if _, err := rt.Session().Append(context.Background(), &contract.MessageEntry{Message: &contract.UserMessage{
+		ID: "u-test", Timestamp: 1, Content: contract.Blocks{&contract.TextBlock{Text: "hello"}},
+	}}); err != nil {
+		t.Fatal(err)
 	}
 }

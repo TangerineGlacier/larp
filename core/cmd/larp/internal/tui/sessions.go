@@ -53,6 +53,9 @@ func (m *tuiModel) cmdResume(args string) tea.Cmd {
 	now := time.Now()
 	var items []pickItem
 	for _, s := range list {
+		if s.ID != cur && s.MessageCount == 0 && s.Name == "" && s.ParentSession == "" {
+			continue // opened and left without a word: nothing to resume
+		}
 		label := s.Name
 		if label == "" {
 			label = oneLine(s.FirstUserText)
@@ -67,7 +70,7 @@ func (m *tuiModel) cmdResume(args string) tea.Cmd {
 		items = append(items, pickItem{value: s.ID, label: truncate(label, 60), detail: detail + " · " + shortID(s.ID), ready: true, current: s.ID == cur})
 	}
 	if len(items) == 0 {
-		m.status = "no sessions in this directory yet"
+		m.status = "no earlier sessions in this directory yet"
 		return nil
 	}
 	m.picker = newPicker(pickSession, "Resume a session", items, m.width, m.view.Height())
@@ -78,11 +81,25 @@ func (m *tuiModel) cmdResume(args string) tea.Cmd {
 // resume switches to the session with this ID (or ID prefix).
 func (m *tuiModel) resume(id string) tea.Cmd {
 	if list, err := m.rt.Sessions(m.ctx); err == nil {
+		var matches []string
 		for _, s := range list {
-			if strings.HasPrefix(s.ID, id) {
-				id = s.ID
+			if s.ID == id {
+				matches = []string{s.ID}
 				break
 			}
+			if strings.HasPrefix(s.ID, id) {
+				matches = append(matches, s.ID)
+			}
+		}
+		switch len(matches) {
+		case 0:
+			m.status = "no session " + id + " in this directory (/resume lists them)"
+			return nil
+		case 1:
+			id = matches[0]
+		default:
+			m.status = fmt.Sprintf("%q matches %d sessions; type more of the ID", id, len(matches))
+			return nil
 		}
 	}
 	if id == m.rt.Session().Header().ID {
