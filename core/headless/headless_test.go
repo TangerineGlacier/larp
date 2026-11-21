@@ -131,6 +131,9 @@ func TestRunTaskTimeout(t *testing.T) {
 }
 
 func TestRunTaskFailures(t *testing.T) {
+	// The "persist" case creates its session before it fails; keep it out of the user's ~/.larp.
+	home := tempDir(t)
+	t.Setenv("LARP_HOME", home)
 	dir := tempDir(t)
 	ok := larptest.NewMockProvider()
 	cases := map[string]contract.TaskOptions{

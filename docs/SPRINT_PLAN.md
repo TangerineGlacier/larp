@@ -3017,17 +3017,17 @@ documented. CORE-097 (3) is built, but its third acceptance criterion is carried
 **Open question:** test runs create empty directories under the real `~/.larp/sessions` (53 of them, named after test
 temp directories). The cause is not investigated; a test is probably not isolating `LARP_HOME`.
 (Answered 2026-11-21: all 64 files under `~/.larp/sessions` come from the `"persist"` case of `TestRunTaskFailures`
-in `headless/headless_test.go`, which sets `Persist: true` without `t.Setenv("LARP_HOME", …)`.)
+in `headless/headless_test.go`, which sets `Persist: true` without `t.Setenv("LARP_HOME", …)`.) Fixed 2026-11-22: the test sets `LARP_HOME` to a temp directory.
 
 ### CI on `main` (checked 2026-11-21)
 
 The last three runs on `main` failed (2026-11-16 schedule, PR #3 and PR #4 merges); the last green run was
 2026-11-16 06:40. None of the failures reproduce locally (macOS, `-race -count=100`).
 
-| Failure | Where | Cause | Kind |
-|---|---|---|---|
-| `govulncheck`: GO-2026-5320 | lint job, since the TUI merges | `github.com/yuin/goldmark` v1.7.8 (indirect, via Glamour); fixed in v1.7.17 | dependency |
-| `TestRetryController` hangs for 10 min | Windows; Linux flake hunt | `bifrostx` sends `StreamRetry` *before* registering its backoff, so an `AbortRetry` right after the event finds nothing waiting and the (1 h test) backoff runs out. Register the abort channel before sending the event | **product race** |
-| `TestManualCompact`: `TokensAfter >= TokensBefore`, then a nil-`Run` panic | Linux flake hunt | The cut compacted a single message, and the digest (488 tokens) was bigger than what it replaced (477). Compaction should not apply a result that does not shrink the context; the test's follow-up panic is collateral | product (minor) + test |
-| `TestSummaryFallbacks/empty` | Windows | The 50 ms summary timeout fired on a slow runner before the "empty" reply arrived | test timing |
-| `TestBashMillionLines` 8.4 s against a 5 s budget | Linux flake hunt | Shared runner under `-race -count=20` | test budget |
+| Failure | Where | Cause | Kind | Fixed (2026-11-22, `phase-3-decisions`) |
+|---|---|---|---|---|
+| `govulncheck`: GO-2026-5320 | lint job, since the TUI merges | `github.com/yuin/goldmark` v1.7.8 (indirect, via Glamour); fixed in v1.7.17 | dependency | goldmark v1.7.17; `govulncheck` finds no called vulnerability |
+| `TestRetryController` hangs for 10 min | Windows; Linux flake hunt | `bifrostx` sends `StreamRetry` *before* registering its backoff, so an `AbortRetry` right after the event finds nothing waiting and the (1 h test) backoff runs out. Register the abort channel before sending the event | **product race** | `retryWait` registers the abort channel before `StreamRetry` is sent; `backoff` only waits |
+| `TestManualCompact`: `TokensAfter >= TokensBefore`, then a nil-`Run` panic | Linux flake hunt | The cut compacted a single message, and the digest (488 tokens) was bigger than what it replaced (477). Compaction should not apply a result that does not shrink the context; the test's follow-up panic is collateral | test | The real cause: the second `Compact` call, meant to hit `ErrBusy`, can run after the first finishes and compact again (one message, so it grows), and the test read the *last* compaction entry. The test now waits for that run and checks the first entry. A product guard (skip a compaction that does not shrink) was tried and dropped: an overflow must compact even when the estimate says it will not shrink |
+| `TestSummaryFallbacks/empty` | Windows | The 50 ms summary timeout fired on a slow runner before the "empty" reply arrived | test timing | Only the `timeout` case keeps 50 ms; the others get 30 s |
+| `TestBashMillionLines` 8.4 s against a 5 s budget | Linux flake hunt | Shared runner under `-race -count=20` | test budget | 5 s without `-race`, 30 s with it (catches a hang); docs/perf.md's budget is unchanged |
