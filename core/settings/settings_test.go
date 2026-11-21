@@ -195,3 +195,44 @@ func TestPick(t *testing.T) {
 		t.Errorf("no keys: %v", err)
 	}
 }
+
+func TestSaveKeepsOtherFields(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, FileName)
+	if err := os.WriteFile(path, []byte(`{"theme":"dark","defaultModel":"old","compaction":{"enabled":false}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveDefaultModel(home, "google", "gemini-3.5-flash"); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveApprovalMode(home, "risky"); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Load(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.DefaultProvider != "google" || s.DefaultModel != "gemini-3.5-flash" || s.ApprovalMode != "risky" ||
+		s.Compaction == nil || *s.Compaction.Enabled {
+		t.Errorf("settings after save: %+v", s)
+	}
+	data, _ := os.ReadFile(path)
+	if !strings.Contains(string(data), `"theme": "dark"`) {
+		t.Errorf("unknown field dropped:\n%s", data)
+	}
+
+	// A new home is created; a broken file is not overwritten.
+	fresh := filepath.Join(t.TempDir(), "new")
+	if err := SaveApprovalMode(fresh, "off"); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := Load(fresh); s.ApprovalMode != "off" {
+		t.Error("not saved in a new home")
+	}
+	if err := os.WriteFile(path, []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveApprovalMode(home, "ask"); err == nil {
+		t.Error("broken settings file overwritten")
+	}
+}

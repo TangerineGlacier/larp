@@ -1,4 +1,4 @@
-package main
+package tui
 
 import (
 	"encoding/json"
@@ -38,9 +38,6 @@ var (
 	tuiInputFrame = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colAccent).Padding(0, 1)
 	tuiPill       = lipgloss.NewStyle().Foreground(colPillTxt).Bold(true).Padding(0, 1)
 )
-
-// inputFrameHeight is the framed input's height: the border above and below one line of text.
-const inputFrameHeight = 3
 
 // renderUser renders a user message as a labelled block behind a coloured bar.
 func renderUser(text string, width int) string {
@@ -85,6 +82,17 @@ func renderToolEnd(isErr bool, summary string, durationMs int64, width int) stri
 		tail = fmt.Sprintf(" · %dms", durationMs)
 	}
 	return tuiFaintStyle.Render("  ⎿ ") + mark + " " + tuiStatusStyle.Render(truncate(summary, width-10-len(tail))+tail)
+}
+
+// renderInfo renders a note from larp itself, wrapped to width behind a faint bar.
+func renderInfo(text string, width int) string {
+	bar := tuiFaintStyle.Render("│ ")
+	wrap := lipgloss.NewStyle().Width(max(width-2, 10))
+	var lines []string
+	for _, l := range strings.Split(wrap.Render(text), "\n") {
+		lines = append(lines, bar+tuiStatusStyle.Render(strings.TrimRight(l, " ")))
+	}
+	return strings.Join(lines, "\n")
 }
 
 // renderError renders an error line.

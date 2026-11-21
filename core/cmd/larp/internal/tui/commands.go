@@ -1,0 +1,195 @@
+package tui
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/TangerineGlacier/larp/core/agent"
+	"github.com/TangerineGlacier/larp/core/app"
+	"github.com/TangerineGlacier/larp/core/approval"
+)
+
+// command is one slash command.
+type command struct {
+	name, args, help string
+	run              func(m *tuiModel, args string) tea.Cmd
+}
+
+// commands are the TUI's slash commands, in the order /help lists them. "/skill:<name>" is not one:
+// it is expanded by the runtime and sent to the model.
+var commands []command
+
+func init() {
+	commands = []command{
+		{"help", "", "list the commands", (*tuiModel).cmdHelp},
+		{"model", "[provider/id[:level]]", "pick a model, or switch to one directly", (*tuiModel).cmdModel},
+		{"login", "[provider]", "store an API key for a provider in $LARP_HOME/auth.json", (*tuiModel).cmdLogin},
+		{"logout", "<provider>", "remove a provider's stored API key", (*tuiModel).cmdLogout},
+		{"approvals", "[ask|risky|off|save|reset]", "when to ask before a tool call runs (⇧tab cycles)", (*tuiModel).cmdApprovals},
+		{"copy", "[n]", "copy code block n (default: the last one)", (*tuiModel).cmdCopy},
+		{"quit", "", "leave larp (also /exit, ctrl+c)", func(m *tuiModel, _ string) tea.Cmd { return m.quit() }},
+		{"exit", "", "", func(m *tuiModel, _ string) tea.Cmd { return m.quit() }},
+	}
+}
+
+// commandLike matches text that is meant as a command ("/name" or "/name args"), not a path such as
+// "/usr/bin/env" or a skill invocation.
+var commandLike = regexp.MustCompile(`^/([a-z][a-z-]*)(\s|$)`)
+
+// runCommand runs text as a slash command. ok is false for text that is a message for the model.
+func (m *tuiModel) runCommand(text string) (cmd tea.Cmd, ok bool) {
+	sub := commandLike.FindStringSubmatch(text)
+	if sub == nil {
+		return nil, false
+	}
+	args := strings.TrimSpace(strings.TrimPrefix(text, "/"+sub[1]))
+	for _, c := range commands {
+		if c.name == sub[1] {
+			cmd = c.run(m, args)
+			m.refresh()
+			return cmd, true
+		}
+	}
+	m.status = fmt.Sprintf("unknown command /%s: see /help", sub[1])
+	return nil, true
+}
+
+func (m *tuiModel) cmdHelp(string) tea.Cmd {
+	var b strings.Builder
+	b.WriteString("Commands:")
+	for _, c := range commands {
+		if c.help == "" {
+			continue
+		}
+		usage := "/" + c.name
+		if c.args != "" {
+			usage += " " + c.args
+		}
+		fmt.Fprintf(&b, "\n  %-42s %s", usage, c.help)
+	}
+	b.WriteString("\n  /skill:<name> [args]                       send a skill's instructions")
+	b.WriteString("\nKeys: enter send (steer while working) · esc abort · ⇧tab approval mode · ^y copy code · pgup/pgdn scroll")
+	m.appendInfo(b.String())
+	return nil
+}
+
+func (m *tuiModel) cmdModel(args string) tea.Cmd {
+	if m.running {
+		m.status = "the model can change once the agent is idle (esc aborts)"
+		return nil
+	}
+	if args == "" {
+		m.openModelPicker("")
+		return nil
+	}
+	m.switchModel(args)
+	return nil
+}
+
+// switchModel switches to ref, asking for an API key first when its provider has none.
+func (m *tuiModel) switchModel(ref string) {
+	info, warning, err := m.rt.SwitchModel(ref)
+	var need *app.NeedKeyError
+	switch {
+	case errors.As(err, &need):
+		m.openKeyEntry(need.Provider, ref)
+		return
+	case errors.Is(err, agent.ErrBusy):
+		m.status = "the model can change once the agent is idle (esc aborts)"
+		return
+	case err != nil:
+		m.appendError("model", err.Error())
+		return
+	}
+	msg := fmt.Sprintf("Model: %s/%s (thinking %s), saved as the default.", info.Provider, info.ID, m.agent.Thinking())
+	if warning != "" {
+		msg += "\n" + warning
+	}
+	m.appendInfo(msg)
+	m.status = "model " + info.Provider + "/" + info.ID
+}
+
+func (m *tuiModel) cmdLogin(args string) tea.Cmd {
+	if args == "" {
+		m.openProviderPicker()
+		return nil
+	}
+	m.openKeyEntry(args, "")
+	return nil
+}
+
+func (m *tuiModel) cmdLogout(args string) tea.Cmd {
+	if args == "" {
+		m.status = "usage: /logout <provider>"
+		return nil
+	}
+	removed, err := m.rt.RemoveAPIKey(args)
+	switch {
+	case err != nil:
+		m.appendError("logout", err.Error())
+	case removed:
+		m.appendInfo(fmt.Sprintf("Removed the stored API key for %s.", args))
+	default:
+		m.status = "no stored API key for " + args
+	}
+	return nil
+}
+
+func (m *tuiModel) cmdApprovals(args string) tea.Cmd {
+	if m.approvals == nil {
+		m.status = "approvals are not available in this session"
+		return nil
+	}
+	switch args {
+	case "":
+		m.cycleApprovalMode()
+		return nil
+	case "save":
+		if err := m.rt.SaveApprovalMode(); err != nil {
+			m.appendError("approvals", err.Error())
+			return nil
+		}
+		m.appendInfo(fmt.Sprintf("Approval mode %q is now the default for new sessions.", m.rt.ApprovalMode()))
+		return nil
+	case "reset":
+		m.rt.ResetApprovals()
+		m.appendInfo("Forgot the tools allowed for this session; they will ask again.")
+		return nil
+	}
+	mode, err := approval.ParseMode(args)
+	if err != nil {
+		m.status = err.Error()
+		return nil
+	}
+	m.rt.SetApprovalMode(mode)
+	m.status = fmt.Sprintf("approvals: %s, %s", mode, mode.Describe())
+	return nil
+}
+
+// cycleApprovalMode moves to the next approval mode.
+func (m *tuiModel) cycleApprovalMode() {
+	if m.approvals == nil {
+		return
+	}
+	mode := m.rt.ApprovalMode().Next()
+	m.rt.SetApprovalMode(mode)
+	m.status = fmt.Sprintf("approvals: %s, %s", mode, mode.Describe())
+}
+
+func (m *tuiModel) cmdCopy(args string) tea.Cmd {
+	idx := 0
+	if args != "" {
+		n, err := strconv.Atoi(args)
+		if err != nil || n < 1 {
+			m.status = "usage: /copy [block-number]"
+			return nil
+		}
+		idx = n
+	}
+	return m.copyCodeBlock(idx)
+}

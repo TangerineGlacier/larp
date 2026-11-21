@@ -1,4 +1,4 @@
-package main
+package tui
 
 import (
 	"context"
@@ -8,7 +8,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/TangerineGlacier/larp/core/agent"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/larptest"
 )
@@ -64,14 +63,10 @@ func TestSplitFencedCodeBlocksStreaming(t *testing.T) {
 
 func TestTUICopyCodeBlockToClipboard(t *testing.T) {
 	p := larptest.NewMockProvider(larptest.Turn().Text("ok").Build())
-	a, err := agent.New(agent.Options{Provider: p})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer a.Close()
+	rt := newRuntime(t, p, "")
 
-	m := newTUIModel(context.Background(), a, nil, nil, nil)
-	defer m.sub.Close()
+	m := newTUIModel(context.Background(), rt, nil)
+	defer m.close()
 
 	var copied string
 	m.copyFn = func(s string) error {
