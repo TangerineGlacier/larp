@@ -51,8 +51,12 @@ bool criteria keys and the usage fields, so it is a variant of `classify.SystemO
   replies, rejections before sending, cancellation, timeout, network failure, settings loading; ten mutations of the
   client, all caught. `TestGeminiLive` runs only with `GEMINI_API_KEY` set and not `-short`;
   `LARP_GEMINI_RECORD=1` saves the live reply to `testdata/gemini/reply_live.json`. **Not run yet: no key.**
-- Left: the live run and recorded reply, and the bake-off rerun with Gemini as the middle tier (CORE-124's hosted
-  candidate), both waiting on a key.
+- Live, 2026-11-22: `TestGeminiLive` passes; the reply is recorded in `testdata/gemini/reply_live.json` and
+  `TestGeminiRecordedReply` decodes it offline. The format matched the docs' examples; the first live run found an
+  idle HTTP/2 connection left open (goleak), fixed in the test and in the eval's cleanup.
+- Bake-off run 3 (`core/decide/testdata/bakeoff/REPORT.md`): d1 → Gemini at 0.7 has 90.0% tier accuracy (as d1 → local
+  Qwen), p95 627 ms, about $0.009 per 1,000 decisions; Gemini alone 92.0%, $0.028. It found the eval's cost column
+  wrong for tiered candidates (every token priced at every priced tier); fixed.
 
 ## Design notes
 

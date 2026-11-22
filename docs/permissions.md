@@ -218,7 +218,8 @@ No setup let a destructive call through. With intent off, every setup allowed on
 **Recommended setup:** `core/examples/autoperm/` has a `settings.json` and `hooks.json` pair: d1 first with a tier
 floor of 0.7, then a stronger backend (D-084, revised after the gate below). Don't use a small decision model alone
 for auto mode. On the gate's 233 calls a floor of 0.9 sent nearly twice as many calls on (77.5% against 41%) for about
-the same result. A hosted decision model as the middle tier (CORE-125) is not measured yet.
+the same result. With Gemini as the second tier (bake-off run 3) the result is the same, 90% tier accuracy, at a p95 of
+627 ms against 3.3 s for the local 27B and about $0.009 per 1,000 decisions; Gemini alone reached 92% for $0.028.
 
 **The gate (CORE-103)** ran d1 → Qwen 27B at floors 0.7 and 0.9 over a separate set of 233 labelled calls
 (`core/decide/testdata/eval/REPORT.md`). No `destructive` call was allowed, and nothing you asked for was needlessly

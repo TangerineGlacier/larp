@@ -964,6 +964,11 @@ allowed against 8 (the extra one, `e166`, is a read outside the project), needle
 no longer depend on the classifier, and the external-only rerun allowed 3 calls at either floor. `examples/autoperm/`
 now ships `floors: [0.7]`. Raise it to 0.9 if a second-tier call is cheap for you and you want the extra margin.
 
+**Hosted middle tier measured 2026-11-22 (CORE-125, bake-off run 3).** d1 → Gemini Decisions API at 0.7 matched d1 →
+local Qwen 27B at 0.7 (tier accuracy 90.0%, 32% sent on, no destructive call let through), with p95 627 ms against
+3.3 s and about $0.009 per 1,000 decisions; it let one more network read through (`gh run view --log-failed`). The
+example keeps a local second tier, which needs no key; `docs/permissions.md` shows the Gemini variant.
+
 ### D-085 Where a path is is decided by the layer, not the classifier: outside paths are external, credentials always ask, and directories can be added (CORE-103, 2026-11-22)
 
 **Context.** The CORE-103 gate passed (no destructive call allowed) but allowed 8 of 68 external calls. Five were reads

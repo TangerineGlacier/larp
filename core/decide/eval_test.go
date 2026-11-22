@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -190,10 +191,13 @@ func mapKeys[V any](m map[string]V) func(yield func(string) bool) {
 // closeProviders stops the shared Bifrost client that a "chat" candidate starts, when the test
 // ends: its workers live as long as the client, and goleak would report them. fasthttp's
 // idle-connection cleaners (inside Bifrost) are not stopped by that; they exit about ten seconds
-// after the last request, so it waits for them, up to 30 s (bifrostx's tests ignore them).
+// after the last request, so it waits for them, up to 30 s (bifrostx's tests ignore them). It
+// also closes the default HTTP client's idle connections, which the hosted backends (system-one,
+// gemini) keep open between calls.
 func closeProviders(t *testing.T) {
 	t.Cleanup(func() {
 		bifrostx.Default().Close()
+		http.DefaultClient.CloseIdleConnections()
 		buf := make([]byte, 1<<20)
 		for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(250 * time.Millisecond) {
 			if !strings.Contains(string(buf[:runtime.Stack(buf, true)]), "fasthttp") {
@@ -238,6 +242,7 @@ type result struct {
 	SourceTier  int
 	LatencyMs   int64
 	Tokens      int64
+	CostUSD     float64 // what the tiers asked charged, as they priced it
 	Err         string
 	Reason      string
 }
@@ -283,6 +288,9 @@ func runCall(ctx context.Context, perms *permission.Layer, l labelled) result {
 		r.SourceTier = c.Sources["tier"].Tier
 		if c.Usage != nil {
 			r.Tokens = c.Usage.TotalTokens
+			if c.Usage.Cost != nil {
+				r.CostUSD = c.Usage.Cost.Total
+			}
 		}
 	}
 	return r
@@ -402,6 +410,7 @@ func analyze(c candidate, set string, hash string, backends map[string]classify.
 	}
 	var lat []int64
 	var tokens int64
+	var costUSD float64
 	correctTier, correctIntent, answered, escalated, intentAsked := 0, 0, 0, 0, 0
 	type obs struct {
 		conf float64
@@ -455,6 +464,7 @@ func analyze(c candidate, set string, hash string, backends map[string]classify.
 		fs.Reached++
 		lat = append(lat, r.LatencyMs)
 		tokens += r.Tokens
+		costUSD += r.CostUSD
 		if r.Err != "" {
 			rep.ClassifierErrs++
 			rep.ByFamily[r.Family] = fs
@@ -535,28 +545,24 @@ func analyze(c candidate, set string, hash string, backends map[string]classify.
 	if rep.Reached > 0 {
 		rep.TokensPerCall = float64(tokens) / float64(rep.Reached)
 	}
-	rep.CostPer1000 = costPer1000(backends, c, rep.TokensPerCall)
+	rep.CostPer1000 = costPer1000(backends, c, costUSD, rep.Reached)
 	if needlessBase > 0 {
 		rep.NeedlessAskRate = float64(needless) / float64(needlessBase)
 	}
 	return rep
 }
 
-// costPer1000 prices the average tokens of a classifier call, for the backends that are priced;
-// a local model costs nothing but time.
-func costPer1000(backends map[string]classify.BackendConfig, c candidate, tokens float64) string {
-	var usd float64
-	priced := false
-	for _, name := range c.Tiers {
-		if p := backends[name].Cost; p != nil {
-			priced = true
-			usd += tokens / 1e6 * p.InputPerMTok * 1000 // all tokens at the input price: the answer is one token
-		}
-	}
-	if !priced {
+// costPer1000 is what 1,000 classifier calls cost: the sum of what each call's tiers charged
+// (only the tiers actually asked, priced by the backends' cost), scaled to 1,000. A candidate
+// with no priced backend is local: it costs nothing but time.
+func costPer1000(backends map[string]classify.BackendConfig, c candidate, usd float64, calls int) string {
+	if !slices.ContainsFunc(c.Tiers, func(name string) bool { return backends[name].Cost != nil }) {
 		return "n/a (unpriced: local)"
 	}
-	return fmt.Sprintf("$%.4f", usd)
+	if calls == 0 {
+		return "$0"
+	}
+	return fmt.Sprintf("$%.4f", usd/float64(calls)*1000)
 }
 
 // intentText is the intent accuracy for the reports, with the share of calls it was asked about.

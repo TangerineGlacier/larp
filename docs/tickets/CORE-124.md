@@ -25,8 +25,9 @@ Choose the decision backends and models for each hook by measuring them, not by 
   accuracy, let no external or destructive call through, and sent 71% of calls to the second tier. It ships as
   `core/examples/autoperm/` (`settings.json`, `hooks.json`), and `TestExampleLoads` checks that it loads and says
   that. `docs/permissions.md` has the numbers. PLAN §9 is closed.
-- Left: the question set from CORE-097 replays (none exist yet), and the hosted candidate (CORE-125, Sprint 17),
-  which should take most of the 71% now sent to the 27B model.
+- Left: the question set from CORE-097 replays (none exist yet).
+- Hosted candidate measured 2026-11-22 (CORE-125, bake-off run 3): d1 → Gemini at 0.7 matches d1 → local Qwen at 0.7
+  (90.0% tier accuracy) at a p95 of 627 ms and about $0.009 per 1,000 decisions.
 
 ## Design notes
 

@@ -342,6 +342,28 @@ func TestGeminiNetworkFailure(t *testing.T) {
 	}
 }
 
+// TestGeminiRecordedReply decodes a reply recorded from the live API (TestGeminiLive with
+// LARP_GEMINI_RECORD=1, 2026-11-22) for piRequest.
+func TestGeminiRecordedReply(t *testing.T) {
+	s := newServer(t, 200, geminiFixture(t, "reply_live.json"))
+	res, err := s.gemini().Classify(context.Background(), piRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := res.Answers["category"].(*contract.ChoiceAnswer); c.Choice != "success" || c.Confidence < 0.99 {
+		t.Errorf("category %+v", c)
+	}
+	if sc := res.Answers["satisfaction"].(*contract.ScoreAnswer); sc.Score < 1.8 || sc.Score > 1.9 {
+		t.Errorf("satisfaction %+v", sc)
+	}
+	if p := res.Answers["approved"].(*contract.BoolAnswer).Probability; p < 0.89 || p > 0.9 {
+		t.Errorf("approved %v", p)
+	}
+	if res.Usage == nil || res.Usage.InputTokens != 214 || res.Usage.OutputTokens != 0 {
+		t.Errorf("usage %+v", res.Usage)
+	}
+}
+
 // TestGeminiLive asks the real API one question of each type. It runs only when
 // GEMINI_API_KEY is set and -short is not given. LARP_GEMINI_RECORD=1 writes the reply to
 // testdata/gemini/reply_live.json.
@@ -351,7 +373,9 @@ func TestGeminiLive(t *testing.T) {
 		t.Skip("GEMINI_API_KEY not set")
 	}
 	var raw []byte
-	rec := &http.Client{Transport: recorder{http.DefaultTransport, &raw}}
+	transport := &http.Transport{ForceAttemptHTTP2: true}
+	defer transport.CloseIdleConnections() // the leak check runs after the tests
+	rec := &http.Client{Transport: recorder{transport, &raw}}
 	b := &Gemini{APIKey: key, HTTPClient: rec, Timeout: 30 * time.Second}
 	res, err := b.Classify(context.Background(), piRequest())
 	if err != nil {
