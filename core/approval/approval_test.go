@@ -311,3 +311,23 @@ func TestAllowAccessors(t *testing.T) {
 		t.Fatal("reset should forget bash but keep the exemption for task")
 	}
 }
+
+func TestClassifyBackgroundTools(t *testing.T) {
+	start := Classify(context.Background(), nil, contract.ToolCallInfo{
+		ToolName: "bg_start", Args: json.RawMessage(`{"command":"rm -rf build"}`),
+	}, 0)
+	if start.Risk != RiskDestructive || start.Summary != "bg_start" {
+		t.Fatalf("bg_start = %+v", start)
+	}
+	plain := Classify(context.Background(), nil, contract.ToolCallInfo{
+		ToolName: "bg_start", Args: json.RawMessage(`{"command":"npm run dev"}`),
+	}, 0)
+	if plain.Risk != RiskChange {
+		t.Fatalf("plain bg_start = %+v", plain)
+	}
+	for _, name := range []string{"bg_output", "bg_list", "bg_kill"} {
+		if a := Classify(context.Background(), nil, contract.ToolCallInfo{ToolName: name, Args: json.RawMessage(`{}`)}, 0); a.Risk != RiskNone {
+			t.Fatalf("%s = %+v", name, a)
+		}
+	}
+}

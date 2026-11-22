@@ -59,7 +59,11 @@ const DefaultLargeLines = 200
 const previewLines = 40
 
 // readOnly are the built-in tools that never change anything.
-var readOnly = map[string]bool{"read": true, "grep": true, "find": true, "ls": true}
+var readOnly = map[string]bool{
+	"read": true, "grep": true, "find": true, "ls": true,
+	// background-job tools: they only read or stop the agent's own jobs
+	"bg_output": true, "bg_list": true, "bg_kill": true,
+}
 
 // destructive matches shell commands that delete or overwrite data. It errs on the side of asking.
 var destructive = []struct {
@@ -91,12 +95,14 @@ func Classify(ctx context.Context, env contract.ExecEnv, call contract.ToolCallI
 		return Assessment{Risk: RiskNone, Summary: call.ToolName}
 	}
 	switch call.ToolName {
-	case "bash":
+	case "bash", "bg_start":
 		var a struct {
 			Command string `json:"command"`
 		}
 		if json.Unmarshal(call.Args, &a) == nil {
-			return classifyBash(a.Command)
+			out := classifyBash(a.Command)
+			out.Summary = call.ToolName
+			return out
 		}
 	case "write":
 		var a struct {

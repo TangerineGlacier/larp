@@ -185,7 +185,7 @@ func (e *Extension) supervisable(req approval.Request) bool {
 	switch req.Call.ToolName {
 	case "write", "edit":
 		return true
-	case "bash":
+	case "bash", "bg_start":
 		return e.opts.SuperviseBash
 	}
 	return false

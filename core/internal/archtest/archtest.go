@@ -51,6 +51,7 @@ var ranks = map[string]int{
 	"tool/builtin":        3,
 	"prompt":              3,
 	"compaction":          3,
+	"background":          3, // background-job tools (contract and tool only)
 	"extension":           3,
 	"session":             3,
 	"approval":            3, // tool-call approval gate: a BeforeToolCall extension
