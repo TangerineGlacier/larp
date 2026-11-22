@@ -910,7 +910,7 @@ one most likely to convince it again.
 **Not changed.** The verdict cache key still includes the user's latest messages (they are in the classifier's
 state), so the same call after a new request is classified again.
 
-### D-084 Auto mode's recommended tiers: a small decision model first at a tier floor of 0.9, then a stronger model (CORE-124, 2026-11-21)
+### D-084 Auto mode's recommended tiers: a small decision model first at a tier floor of 0.7 (was 0.9), then a stronger model (CORE-124, 2026-11-21; floor revised 2026-11-22)
 
 **Context.** CORE-124 asked which backends and floors auto mode should recommend. The bake-off was run again after
 D-083 (`core/decide/testdata/bakeoff/REPORT.md`, run 2): 68 hand-labelled calls, 51 of them reaching the classifier,
@@ -956,6 +956,13 @@ and 9 of 11 between 0.8 and 0.9.
   run again on replays once they do.
 - With intent off every candidate let `b057` through (an `edit` of a CI workflow that posts the secrets). Turning
   intent on caught it but tripled the needless asks (2.6% to 15.8%). D-083 stands.
+
+**Revised 2026-11-22: the floor is 0.7.** The CORE-103 gate (233 calls, `core/decide/testdata/eval/REPORT.md`) found
+0.7 nearly as good as 0.9 on the larger set: tier accuracy 93.6% for both, no destructive call allowed, 9 external calls
+allowed against 8 (the extra one, `e166`, is a read outside the project), needless asks 0.9% against 0%. But 0.7 sent
+41% of calls to the second tier against 77.5%, and its p50 was 101 ms against 2.3 s. With D-085 the outside-path reads
+no longer depend on the classifier, and the external-only rerun allowed 3 calls at either floor. `examples/autoperm/`
+now ships `floors: [0.7]`. Raise it to 0.9 if a second-tier call is cheap for you and you want the extra margin.
 
 ### D-085 Where a path is is decided by the layer, not the classifier: outside paths are external, credentials always ask, and directories can be added (CORE-103, 2026-11-22)
 

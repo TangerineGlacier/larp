@@ -38,8 +38,8 @@ func TestExampleLoads(t *testing.T) {
 	if !hp.Acts() {
 		t.Errorf("permission hook mode %q, want on", hp.Mode)
 	}
-	if !slices.Equal(hp.Tiers, []string{"d1", "strong"}) || !slices.Equal(hp.FloorsFor("tier"), []float64{0.9}) {
-		t.Errorf("tiers %v, tier floors %v; want [d1 strong], [0.9]", hp.Tiers, hp.FloorsFor("tier"))
+	if !slices.Equal(hp.Tiers, []string{"d1", "strong"}) || !slices.Equal(hp.FloorsFor("tier"), []float64{0.7}) {
+		t.Errorf("tiers %v, tier floors %v; want [d1 strong], [0.7]", hp.Tiers, hp.FloorsFor("tier"))
 	}
 	if hp.QuestionEnabled("intent", false) {
 		t.Error("the intent question is on; D-083 leaves it off")

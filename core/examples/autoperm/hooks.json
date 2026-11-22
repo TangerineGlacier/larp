@@ -3,7 +3,7 @@
     "permission": {
       "mode": "on",
       "tiers": ["d1", "strong"],
-      "floors": [0.9],
+      "floors": [0.7],
       "timeout": "15s"
     }
   }

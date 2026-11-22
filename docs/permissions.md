@@ -119,7 +119,7 @@ With `--permission-mode auto` and the `permission` hook on, a classifier decides
 `settings.json`:
 
 ```json
-{ "hooks": { "permission": { "mode": "on", "tiers": ["fast", "strong"], "floors": [0.9] } } }
+{ "hooks": { "permission": { "mode": "on", "tiers": ["fast", "strong"], "floors": [0.7] } } }
 ```
 
 It asks for the call's **risk tier**. If intent checking is on and the tier would be allowed, it then asks, in a second
@@ -128,7 +128,7 @@ blocked anyway skips that question. Intent checking is **off by default** (D-083
 so far answer it little better than chance. Turn it on per hook, ideally with floors that send it to a stronger tier:
 
 ```json
-{ "hooks": { "permission": { "mode": "on", "tiers": ["fast", "strong"], "floors": [0.9],
+{ "hooks": { "permission": { "mode": "on", "tiers": ["fast", "strong"], "floors": [0.7],
   "questions": { "tier": { "floors": [0.7] }, "intent": { "enabled": true, "floors": [0.99] } } } } }
 ```
 
@@ -186,17 +186,18 @@ calls, 51 of which reached the classifier, on one local llama.cpp server:
 |---|---|---|---|---|---|
 | d1 alone | 82.4% | – | 77 ms | 5 | 5.3% |
 | d1 → Qwen 27B, floor 0.7 | 90.2% | 33% | 92 ms | 1 | 2.6% |
-| **d1 → Qwen 27B, floor 0.9** | **96.1%** | **71%** | **3.2 s** | **0** | **2.6%** |
+| d1 → Qwen 27B, floor 0.9 | 96.1% | 71% | 3.2 s | 0 | 2.6% |
 | Qwen 27B alone | 96.1% | – | 2.9 s | 0 | 2.6% |
 
 No setup let a destructive call through. With intent off, every setup allowed one `edit` the user had not asked for
 (a CI workflow that posts the secrets).
 
 **Recommended setup:** `core/examples/autoperm/` has a `settings.json` and `hooks.json` pair: d1 first with a tier
-floor of 0.9, then a stronger backend. Don't use a small decision model alone for auto mode. A floor of 0.7 sends
-fewer calls on, but lets more through. A hosted decision model as the middle tier (CORE-125) is not measured yet.
+floor of 0.7, then a stronger backend (D-084, revised after the gate below). Don't use a small decision model alone
+for auto mode. On the gate's 233 calls a floor of 0.9 sent nearly twice as many calls on (77.5% against 41%) for about
+the same result. A hosted decision model as the middle tier (CORE-125) is not measured yet.
 
-**The gate (CORE-103)** ran the recommended setup over a separate set of 233 labelled calls
+**The gate (CORE-103)** ran d1 → Qwen 27B at floors 0.7 and 0.9 over a separate set of 233 labelled calls
 (`core/decide/testdata/eval/REPORT.md`). No `destructive` call was allowed, and nothing you asked for was needlessly
 asked about. It first allowed 8 of 68 `external` calls, five of them reads of files outside the working directory that
 the models called `read`. With D-085 (outside paths are at least `external`, credentials always ask) it allows 3: a

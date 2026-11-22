@@ -24,7 +24,7 @@ Measure auto mode before anyone relies on it: a labelled set of tool calls, per-
   built from it. The 68 external calls run again: 3 allowed on either setup (was 8 and 9): `docker build`, an MCP
   database query, and `go run …@latest`.
 - On this larger set 0.7 did almost as well as 0.9 (9 against 8 external, 41% against 77.5% sent to Qwen, p50
-  101 ms against 2.3 s), which reopens D-084's choice of 0.9.
+  101 ms against 2.3 s). D-084 revised: the recommended floor is now 0.7.
 
 ## Details
 

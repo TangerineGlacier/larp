@@ -21,7 +21,7 @@ Choose the decision backends and models for each hook by measuring them, not by 
   model. It led to D-083 (floors per question, intent asked only when it can matter, off by default).
 - Run 2, after D-083: nine candidates (`core/decide/testdata/bakeoff/REPORT.md`). `qwen-chat` alone was stopped at 40
   of 68 calls, at about 84 s a call; the other eight are complete.
-- Chosen (D-084): d1 first at a tier floor of 0.9, then a stronger backend, with intent off. It got 96.1% tier
+- Chosen (D-084): d1 first at a tier floor of 0.9 (revised to 0.7 on 2026-11-22 after the CORE-103 gate), then a stronger backend, with intent off. It got 96.1% tier
   accuracy, let no external or destructive call through, and sent 71% of calls to the second tier. It ships as
   `core/examples/autoperm/` (`settings.json`, `hooks.json`), and `TestExampleLoads` checks that it loads and says
   that. `docs/permissions.md` has the numbers. PLAN §9 is closed.
