@@ -62,6 +62,7 @@ var ranks = map[string]int{
 	"rpc":                 6,
 	"cmd":                 7,
 	"cmd/larp/internal":   6, // larp's front ends (the TUI), imported by its main (D-074)
+	"subagent":            6, // the task tool: runs headless child agents
 	"examples":            7,
 	"examples/extensions": 6, // example extension libraries, used by the demo binaries
 	"internal/archtest":   7, // test-only tooling, may look at everything

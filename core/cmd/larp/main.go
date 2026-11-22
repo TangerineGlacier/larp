@@ -37,6 +37,7 @@ import (
 	_ "github.com/TangerineGlacier/larp/core/bifrostx" // registers the real providers
 	"github.com/TangerineGlacier/larp/core/cmd/larp/internal/tui"
 	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/subagent"
 )
 
 func main() {
@@ -138,8 +139,10 @@ func run(ctx context.Context, f flags, args []string, stdin io.Reader, piped boo
 	rt, err := app.Open(ctx, app.Config{
 		Home: f.home, CWD: f.cwd, Model: f.model, Thinking: contract.ThinkingLevel(f.thinking), Mock: f.mock,
 		Continue: f.cont, Resume: f.resume, NoSession: f.noSession, MaxTurns: f.maxTurns, Compactor: f.compactor,
-		Logger: logger, Interactive: !f.print, Approval: mode,
-	})
+		Logger: logger, Interactive: !f.print, Approval: mode, Extend: func(gate *approval.Gate) []contract.Extension {
+			gate.Exempt(subagent.ToolName) 
+			return []contract.Extension{subagent.New(subagent.Options{Gate: gate, Supervise: true})}},
+})
 	if err != nil {
 		return err
 	}

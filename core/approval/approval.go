@@ -117,6 +117,7 @@ type Gate struct {
 
 	mu      sync.Mutex
 	allowed map[string]bool // tools allowed with AllowTool
+	exempt  map[string]bool // tools that never ask (their own work is gated separately)
 }
 
 // New returns a gate.
@@ -124,13 +125,24 @@ func New(opts Options) *Gate {
 	if opts.Mode == "" {
 		opts.Mode = ModeOff
 	}
-	g := &Gate{opts: opts, allowed: map[string]bool{}}
+	g := &Gate{opts: opts, allowed: map[string]bool{}, exempt: map[string]bool{}}
 	g.mode.Store(opts.Mode)
 	return g
 }
 
 // Name implements contract.Extension.
 func (*Gate) Name() string { return "approval" }
+
+// Exempt makes tools never ask. It is for tools that only start work whose own tool calls go
+// through this gate (a subagent's task tool), so the person is asked about the changes and not
+// twice. Unlike AllowTool answers, ResetAllowed does not forget it.
+func (g *Gate) Exempt(tools ...string) {
+	g.mu.Lock()
+	for _, t := range tools {
+		g.exempt[t] = true
+	}
+	g.mu.Unlock()
+}
 
 // Setup implements contract.Extension.
 func (g *Gate) Setup(api contract.ExtensionAPI) error {
@@ -183,7 +195,7 @@ func (g *Gate) Check(ctx context.Context, call contract.ToolCallInfo) (contract.
 		return contract.BeforeDecision{}, nil
 	}
 	g.mu.Lock()
-	allowed := g.allowed[call.ToolName]
+	allowed := g.allowed[call.ToolName] || g.exempt[call.ToolName]
 	g.mu.Unlock()
 	if allowed {
 		return contract.BeforeDecision{}, nil
@@ -269,4 +281,21 @@ func (p *Pending) Expired() bool {
 	default:
 		return false
 	}
+}
+
+// Asker returns the gate's asker; nil means no one can be asked.
+func (g *Gate) Asker() Asker { return g.opts.Ask }
+
+// Allowed reports whether tool never asks (an AllowTool answer or Exempt).
+func (g *Gate) Allowed(tool string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.allowed[tool] || g.exempt[tool]
+}
+
+// Allow makes tool never ask until ResetAllowed, as an AllowTool answer does.
+func (g *Gate) Allow(tool string) {
+	g.mu.Lock()
+	g.allowed[tool] = true
+	g.mu.Unlock()
 }

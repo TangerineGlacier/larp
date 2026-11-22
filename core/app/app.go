@@ -68,6 +68,10 @@ type Config struct {
 	// Approval is the starting approval mode; "" means the settings' approvalMode, else
 	// approval.ModeAsk. It applies only when Interactive is set: nobody can answer otherwise.
 	Approval approval.Mode
+
+	// Extend returns extra extensions for the agent. It receives the approval gate, so a front
+	// end can hand it to extensions that start child agents and exempt their start tool.
+	Extend func(gate *approval.Gate) []contract.Extension
 }
 
 // Runtime is an assembled agent and what its front end may change while it runs. It is safe for
@@ -158,6 +162,10 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 		r.gate = approval.New(approval.Options{Mode: approval.ModeOff})
 	}
 	opts.Extensions = append(opts.Extensions, r.gate)
+
+	if cfg.Extend != nil {
+		opts.Extensions = append(opts.Extensions, cfg.Extend(r.gate)...)
+	}
 
 	if resumed {
 		r.agent, err = agent.FromSession(ctx, sess, opts)

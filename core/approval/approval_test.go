@@ -274,3 +274,40 @@ func TestGateInAgent(t *testing.T) {
 		t.Error("the model was not told the call was declined")
 	}
 }
+
+func TestExemptToolNeverAsks(t *testing.T) {
+	asked := false
+	g := New(Options{Mode: ModeAsk, Ask: func(context.Context, Request) (Answer, error) {
+		asked = true
+		return Answer{Decision: Deny}, nil
+	}})
+	g.Exempt("task")
+	g.ResetAllowed()
+	d, err := g.Check(context.Background(), contract.ToolCallInfo{ToolName: "task", Args: json.RawMessage(`{}`)})
+	if err != nil || d.Block || asked {
+		t.Fatalf("decision=%+v err=%v asked=%v", d, err, asked)
+	}
+}
+
+func TestAllowAccessors(t *testing.T) {
+	ask := func(context.Context, Request) (Answer, error) { return Answer{}, nil }
+	g := New(Options{Mode: ModeAsk, Ask: ask})
+	if g.Asker() == nil {
+		t.Fatal("Asker should return the configured asker")
+	}
+	if New(Options{}).Asker() != nil {
+		t.Fatal("a gate without an asker should return nil")
+	}
+	if g.Allowed("bash") {
+		t.Fatal("bash should not be allowed yet")
+	}
+	g.Allow("bash")
+	g.Exempt("task")
+	if !g.Allowed("bash") || !g.Allowed("task") {
+		t.Fatal("bash and task should be allowed")
+	}
+	g.ResetAllowed()
+	if g.Allowed("bash") || !g.Allowed("task") {
+		t.Fatal("reset should forget bash but keep the exemption for task")
+	}
+}
