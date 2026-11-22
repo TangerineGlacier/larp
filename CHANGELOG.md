@@ -5,6 +5,11 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **Gemini Decisions API backend** (Sprint 17, CORE-125): `type: "gemini"` in `decide.backends` asks Google's
+  `gemini-decision-1` (`POST <url>/decisions`, key in `x-goog-api-key`; `url` and `model` default to Google's). It can be
+  any tier of a hook, typically the middle one between a small local model and a large one. Usage is priced on input
+  tokens; a request blocked by Google's safety filters fails with the filter's code, not retried. System One and Gemini
+  now share their HTTP and answer handling (`classify/hosted.go`).
 - **Permission modes and rules** (Phase 3, Sprint 16, CORE-100 and CORE-101; D-080, D-081; contract additions in
   [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md)). **Behaviour change:** tool calls that are not reads now ask first
   (`--permission-mode ask`, the default). `larp -p` has no one to ask, so those calls are refused and the model is told;

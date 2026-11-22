@@ -43,6 +43,7 @@ func TestBackendConfigValidate(t *testing.T) {
 		"bad image input":     {BackendConfig{Type: TypeSystemOne, URL: "http://x", Model: "m", ImageInput: "tiles"}, "imageInput"},
 		"chat no provider":    {BackendConfig{Type: TypeChat, Model: "m"}, "provider and model"},
 		"chat no model":       {BackendConfig{Type: TypeChat, Provider: "p"}, "provider and model"},
+		"gemini no key":       {BackendConfig{Type: TypeGemini}, "apiKey or apiKeyEnv"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := tc.cfg.Validate()
@@ -107,5 +108,27 @@ func TestOpenChatFromRegistry(t *testing.T) {
 	// The unscripted mock provider answers with an error, which is what reaches the caller.
 	if _, err := c.Classify(context.Background(), chatRequest()); err == nil {
 		t.Error("no error from an unscripted provider")
+	}
+}
+
+func TestOpenGemini(t *testing.T) {
+	t.Setenv("CLASSIFY_TEST_GEMINI", "g-key")
+	c, err := Open(BackendConfig{
+		Type: TypeGemini, APIKeyEnv: "CLASSIFY_TEST_GEMINI", Cost: &contract.ModelPricing{InputPerMTok: 0.1},
+		Headers: map[string]string{"A": "b"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, ok := c.(*Gemini)
+	if !ok || g.APIKey != "g-key" || g.Pricing.InputPerMTok != 0.1 || g.Headers["A"] != "b" {
+		t.Fatalf("%+v", c)
+	}
+	// The defaults apply when url and model are left out.
+	if ep, err := g.endpoint(); err != nil || ep != DefaultGeminiURL+"/decisions" || g.model() != DefaultGeminiModel {
+		t.Errorf("endpoint %q %v, model %q", ep, err, g.model())
+	}
+	if _, err := Open(BackendConfig{Type: TypeGemini, APIKeyEnv: "CLASSIFY_TEST_UNSET"}); err == nil {
+		t.Error("an empty key variable was accepted")
 	}
 }

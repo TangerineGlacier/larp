@@ -2723,7 +2723,7 @@ Updated at the end of each sprint: done, slipped, re-estimates, velocity.
 | 14 | 20 | 20 (CORE-089…094) | none | Committed `f0e5068` (2026-11-20). No separate review written. |
 | 15 | 19 | 16 (CORE-095, 096, 098, 099) + CORE-097 built | CORE-097's third criterion (run on 5 real sessions), to Sprint 16 | Checked against a real llama-server. No demo on a real session: none exist yet. See the Sprint 15 review. Committed `3620a28`. |
 | 16 | 21 | 13 committed (CORE-100, 101, 102); CORE-104 (2) written, not committed | CORE-124 (3): two runs; D-083 built from the first; D-084 chose d1 → stronger tier at a tier floor of 0.9, revised to 0.7 after the CORE-103 gate (`examples/autoperm/`). Not met: the question set isn't from replays, and there is no hosted candidate yet (CORE-125). CORE-103 (3): gate passed 2026-11-22 (0 destructive false allows, 0% needless asks), 8 of 68 external calls allowed at first; D-085 (outside paths external, credentials ask, additional directories) brings it to 3. Shadow run on replays not done. CORE-097's real-session run still open | Bake-off ran 2026-11-21 (`decide/testdata/bakeoff/REPORT.md`). Uncommitted: a CORE-102 cache-key fix and the eval code (`make check` fails on gofumpt until `make fmt`). |
-| 17 | 21 | | | |
+| 17 | 21 | In progress. CORE-125 (3) built 2026-11-22: `type: "gemini"`, tests against the API docs' examples | CORE-125: the live-API test and the bake-off with Gemini as the middle tier need a `GEMINI_API_KEY` | |
 | 18 | 19 | | | |
 | 19 | 17 | | | |
 | 20 | 16 | | | |

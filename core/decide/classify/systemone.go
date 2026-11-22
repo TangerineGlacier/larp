@@ -1,12 +1,9 @@
 package classify
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"math"
 	"net/http"
@@ -113,7 +110,7 @@ func (s *SystemOne) Classify(ctx context.Context, req *contract.ClassifyRequest)
 	if err != nil {
 		return nil, err
 	}
-	answers, err := parseAnswers(req, reply.Answers)
+	answers, err := parseAnswers(systemOneLabel, req, reply.Answers)
 	if err != nil {
 		return nil, err
 	}
@@ -281,33 +278,18 @@ type wireReply struct {
 
 // post sends the request and decodes the reply, classifying every failure.
 func (s *SystemOne) post(ctx context.Context, endpoint string, body []byte, extra http.Header) (*wireReply, error) {
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
-	if err != nil {
-		return nil, &contract.ProviderError{Message: err.Error(), Code: contract.ErrInvalidRequest}
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Authorization", "Bearer "+s.APIKey)
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+s.APIKey)
 	for k, vs := range extra {
-		httpReq.Header[k] = vs
+		header[k] = vs
 	}
 	for k, v := range s.Headers {
-		httpReq.Header.Set(k, v)
+		header.Set(k, v)
 	}
-	client := s.HTTPClient
-	if client == nil {
-		client = http.DefaultClient
-	}
-	resp, err := client.Do(httpReq)
+	h := hosted{label: systemOneLabel, client: s.HTTPClient, timeout: s.Timeout}
+	data, err := h.post(ctx, endpoint, body, header)
 	if err != nil {
-		return nil, s.transportError(ctx, err)
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxReply))
-	if err != nil {
-		return nil, s.transportError(ctx, err)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, httpError(systemOneLabel, resp.StatusCode, data)
+		return nil, err
 	}
 	var reply wireReply
 	if err := json.Unmarshal(data, &reply); err != nil {
@@ -319,28 +301,15 @@ func (s *SystemOne) post(ctx context.Context, endpoint string, body []byte, extr
 	return &reply, nil
 }
 
-// transportError reports a failed send or read: the caller's cancellation as an error that
-// wraps ctx.Err(), our own timeout as a retryable network error, and anything else as a
-// network error.
-func (s *SystemOne) transportError(ctx context.Context, err error) error {
-	if cerr := ctx.Err(); cerr != nil {
-		if errors.Is(cerr, context.DeadlineExceeded) && s.Timeout > 0 {
-			return &contract.ProviderError{
-				Message: fmt.Sprintf("%s request timed out after %s", systemOneLabel, s.Timeout), Code: contract.ErrNetwork, Retryable: true,
-			}
-		}
-		return fmt.Errorf("%s: %w", systemOneLabel, cerr)
-	}
-	return networkError(systemOneLabel, err)
-}
-
 // parseAnswers reads the wire answers for every question of req, as pi's parseAnswers does.
-func parseAnswers(req *contract.ClassifyRequest, raw map[string]json.RawMessage) (contract.Answers, error) {
+// System One and the Gemini Decisions API answer in the same shapes; label names the API in
+// errors.
+func parseAnswers(label string, req *contract.ClassifyRequest, raw map[string]json.RawMessage) (contract.Answers, error) {
 	out := make(contract.Answers, len(req.Questions))
 	for _, id := range slices.Sorted(maps.Keys(req.Questions)) {
 		r, ok := raw[id]
 		if !ok {
-			return nil, badReply(systemOneLabel, "no answer for %s", id)
+			return nil, badReply(label, "no answer for %s", id)
 		}
 		switch req.Questions[id].(type) {
 		case *contract.ChoiceQuestion:
@@ -351,13 +320,13 @@ func parseAnswers(req *contract.ClassifyRequest, raw map[string]json.RawMessage)
 				Confidence    *float64           `json:"confidence"`
 			}
 			if err := json.Unmarshal(r, &a); err != nil || a.Type != "choice" || a.Choice == nil {
-				return nil, badReply(systemOneLabel, "no choice answer for %s", id)
+				return nil, badReply(label, "no choice answer for %s", id)
 			}
 			if a.Probabilities == nil {
-				return nil, badReply(systemOneLabel, "no probabilities for %s", id)
+				return nil, badReply(label, "no probabilities for %s", id)
 			}
 			if a.Confidence == nil {
-				return nil, badReply(systemOneLabel, "no confidence for %s", id)
+				return nil, badReply(label, "no confidence for %s", id)
 			}
 			probs := make(map[string]float64, len(a.Probabilities))
 			for k, p := range a.Probabilities {
@@ -371,10 +340,10 @@ func parseAnswers(req *contract.ClassifyRequest, raw map[string]json.RawMessage)
 				Confidence *float64 `json:"confidence"`
 			}
 			if err := json.Unmarshal(r, &a); err != nil || a.Type != "score" || a.Score == nil {
-				return nil, badReply(systemOneLabel, "no score answer for %s", id)
+				return nil, badReply(label, "no score answer for %s", id)
 			}
 			if a.Confidence == nil {
-				return nil, badReply(systemOneLabel, "no confidence for %s", id)
+				return nil, badReply(label, "no confidence for %s", id)
 			}
 			out[id] = &contract.ScoreAnswer{Score: *a.Score, Confidence: snapUnit(*a.Confidence)}
 		case *contract.BoolQuestion:
@@ -383,7 +352,7 @@ func parseAnswers(req *contract.ClassifyRequest, raw map[string]json.RawMessage)
 				Noul *float64 `json:"noul"`
 			}
 			if err := json.Unmarshal(r, &a); err != nil || a.Type != "noul" || a.Noul == nil {
-				return nil, badReply(systemOneLabel, "no bool answer for %s", id)
+				return nil, badReply(label, "no bool answer for %s", id)
 			}
 			out[id] = &contract.BoolAnswer{Probability: snapUnit(*a.Noul)}
 		}

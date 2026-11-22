@@ -122,13 +122,36 @@ With `--permission-mode auto` and the `permission` hook on, a classifier decides
 { "hooks": { "permission": { "mode": "on", "tiers": ["fast", "strong"], "floors": [0.7] } } }
 ```
 
+A backend is one of four types, each with its own URL and key: `system-one` (a TypeSafe System One server, or
+llama-server's `/v1/systemone`), `llama-server` (a llama.cpp server read through log-probabilities), `gemini` (Google's
+Gemini Decisions API, `gemini-decision-1`) and `chat` (a chat model prompted for JSON). The tiers are tried in order:
+a call goes to the next tier only when the answer is below that tier's floor, or the tier fails. A small local model
+first, a hosted decision model second and a large model last looks like this:
+
+```jsonc
+// settings.json
+{ "decide": { "backends": {
+  "d1":     { "type": "system-one", "url": "http://127.0.0.1:8080/v1", "apiKey": "local",
+              "model": "LiquidAI/d1-2B-GGUF:Q8_0", "provider": "llama.cpp" },
+  "gemini": { "type": "gemini", "apiKeyEnv": "GEMINI_API_KEY", "cost": { "input": 0.10 } },
+  "strong": { "type": "llama-server", "url": "http://127.0.0.1:8080" } } } }
+// hooks.json
+{ "hooks": { "permission": { "mode": "on", "tiers": ["d1", "gemini", "strong"], "floors": [0.7, 0.9] } } }
+```
+
+`gemini` defaults to `https://generativelanguage.googleapis.com/v1beta` and `gemini-decision-1`; set `url` or `model` to
+change them. It is billed on input tokens only (`cost.input`, in US dollars per million tokens; check Google's pricing
+page). The request holds the call's arguments and your last messages: on Google's free tier that content may be used to
+improve Google's products, on the paid tier it is not. A request Google's safety filters block fails with the filter's
+code (`safety`, `prohibited_content`, …) and goes to the next tier. Drop `strong` to stop at Gemini.
+
 It asks for the call's **risk tier**. If intent checking is on and the tier would be allowed, it then asks, in a second
 request, whether the call is **what you asked for** (or a reasonable step towards it); a call that is asked about or
 blocked anyway skips that question. Intent checking is **off by default** (D-083): the small decision models measured
 so far answer it little better than chance. Turn it on per hook, ideally with floors that send it to a stronger tier:
 
 ```json
-{ "hooks": { "permission": { "mode": "on", "tiers": ["fast", "strong"], "floors": [0.7],
+{ "hooks": { "permission": { "mode": "on", "tiers": ["fast", "strong"], "floors": [0.9],
   "questions": { "tier": { "floors": [0.7] }, "intent": { "enabled": true, "floors": [0.99] } } } } }
 ```
 

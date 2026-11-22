@@ -1,0 +1,21 @@
+{
+  "model": "gemini-decision-1",
+  "input": [{"type": "text", "text": "{\"text\":\"The deployment succeeded, thank you.\"}"}],
+  "questions": {
+    "category": {
+      "type": "choice",
+      "instructions": "Classify the message",
+      "criteria": {"success": "Successful", "failure": "Failed"}
+    },
+    "satisfaction": {
+      "type": "score",
+      "instructions": "Score satisfaction",
+      "criteria": ["low", "neutral", "high"]
+    },
+    "approved": {
+      "type": "noul",
+      "instructions": "Does the user approve?",
+      "criteria": {"true_description": "Approval", "false_description": "No approval"}
+    }
+  }
+}

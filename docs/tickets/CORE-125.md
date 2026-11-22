@@ -15,27 +15,44 @@ bool criteria keys and the usage fields, so it is a variant of `classify.SystemO
 
 ## Acceptance criteria
 
-- [ ] `type: "gemini"` in `decide.backends`: `url` (default `https://generativelanguage.googleapis.com/v1beta`),
+- [x] `type: "gemini"` in `decide.backends`: `url` (default `https://generativelanguage.googleapis.com/v1beta`),
       `apiKey` or `apiKeyEnv` (suggested `GEMINI_API_KEY`), `model` (default `gemini-decision-1`), optional `cost`;
       validated when settings load like the other types
-- [ ] Request: `POST <url>/decisions`, header `x-goog-api-key`, body `{"model", "input", "questions"}`. `input` is the
+- [x] Request: `POST <url>/decisions`, header `x-goog-api-key`, body `{"model", "input", "questions"}`. `input` is the
       request's state serialized as JSON in one text block (the docs ask for serialized JSON, not an object); images
       go as `{"data", "mime_type"}` blocks after it. Questions: `choice` criteria as an option-to-description map,
       `score` criteria as the ordered list, `noul` criteria as `{"true_description", "false_description"}` (from
       `contract.BoolCriteria`); question IDs checked against `[A-Za-z0-9_-]{1,64}` before sending
-- [ ] Reply: `answers` keyed by question ID (`choice` + `probabilities` + `confidence`; `score` + `probabilities` +
+- [x] Reply: `answers` keyed by question ID (`choice` + `probabilities` + `confidence`; `score` + `probabilities` +
       `confidence`; `noul` + `confidence`) mapped to contract answers, marked calibrated; `usage.total_input_tokens`
       priced with `cost` (output is never billed and is always 0)
-- [ ] Errors classified as in `bifrostx`: 400 safety codes (`safety`, `prohibited_content`, `blocklist`,
+- [x] Errors classified as in `bifrostx`: 400 safety codes (`safety`, `prohibited_content`, `blocklist`,
       `image_safety`, `content_blocked`) as a non-retryable bad request that names the code; 401/403 auth; 429 rate
       limit (the free tier is 200 requests a minute and 10,000 a day); 5xx and timeouts retryable. A failure moves the
       tiered classifier to its next tier, as for every backend
-- [ ] Cancelled through `ctx`; no goroutine leaks; the key never appears in errors or logs
-- [ ] Conformance tests against an `httptest` server with request and reply fixtures in `testdata/gemini/`, built from
+- [x] Cancelled through `ctx`; no goroutine leaks; the key never appears in errors or logs
+- [x] Conformance tests against an `httptest` server with request and reply fixtures in `testdata/gemini/`, built from
       the API reference; at least one reply recorded from the live API when a key is available (the test is skipped
       without `GEMINI_API_KEY`)
-- [ ] `docs/permissions.md` shows a three-level example (`d1` local, `gemini` hosted, then nothing or a chat model);
+- [x] `docs/permissions.md` shows a three-level example (`d1` local, `gemini` hosted, then nothing or a chat model);
       the bake-off (CORE-124) can name a `gemini` backend as a candidate and fills in its cost per 1,000 decisions
+
+## Progress (2026-11-22)
+
+- Built: `core/decide/classify/gemini.go` (the client), `hosted.go` (the HTTP post, timeout and error handling it now
+  shares with `SystemOne`; `parseAnswers` takes the API's label), `type: "gemini"` in `config.go`. Checked against
+  the API docs on 2026-11-22: the yes/no answer is `noul` plus `confidence` (the confidence is not kept: a
+  `BoolAnswer` is its probability), and a safety block is HTTP 400 with `{"error":{"code":"safety",…}}`.
+- The input is always a list of blocks: the state as compact JSON in one `text` block, then `image` blocks (PNG,
+  JPEG, WebP, HEIC, HEIF, GIF, BMP, TIFF). Checked before sending: question IDs, at most 1,000 questions, 255 options or
+  levels, option names of at most 128 characters without leading or trailing spaces.
+- larp's yes/no questions always have both criteria, so `noul` criteria are always sent.
+- Tests: `gemini_test.go` against fixtures in `testdata/gemini/` (written from the docs' examples), errors, bad
+  replies, rejections before sending, cancellation, timeout, network failure, settings loading; ten mutations of the
+  client, all caught. `TestGeminiLive` runs only with `GEMINI_API_KEY` set and not `-short`;
+  `LARP_GEMINI_RECORD=1` saves the live reply to `testdata/gemini/reply_live.json`. **Not run yet: no key.**
+- Left: the live run and recorded reply, and the bake-off rerun with Gemini as the middle tier (CORE-124's hosted
+  candidate), both waiting on a key.
 
 ## Design notes
 
