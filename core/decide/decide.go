@@ -27,6 +27,8 @@ type Deps struct {
 	// Classifier asks the hook's questions: its tiers as a classify.Tiered, with the policy's
 	// timeout. It is never nil. Calls fail rather than panic when a backend is down.
 	Classifier contract.Classifier
+	// Tiers are the model tiers (Options.Tiers), for the hooks that switch models.
+	Tiers route.Set
 	// Log records the hook's decisions and outcomes in the session and reports each decision
 	// as a decision event.
 	Log *decisionlog.Log
@@ -39,7 +41,8 @@ type Deps struct {
 type Builder func(api contract.ExtensionAPI, d Deps) error
 
 // builders are the hook implementations that ship with larp, keyed by hook. Each decision-layer
-// ticket adds its own (route: CORE-107, …; the permission hook is not a builder, see PermissionDecider). A hook that is configured but
+// ticket adds its own, from an init function in its file (escalate: CORE-106, route: CORE-107,
+// …; the permission hook is not a builder, see PermissionDecider). A hook that is configured but
 // has no builder yet is reported once and skipped.
 var builders = map[policy.Hook]Builder{}
 
@@ -141,7 +144,7 @@ func (l *Layer) Setup(api contract.ExtensionAPI) error {
 		if log == nil {
 			log = decisionlog.New(appender{api}, decisionlog.WithEvents(api.EmitDecision))
 		}
-		d := Deps{Hook: h, Policy: hp, Classifier: l.classifier(hp), Log: log, Logger: l.log.With("hook", string(h))}
+		d := Deps{Hook: h, Policy: hp, Classifier: l.classifier(hp), Tiers: l.opts.Tiers, Log: log, Logger: l.log.With("hook", string(h))}
 		if err := build(api, d); err != nil {
 			return fmt.Errorf("decision hook %s: %w", h, err)
 		}

@@ -5,6 +5,11 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **Verify-then-escalate** (Sprint 17, CORE-106; D-091): the `escalate` decision hook checks each turn that did work, and
+  the end of a run that did, with three questions (`ignored_failure`, `unrequested_changes`, `false_success`). A flag at
+  or above its threshold switches the session from the small or mid tier to the frontier tier, sticky, with a note and
+  one more turn when the run would otherwise end. Recorded as `model_change` plus a decision record. Shadow by default.
+  See `docs/routing.md`.
 - **Model tiers** (Sprint 17, CORE-105; D-090): `models.tiers` in `settings.json` names the `small`, `mid` and `frontier`
   models the routing hooks will choose between, each a `--model` reference (`"anthropic/claude-sonnet-5-5:high"`). A
   reference that does not resolve stops `larp` and `larp-rpc` with the resolver's message. A tier left out uses the

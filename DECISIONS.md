@@ -1128,6 +1128,38 @@ tier that is really the session's model does nothing, which `--list-tiers` and t
 the key-aware resolver, so a fuzzy reference (`"sonnet"`) can pick a different provider's model once keys change;
 `provider/id` references avoid that.
 
+### D-091 Verify-then-escalate: three questions after work, a sticky switch to the frontier tier (2026-11-23)
+
+**Context.** PLAN D1 starts routing with verify-then-escalate (CORE-106): work on a cheaper model, and move to the
+frontier model when the work goes wrong. The engine already has the mechanism (`TurnDecision.SwitchModel`, sticky,
+recorded as `model_change`); the open choices were when to check, what to ask, from which models to escalate and what
+the classifier may see.
+
+**Decision.**
+- The `escalate` hook runs in `FinishTurn`. It checks a turn that called a tool other than `read`, `ls`, `find` and
+  `grep`, and the turn that would end a run in which such a call was made (where the model reports its result). Runs
+  that only talk or read are never checked, which keeps the cost to turns that did something.
+- One request asks three Bool questions, each optional and on by default, each with its own threshold (default 0.7,
+  `hooks.escalate.thresholds.<id>`): `ignored_failure`, `unrequested_changes`, `false_success`. Any answer at or above
+  its threshold escalates.
+- It escalates from the small or mid tier's model, or from any model when neither tier is set, to the frontier tier when
+  that is set and is another model. A model the user picked outside the set tiers is not changed. On the frontier model
+  the hook does nothing, so the switch is sticky without state of its own, and it never switches back; `/model` does.
+- On a turn that would end the run, the switch comes with `Continue` and an injected note naming the problem, so the
+  frontier model gets a turn to fix it. Mid-run the switch alone is enough: the next turn is on the frontier model.
+- The decision record has action `escalate` or `stay`, the flags with their probabilities, and the turn and run. It
+  cannot name the `model_change` entry, which the agent writes after the hook returns; the run and turn link them.
+- The state holds the user's last three requests, the steps since the latest (at most 20, each with arguments cut to
+  400 bytes and the last 1500 bytes of output) and the assistant's latest text. It holds tool output, unlike the
+  permission hook's state (D-082): the questions are about it. An injection can at worst cause or prevent an
+  escalation, which changes cost, not what is allowed. A classifier that fails never escalates.
+- The switch keeps the session's thinking level; `TurnDecision` has no thinking field, and the frontier tier's `:level`
+  is applied by the request router (CORE-107) through `RequestState.Thinking`.
+
+**Tradeoffs.** Checking every working turn costs one classifier call per such turn; a check only at the end of a run
+would be cheaper but would let a wrong path run for many turns. The questions are judged by small decision models whose
+accuracy on them is unmeasured until the routing eval (CORE-108); the hook stays in shadow by default until then.
+
 ## Dependencies
 
 | Module | Used in | Justification |

@@ -81,7 +81,9 @@ never tool output or the model's own text (D-082).
 The model is `--model` (`provider/id`, a bare id or part of one, with an optional `:thinking-level`), else the resumed
 session's, else `$LARP_HOME/settings.json`, else pi's default for the first provider with a key. `models.tiers` in `settings.json`
 names the models the routing hooks choose between (`{"small": "…", "mid": "…", "frontier": "…"}`, each a `--model`
-reference); `larp --list-tiers` shows them with context window and prices, and `--model tier:mid` starts on one. Using the engine from
+reference); `larp --list-tiers` shows them with context window and prices, and `--model tier:mid` starts on one. The
+`escalate` hook moves a session from the small or mid tier to the frontier tier when a check of its work finds a problem
+(`docs/routing.md`). Using the engine from
 Go takes a provider and a prompt:
 
 ```go
