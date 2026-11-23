@@ -44,3 +44,35 @@ func TestPickFallsBackToTheSession(t *testing.T) {
 		t.Errorf("Ref = %+v", r)
 	}
 }
+
+func TestLocate(t *testing.T) {
+	m := func(id string) Model { return Model{Info: contract.ModelInfo{Provider: "p", ID: id}} }
+	full := Set{Small: m("s"), Mid: m("m"), Frontier: m("f")}
+	for _, c := range []struct {
+		name string
+		set  Set
+		cur  string
+		want Tier
+		ok   bool
+	}{
+		{"small", full, "s", Small, true},
+		{"mid", full, "m", Mid, true},
+		{"frontier", full, "f", Frontier, true},
+		{"outside the tiers", full, "x", "", false},
+		{"no lower tier: the session's model is mid", Set{Frontier: m("f")}, "x", Mid, true},
+		{"no lower tier, on the frontier", Set{Frontier: m("f")}, "f", Frontier, true},
+		{"no tiers", Set{}, "x", Mid, true},
+		{"only small set, another model", Set{Small: m("s")}, "x", "", false},
+		{"one model on two tiers: the stronger", Set{Mid: m("m"), Frontier: m("m")}, "m", Frontier, true},
+	} {
+		if got, ok := c.set.Locate(m(c.cur)); got != c.want || ok != c.ok {
+			t.Errorf("%s: Locate = %q, %v; want %q, %v", c.name, got, ok, c.want, c.ok)
+		}
+	}
+	if !m("a").Same(Model{Info: contract.ModelInfo{Provider: "p", ID: "a"}, Thinking: contract.ThinkingHigh}) || m("a").Same(m("b")) {
+		t.Error("Same")
+	}
+	if Small.Rank() != 0 || Frontier.Rank() != 2 || Tier("x").Rank() != -1 {
+		t.Error("Rank")
+	}
+}

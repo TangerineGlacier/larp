@@ -82,3 +82,37 @@ func (s Set) Missing() []Tier {
 	}
 	return out
 }
+
+// Locate returns the tier the session's model cur is on: a set tier whose model it is (the
+// strongest, when several tiers name it); or mid, when neither small nor mid is set and cur is not
+// the frontier tier's model, since an unset tier is the session's model (D-090). Any other model
+// is on no tier (ok false): the user picked it outside the tiers, and the routing hooks leave it
+// alone.
+func (s Set) Locate(cur Model) (t Tier, ok bool) {
+	for i := len(Tiers) - 1; i >= 0; i-- {
+		if m, set := s[Tiers[i]]; set && m.Same(cur) {
+			return Tiers[i], true
+		}
+	}
+	_, small := s[Small]
+	_, mid := s[Mid]
+	if !small && !mid {
+		return Mid, true
+	}
+	return "", false
+}
+
+// Same reports whether m and o are the same model (provider and ID; the thinking level aside).
+func (m Model) Same(o Model) bool {
+	return m.Info.Provider == o.Info.Provider && m.Info.ID == o.Info.ID
+}
+
+// Rank orders the tiers: small 0, mid 1, frontier 2; -1 for an unknown tier.
+func (t Tier) Rank() int {
+	for i, x := range Tiers {
+		if x == t {
+			return i
+		}
+	}
+	return -1
+}

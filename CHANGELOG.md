@@ -5,6 +5,12 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **Request router** (Sprint 17, CORE-107; D-092): the `route` decision hook picks the tier, and the tier's thinking
+  level, for each request. On a user message (and a retry after a failure) it asks how hard the step is (`difficulty`,
+  five levels; `thresholds.frontier` and `thresholds.mid`); a continuation stays on the run's model, and within a run it
+  only moves up, to keep the prompt cache. A session on the frontier tier (after an escalation) is never routed down; a
+  model picked outside the tiers is never routed. Routes are recorded as `model_change`. Shadow by default. See
+  `docs/routing.md`.
 - **Verify-then-escalate** (Sprint 17, CORE-106; D-091): the `escalate` decision hook checks each turn that did work, and
   the end of a run that did, with three questions (`ignored_failure`, `unrequested_changes`, `false_success`). A flag at
   or above its threshold switches the session from the small or mid tier to the frontier tier, sticky, with a note and

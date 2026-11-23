@@ -374,7 +374,7 @@ func TestDecisionLayerWiring(t *testing.T) {
 
 	// A hook that is on but has no implementation yet is reported and changes nothing.
 	home = t.TempDir()
-	if err := os.WriteFile(filepath.Join(home, "hooks.json"), []byte(`{"hooks":{"route":{"mode":"shadow","tiers":["local"]}}}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "hooks.json"), []byte(`{"hooks":{"tools":{"mode":"shadow","tiers":["local"]}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(home, "settings.json"), []byte(`{"decide":{"backends":{"local":{"type":"chat","provider":"ollama","model":"x"}}}}`), 0o600); err != nil {

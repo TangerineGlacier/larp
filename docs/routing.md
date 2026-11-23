@@ -45,8 +45,8 @@ recorded as a `model_change` in the session, plus a decision record (`larp decis
 The switch is sticky: on the frontier model the hook asks nothing more, and it never switches back. `/model` (or
 `--model`) is how you change back. The hook escalates only from the `small` or `mid` tier's model, or, when you set
 neither, from whatever the session runs. A model you picked outside the tiers you set is left alone, and with no
-`frontier` tier there is nothing to escalate to. The session's thinking level carries over to the frontier model; the
-tier's own `:level` is applied by the request router (CORE-107).
+`frontier` tier there is nothing to escalate to. The switch keeps the session's thinking level; with the `route` hook
+on, the frontier tier's own `:level` applies from the next request.
 
 A classifier that is down or times out never escalates. The questions read tool output, which a prompt injection could
 control. At worst that causes or prevents an escalation: it changes the model and the cost, never what a tool call is
@@ -69,3 +69,32 @@ allowed to do.
 
 `thresholds` sets a question's trigger (lower is stricter), and `questions.<id>.enabled: false` stops asking it.
 `floors` and per-question `floors` send unsure answers to the next backend, as for the permission hook.
+
+## Routing each request
+
+The `route` hook (CORE-107) picks a tier for each request to the model, as pi's virtual models do. The session's model
+stays what it is; a routed request goes to another tier's model for that request only, and the session records each
+change of model as a `model_change` (and the return, on the next request that is not routed). Why the request is being
+made decides what the router does:
+
+| Reason | When | What the router does |
+|---|---|---|
+| `user` | the first request after a message you wrote (a prompt, steering or a follow-up) | asks how hard the step is and picks a tier |
+| `continuation` | after tool results, or a note an extension added | stays on the model the run is on, without asking |
+| `retry` | after a request in the same run that failed (larp retries a context overflow after compacting) | asks again: compaction rewrote the context, so there is no cache to keep |
+| `direct` | the session is on a model you picked outside the tiers you set | nothing: it is never routed |
+
+The question is `difficulty`, a score on five levels: trivial, simple, moderate, hard, very hard. Scaled to 0–1, at or
+above `thresholds.frontier` (default 0.75: hard and very hard) a step goes to the frontier tier, at or above
+`thresholds.mid` (default 0.25: simple and moderate) to the mid tier, and below that (trivial) to the small tier. The
+tier's `:level` sets the request's thinking level; a tier without one keeps the session's.
+
+Switching models throws away the prompt cache, so the router keeps it where it can. A continuation never switches, and
+within a run the router only moves up: a steering message about an easier step keeps the run's tier. A new run starts
+afresh. A session on the frontier tier, where the escalate hook leaves it, is never routed down; the router only applies
+the frontier tier's thinking level there. A classifier that is down, or an answer it cannot use, leaves the request where
+it was going.
+
+```json
+{"hooks": {"route": {"mode": "on", "tiers": ["local"], "thresholds": {"frontier": 0.6}}}}
+```

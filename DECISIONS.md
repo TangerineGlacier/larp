@@ -1153,12 +1153,44 @@ the classifier may see.
   400 bytes and the last 1500 bytes of output) and the assistant's latest text. It holds tool output, unlike the
   permission hook's state (D-082): the questions are about it. An injection can at worst cause or prevent an
   escalation, which changes cost, not what is allowed. A classifier that fails never escalates.
-- The switch keeps the session's thinking level; `TurnDecision` has no thinking field, and the frontier tier's `:level`
-  is applied by the request router (CORE-107) through `RequestState.Thinking`.
+- The switch keeps the session's thinking level; `TurnDecision` has no thinking field. With the route hook on, the
+  frontier tier's `:level` applies from the next request (`RequestState.Thinking`, D-092).
 
 **Tradeoffs.** Checking every working turn costs one classifier call per such turn; a check only at the end of a run
 would be cheaper but would let a wrong path run for many turns. The questions are judged by small decision models whose
 accuracy on them is unmeasured until the routing eval (CORE-108); the hook stays in shadow by default until then.
+
+### D-092 The request router: route reasons, a difficulty score, and keeping the cache (2026-11-23)
+
+**Context.** PLAN D1's second step (CORE-107) picks a tier and thinking level per request in `PrepareRequest`, modelled
+on pi's virtual models (`virtual-models.ts`). Switching models costs the prompt cache, and the router must not undo an
+escalation (D-091).
+
+**Decision.**
+- The session's model is the selection; a route applies to one request (`RequestState.Route`) and the agent records it
+  as `model_change` (D-065). The router remembers the run it is in: which tier its requests went to, and whether a
+  request is still pending.
+- Route reasons are pi's names. `user`: the last message is a user message with origin prompt, steer or follow-up.
+  `continuation`: anything else. `retry`: a request in the same run whose previous request never reached `FinishTurn`;
+  the provider view drops failed messages, so the hook tracks it itself (the agent's only retry today is the context
+  overflow). `direct` is larp's: pi uses it for requests outside the loop, which never reach `PrepareRequest`; here it is
+  a session on a model the user picked outside the tiers that are set (`route.Set.Locate`, shared with the escalate hook).
+- `user` and `retry` requests ask one Score question (`difficulty`, five levels). The score divided by the last level is
+  compared with `thresholds.frontier` (0.75) and `thresholds.mid` (0.25). The tier's `:level`, when set, is the request's
+  thinking level. A `retry` may go anywhere: compaction has already rewritten the cached prefix.
+- Cache: a `continuation` goes where the run's previous routed request went, without asking. Within a run a `user`
+  request only moves up a tier. A new run starts afresh.
+- Escalation wins: a session on the frontier tier is never routed (only the tier's thinking level is applied), and the
+  escalate hook judges the turn by the model that actually answered, so a step the router sent to small can still
+  escalate.
+- Decision records (action `route:<tier>` or `stay`, the reason, difficulty and level) are written only when the
+  classifier is asked; continuations and direct requests write none, to keep the log to decisions. A failed or unusable
+  answer is recorded as `stay` and the request goes where it was going.
+
+**Tradeoffs.** One classifier call per user message, before the first token. The router never moves down within a run,
+so a hard first step keeps a long run on the frontier model; a new prompt starts a new run and may move down. The
+difficulty question sees the assistant's previous reply, which an injection could shape, at worst moving a request to
+another tier.
 
 ## Dependencies
 

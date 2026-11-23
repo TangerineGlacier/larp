@@ -83,7 +83,8 @@ session's, else `$LARP_HOME/settings.json`, else pi's default for the first prov
 names the models the routing hooks choose between (`{"small": "…", "mid": "…", "frontier": "…"}`, each a `--model`
 reference); `larp --list-tiers` shows them with context window and prices, and `--model tier:mid` starts on one. The
 `escalate` hook moves a session from the small or mid tier to the frontier tier when a check of its work finds a problem
-(`docs/routing.md`). Using the engine from
+and the `route` hook picks a tier for each
+request by how hard the step looks (`docs/routing.md`). Using the engine from
 Go takes a provider and a prompt:
 
 ```go

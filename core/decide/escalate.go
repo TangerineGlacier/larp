@@ -126,32 +126,14 @@ func (e *escalator) finishTurn(ctx context.Context, o *contract.TurnOutcome) (co
 }
 
 // target returns the model to escalate to: the frontier tier, when it is set and the session is
-// on a lower tier. The session is on a lower tier when its model is the small or mid tier's, or,
-// when settings.json sets neither, whatever it is (an unset tier is the session's model, D-090).
-// A model the user picked outside the tiers that are set is left alone, and with no frontier
-// tier there is nothing to escalate to.
+// on the small or mid tier (route.Set.Locate). A model the user picked outside the set tiers is
+// left alone, and with no frontier tier there is nothing to escalate to.
 func (e *escalator) target(cur route.Model) (route.Model, bool) {
-	frontier, set := e.d.Tiers.Pick(route.Frontier, cur)
-	if !set || sameModel(frontier, cur) {
-		return route.Model{}, false
-	}
-	lower := false
-	for _, t := range []route.Tier{route.Small, route.Mid} {
-		if m, ok := e.d.Tiers[t]; ok {
-			lower = true
-			if sameModel(m, cur) {
-				return frontier, true
-			}
-		}
-	}
-	if lower {
+	frontier, set := e.d.Tiers[route.Frontier]
+	if t, on := e.d.Tiers.Locate(cur); !set || !on || t == route.Frontier {
 		return route.Model{}, false
 	}
 	return frontier, true
-}
-
-func sameModel(a, b route.Model) bool {
-	return a.Info.Provider == b.Info.Provider && a.Info.ID == b.Info.ID
 }
 
 // questions are the enabled questions, by ID.
