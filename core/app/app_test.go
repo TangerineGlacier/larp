@@ -396,3 +396,17 @@ func TestModelFlagNamesATier(t *testing.T) {
 		t.Errorf("unset tier: %v", err)
 	}
 }
+
+// TestMaxOutputTokens: Config.MaxOutputTokens (larp --max-output-tokens) is sent with every request.
+func TestMaxOutputTokens(t *testing.T) {
+	p := larptest.NewMockProvider(larptest.Turn().Text("hi").Build())
+	rt := open(t, Config{Provider: p, NoSession: true, MaxOutputTokens: 2048})
+	r, err := rt.Agent().PromptText(context.Background(), "go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Wait()
+	if reqs := p.Requests(); len(reqs) != 1 || reqs[0].MaxOutputTokens != 2048 {
+		t.Errorf("requests %+v", reqs)
+	}
+}

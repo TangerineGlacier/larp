@@ -1,0 +1,12 @@
+{
+  "prompt": "Find in search.go misses some elements that are in the slice. Fix it so `go test ./...` passes.",
+  "check": [
+    "go",
+    "test",
+    "./..."
+  ],
+  "protect": [
+    "search_test.go"
+  ],
+  "difficulty": "easy"
+}

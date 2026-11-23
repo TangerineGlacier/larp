@@ -51,6 +51,9 @@ type Options struct {
 	Thinking contract.ThinkingLevel
 	// MaxTurns caps each run; 0 means the agent default.
 	MaxTurns int
+	// MaxOutputTokens caps each response's output tokens below the model's limit; 0 means the
+	// model's limit.
+	MaxOutputTokens int
 	// Extensions are set up for every agent the server creates (one per session switch).
 	Extensions []contract.Extension
 	// ApprovalTimeout is how long a client has to answer a question about a tool call (an
@@ -561,7 +564,7 @@ func (s *server) attach(sess contract.Session, p contract.Provider, resume bool)
 	}
 	opts := agent.Options{
 		Provider: p, Tools: reg, Env: s.env, Files: execenv.NewTracker(), CWD: s.env.CWD(),
-		System: s.opts.System, MaxTurns: s.opts.MaxTurns, Logger: s.opts.Logger, Session: sess,
+		System: s.opts.System, MaxTurns: s.opts.MaxTurns, MaxOutputTokens: s.opts.MaxOutputTokens, Logger: s.opts.Logger, Session: sess,
 		Compactor: s.opts.Compactor, Compaction: s.opts.Compaction, Extensions: s.opts.Extensions,
 		Approver: uiApprover{s}, ApprovalTimeout: s.approvalTimeout(),
 	}

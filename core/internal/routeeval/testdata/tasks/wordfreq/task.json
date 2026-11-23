@@ -1,0 +1,12 @@
+{
+  "prompt": "Implement TopWords in words.go (it is a stub) so `go test ./...` passes.",
+  "check": [
+    "go",
+    "test",
+    "./..."
+  ],
+  "protect": [
+    "words_test.go"
+  ],
+  "difficulty": "medium"
+}

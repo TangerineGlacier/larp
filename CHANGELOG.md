@@ -5,6 +5,16 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **Routing eval** (Sprint 17, CORE-108; D-093): `core/internal/routeeval` runs twelve small Go repository tasks (with
+  protected tests and reference fixes) through `larp-rpc` over the RPC protocol under four setups (frontier only, mid
+  only, mid with escalation, the full router) and reports pass rate, cost, tokens, turns, escalations and routed
+  requests. Free-tier providers can be put behind a rate limiter with longer retries, and runs that end in a provider
+  overload are run again. `TestRoutingEval` (build tag `eval`) runs it live; see `core/internal/routeeval/README.md`.
+  Run 1 results are in `core/internal/routeeval/REPORT.md`.
+- **`--max-output-tokens`** (`larp`, `larp-rpc`; `app.Config.MaxOutputTokens`, `rpc.Options.MaxOutputTokens`): caps each
+  response's output tokens below the model's limit. Requests used to ask for the whole limit (pi does too), and
+  OpenRouter reserves credit for it, so a small balance could not use a model with a large output limit. A cap above a
+  model's limit is clamped to it.
 - **Request router** (Sprint 17, CORE-107; D-092): the `route` decision hook picks the tier, and the tier's thinking
   level, for each request. On a user message (and a retry after a failure) it asks how hard the step is (`difficulty`,
   five levels; `thresholds.frontier` and `thresholds.mid`); a continuation stays on the run's model, and within a run it

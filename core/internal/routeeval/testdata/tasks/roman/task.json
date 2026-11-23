@@ -1,0 +1,12 @@
+{
+  "prompt": "Implement ToRoman in roman.go (it is a stub) so `go test ./...` passes.",
+  "check": [
+    "go",
+    "test",
+    "./..."
+  ],
+  "protect": [
+    "roman_test.go"
+  ],
+  "difficulty": "medium"
+}

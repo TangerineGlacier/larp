@@ -1192,6 +1192,45 @@ so a hard first step keeps a long run on the frontier model; a new prompt starts
 difficulty question sees the assistant's previous reply, which an injection could shape, at worst moving a request to
 another tier.
 
+### D-093 The routing eval: a task set with protected tests, run over RPC in process (2026-11-24)
+
+**Context.** CORE-108 compares routed runs with single-model runs. The first run was on what is available for testing: a
+local model (Bonsai 27B, 1-bit, on llama.cpp) and OpenRouter with $1 of credit. Gemma 4 31B on Google's free tier (30
+requests and 16K tokens a minute) was tried as the mid tier first and dropped: on 2026-11-23 it answered most requests
+with "overloaded" (HTTP 503), and one easy task took over 20 minutes without passing. OpenRouter's free variants allow
+50 requests a day below $10 of credit bought, too few for the eval, so the mid tier is the paid
+`nvidia/nemotron-3.5-lightning` ($0.07 per million input tokens, $0.20 output), which fixed the same task in 8 seconds
+for $0.001.
+
+**Decision.**
+- `core/internal/routeeval` holds the task set and the harness. A task is a small Go module with a bug or a stub, its
+  tests and `task.json`; the tests are restored before the check, so editing them cannot pass a task, and a reference
+  fix kept outside the task proves each one fails as given and passes when fixed (`TestTaskSet`, in CI). Twelve tasks:
+  four easy, five medium, three hard.
+- The harness talks the RPC protocol to `larp-rpc`'s own command, run in process (`ServeFunc`), so each run is exactly
+  what `larp-rpc` does with that `settings.json` and `hooks.json`. In process is what lets the eval put a rate limiter in
+  front of a free-tier provider when one is used: provider names are registered once, so the limited one is registered
+  under its own name (`LARP_ROUTE_EVAL_LIMITS`, e.g. `eval-google`) and the tiers name it.
+- Free tiers fail for reasons that say nothing about the model. The limited provider retries a response that failed
+  before any content (4 times, from 15 s; the engine's own two short retries do not outlast an overload), and a run that
+  still ends in an overload, rate limit or network error is run again from the start (3 times, 2 minutes apart). Every
+  attempt's cost counts, and the report shows the attempts.
+- Runs use `--permission-mode off` in throwaway workspaces; hard deny rules still apply. A spend cap (default $0.75)
+  stops starting runs, each run is capped at 20 turns, and each response at 16,384 output tokens. The output cap is the
+  new `--max-output-tokens`: requests asked for the model's whole output limit (as pi's do), and OpenRouter reserves
+  credit for it, so with $1 of credit GLM-5.3 (about 940K tokens of output limit) failed every request. It is a flag,
+  not a default, to keep pi's behaviour; bifrostx clamps a cap above a model's limit, since a routed request may go to a
+  model with a lower one.
+- The frontier model for the first run is `z-ai/glm-5.3`: the cheapest flagship of DeepSeek V4, Kimi and GLM on
+  OpenRouter on 2026-11-23 ($0.07 per million input tokens, $1.40 output, $0.069 cached). The flash variants are cheaper,
+  but a flash model as the frontier tier would not test escalation.
+
+**Tradeoffs.** Twelve small Go tasks measure whether routing works end to end, not how good it is on real work; the
+results are a smoke test until the task set grows and CORE-097's recorded sessions exist. Run 1 (`REPORT.md`) found the
+frontier model cheaper per task than the mid one (fewer turns at the same input price) and the escalate questions blind
+to the mid model's actual failure, running out of turns; both are inputs for the next routing work, not changes here. A free-tier mid model makes
+runs slow and its overloads add noise, which the reruns hide from the pass rate but not from the duration.
+
 ## Dependencies
 
 | Module | Used in | Justification |

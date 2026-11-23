@@ -1,0 +1,12 @@
+{
+  "prompt": "Implement Total in total.go (it is a stub) so `go test ./...` passes.",
+  "check": [
+    "go",
+    "test",
+    "./..."
+  ],
+  "protect": [
+    "total_test.go"
+  ],
+  "difficulty": "medium"
+}

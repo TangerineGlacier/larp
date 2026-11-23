@@ -77,7 +77,7 @@ type flags struct {
 	showPolicy, listTiers    bool
 	approveTTY               bool
 	permissionMode           string
-	maxTurns                 int
+	maxTurns, maxOutput      int
 }
 
 // exitError is a failed run: its message has been written already, and the process exits with code.
@@ -120,6 +120,7 @@ func newRootCmd(stdin io.Reader, piped bool, stdout, stderr io.Writer, code *int
 	fl.BoolVar(&f.noSession, "no-session", false, "do not save the session")
 	fl.StringVar(&f.home, "home", "", "L.A.R.P. home for sessions and settings (default $LARP_HOME or ~/.larp)")
 	fl.IntVar(&f.maxTurns, "max-turns", 0, "maximum turns per message (0 = default)")
+	fl.IntVar(&f.maxOutput, "max-output-tokens", 0, "cap each response's output tokens below the model's limit (0 = the model's limit); providers such as OpenRouter reserve credit for the whole limit")
 	fl.StringVar(&f.compactor, "compactor", "digest", `context compaction: "digest" or "summary"`)
 	fl.StringVar(&f.mock, "mock", "", "replay a MockProvider script instead of a real model (testing)")
 	fl.BoolVar(&f.approveTTY, "approve-tty", false, "with -p, ask on the controlling terminal before a tool call that needs approval (without it, such calls are refused)")
@@ -237,7 +238,7 @@ func run(ctx context.Context, f flags, args []string, stdin io.Reader, piped boo
 	}
 	cfg := app.Config{
 		Home: f.home, CWD: f.cwd, Model: f.model, Thinking: contract.ThinkingLevel(f.thinking), Mock: f.mock,
-		Continue: f.cont, Resume: f.resume, NoSession: f.noSession, MaxTurns: f.maxTurns, Compactor: f.compactor,
+		Continue: f.cont, Resume: f.resume, NoSession: f.noSession, MaxTurns: f.maxTurns, MaxOutputTokens: f.maxOutput, Compactor: f.compactor,
 		Logger: logger, Interactive: !f.print, PermissionMode: f.permissionMode,
 	}
 	if f.approveTTY {
