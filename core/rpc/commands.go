@@ -214,6 +214,7 @@ func (s *server) stats() contract.SessionStats {
 	}
 	st.Tokens.Input, st.Tokens.Output, st.Tokens.CacheRead, st.Tokens.CacheWrite = total.InputTokens, total.OutputTokens, total.CacheReadTokens, total.CacheWriteTokens
 	st.Tokens.Total = total.InputTokens + total.OutputTokens + total.CacheReadTokens + total.CacheWriteTokens
+	st.Cache = total.CacheStats()
 	if u := s.current().ContextUsage(); u.ContextWindow > 0 {
 		st.ContextUsage = &u
 	}

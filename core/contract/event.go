@@ -258,6 +258,11 @@ type UsageReport struct {
 	Turn       int   `json:"turn"`
 	Usage      Usage `json:"usage"`
 	Cumulative Usage `json:"cumulative"`
+	// Cache is the cache statistics of Usage, and CumulativeCache those of Cumulative: how much
+	// of the prompt came from the provider's prompt cache. A larp extra (CORE-114), absent when
+	// the usage has no prompt tokens.
+	Cache           *CacheStats `json:"cache,omitempty"`
+	CumulativeCache *CacheStats `json:"cumulativeCache,omitempty"`
 	// Purpose is empty for conversation turns and "compaction" for summary calls.
 	Purpose string `json:"purpose,omitempty"`
 }
@@ -316,7 +321,10 @@ type AgentEnd struct {
 	Reason EndReason `json:"reason"`
 	Turns  int       `json:"turns"`
 	// Usage is the run's cumulative usage.
-	Usage        Usage             `json:"usage"`
+	Usage Usage `json:"usage"`
+	// Cache is the cache statistics of Usage; a larp extra (CORE-114), absent when the run sent
+	// no prompt tokens.
+	Cache        *CacheStats       `json:"cache,omitempty"`
 	FinalMessage *AssistantMessage `json:"finalMessage,omitempty"`
 }
 

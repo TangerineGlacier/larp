@@ -53,7 +53,7 @@ func (a *Agent) runLoop(ctx context.Context, r *Run, input []*contract.UserMessa
 		a.mu.Unlock()
 		a.flushBash(r) // user bash commands run during the run join the conversation after it
 		r.emits.Wait() // in-flight QueueUpdate emits land before agent_end
-		a.emit(r, &contract.AgentEnd{Reason: reason, Turns: st.turns, Usage: st.usage, FinalMessage: st.final})
+		a.emit(r, &contract.AgentEnd{Reason: reason, Turns: st.turns, Usage: st.usage, Cache: st.usage.CacheStats(), FinalMessage: st.final})
 		a.mu.Lock()
 		a.run = nil
 		a.mu.Unlock()
@@ -208,7 +208,8 @@ func (a *Agent) turn(ctx context.Context, st *runState, provider contract.Provid
 		a.mu.Lock()
 		a.usage = a.usage.Add(*msg.Usage)
 		a.mu.Unlock()
-		a.emit(r, &contract.UsageReport{Turn: st.turns, Usage: *msg.Usage, Cumulative: st.usage.Add(contract.Usage{})})
+		cum := st.usage.Add(contract.Usage{})
+		a.emit(r, &contract.UsageReport{Turn: st.turns, Usage: *msg.Usage, Cumulative: cum, Cache: msg.Usage.CacheStats(), CumulativeCache: cum.CacheStats()})
 	}
 	if res.lateNotice != "" {
 		a.emit(r, &contract.ErrorEvent{Message: res.lateNotice, Source: contract.SourceProvider, Code: "late_close"})

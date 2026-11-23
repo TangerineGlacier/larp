@@ -610,3 +610,23 @@ func TestShortTokens(t *testing.T) {
 		}
 	}
 }
+
+// CORE-114: --mode json ends each run with agent_end carrying the run's cache statistics.
+func TestPrintJSONReportsCacheStats(t *testing.T) {
+	s := script(t, `{"turns":[
+		{"text":"one","toolCalls":[{"name":"ls","args":{}}],"usage":{"input":100,"output":5,"cacheWrite":900}},
+		{"text":"two","usage":{"input":100,"output":5,"cacheRead":900}}]}`)
+	r := larp(t, t.TempDir(), "", "-p", "--mode", "json", "--mock", s, "-C", t.TempDir(), "go")
+	if r.err != nil || r.code != 0 {
+		t.Fatalf("%+v", r)
+	}
+	lines := strings.Split(strings.TrimSpace(r.out), "\n")
+	var end contract.AgentEnd
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &end); err != nil || end.Reason != contract.EndCompleted {
+		t.Fatalf("last line %q: %v", lines[len(lines)-1], err)
+	}
+	want := contract.CacheStats{PromptTokens: 2000, ReadTokens: 900, WriteTokens: 900, HitRatio: 0.45}
+	if end.Cache == nil || *end.Cache != want {
+		t.Errorf("agent_end cache %+v, want %+v", end.Cache, want)
+	}
+}

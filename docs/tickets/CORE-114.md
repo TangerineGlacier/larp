@@ -8,9 +8,18 @@ Port pi's `cache-stats.ts`: make cache hits visible and measurable.
 
 ## Acceptance criteria
 
-- [ ] Per-turn and per-session cache read/write tokens and hit ratio in `usage` events and RPC `get_session_stats`
-- [ ] `larp -p --mode json` reports them at the end
-- [ ] Tests on scripted usage
+- [x] Per-turn and per-session cache read/write tokens and hit ratio in `usage` events and RPC `get_session_stats`
+- [x] `larp -p --mode json` reports them at the end
+- [x] Tests on scripted usage
+
+## Design notes (as built)
+
+- **As built (D-095):** `contract.CacheStats` and `Usage.CacheStats()`; `cache` and `cumulativeCache` on `usage` events,
+  `cache` on `agent_end` and on `SessionStats`. All optional (nil without prompt tokens). Tests:
+  `TestUsageCacheStats`, `TestUsageEventsCarryCacheStats`, `TestNoUsageNoCacheStats`, `TestSessionStatsCache`,
+  `TestPrintJSONReportsCacheStats`. pi's miss detection (`computeCacheWaste`: tokens that should have been read but were
+  re-billed, with their cost) is not ported: the ticket asks for hit ratios, and CORE-112 can derive misses from the
+  per-turn numbers when it needs them.
 
 ## Details
 

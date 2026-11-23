@@ -597,3 +597,28 @@ func TestSetPermissionMode(t *testing.T) {
 	}
 	fail(t, c2, map[string]any{"type": "set_permission_mode", "permissionMode": "off"}, contract.RPCErrUnsupported)
 }
+
+// CORE-114: get_session_stats reports the hit ratio over the whole session.
+func TestSessionStatsCache(t *testing.T) {
+	i64 := func(n int64) *int64 { return &n }
+	p := larptest.NewMockProvider(
+		larptest.Turn().Text("first").UsagePatch(contract.UsagePatch{InputTokens: i64(100), OutputTokens: i64(5), CacheWriteTokens: i64(900)}).Build(),
+		larptest.Turn().Text("second").UsagePatch(contract.UsagePatch{InputTokens: i64(100), OutputTokens: i64(5), CacheReadTokens: i64(900)}).Build(),
+	)
+	c := startServer(t, Options{Provider: p, Store: session.NewJSONL(t.TempDir(), session.Options{})})
+	c.next()
+	for _, m := range []string{"one", "two"} {
+		c.response(c.send(map[string]any{"type": "prompt", "message": m}))
+		c.until(contract.EventAgentEnd)
+	}
+	st := call[contract.SessionStats](t, c, map[string]any{"type": "get_session_stats"})
+	want := contract.CacheStats{PromptTokens: 2000, ReadTokens: 900, WriteTokens: 900, HitRatio: 0.45}
+	if st.Cache == nil || *st.Cache != want {
+		t.Errorf("cache %+v, want %+v", st.Cache, want)
+	}
+	// A session without usage has none.
+	c.response(c.send(map[string]any{"type": "new_session"}))
+	if st := call[contract.SessionStats](t, c, map[string]any{"type": "get_session_stats"}); st.Cache != nil {
+		t.Errorf("empty session cache %+v", st.Cache)
+	}
+}

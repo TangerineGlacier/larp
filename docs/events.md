@@ -449,6 +449,8 @@ Go type: `contract.UsageReport`
 | `turn` | Turn the usage belongs to |
 | `usage` | This provider call |
 | `cumulative` | Run total so far |
+| `cache` | A larp extra (CORE-114): how much of this call's prompt came from the provider's prompt cache, a `CacheStats`: `promptTokens` (input + cacheRead + cacheWrite), `readTokens`, `writeTokens` and `hitRatio` (readTokens / promptTokens). Absent when the call had no prompt tokens |
+| `cumulativeCache` | The same for `cumulative`; its ratio is over the run's total tokens, not a mean of ratios |
 | `purpose` | Empty for turns, `"compaction"` for summary calls |
 
 ```json
@@ -861,6 +863,7 @@ Go type: `contract.AgentEnd`
 | `reason` | `completed`, `max_turns`, `hook` (a `FinishTurn` hook ended the run), `aborted`, or `error` |
 | `turns` | Turns that ran |
 | `usage` | Cumulative usage of the run |
+| `cache` | The run's `CacheStats` (see `usage`), a larp extra; absent when the run sent no prompt tokens. `larp -p --mode json` ends each run with it |
 | `finalMessage` | Last assistant message, if any |
 
 ```json

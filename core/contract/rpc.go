@@ -355,7 +355,10 @@ type SessionStats struct {
 		CacheWrite int64 `json:"cacheWrite"`
 		Total      int64 `json:"total"`
 	} `json:"tokens"`
-	Cost         float64       `json:"cost"`
+	Cost float64 `json:"cost"`
+	// Cache is the cache statistics of Tokens over the whole session; a larp extra (CORE-114),
+	// absent when no prompt tokens were billed.
+	Cache        *CacheStats   `json:"cache,omitempty"`
 	ContextUsage *ContextUsage `json:"contextUsage,omitempty"`
 }
 

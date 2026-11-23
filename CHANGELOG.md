@@ -5,6 +5,11 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **Cache stats** (Sprint 18, CORE-114; D-095): `usage` events carry `cache` (this call) and `cumulativeCache` (the run
+  so far), `agent_end` carries the run's `cache`, and `get_session_stats` the session's: prompt, read and write tokens
+  and the hit ratio. `larp -p --mode json` ends each run with the `agent_end` line. Absent when no prompt tokens were
+  reported, so recorded streams still round-trip.
+
 - **Prompt-cache breakpoints** (Sprint 18, CORE-113; D-094): `larp` and `larp-rpc` now mark the stable prefix of every
   request (the system prompt, the tools and the newest message) for providers that cache prompts. The hook is
   `core/cache`, the former `cachebreak` example, moved. `promptCache` in `settings.json` turns it off, sets the TTL

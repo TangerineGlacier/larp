@@ -1282,3 +1282,22 @@ newest-message breakpoint is the one that moves every turn. The setting is the w
 "breakpoint here": which messages are stable enough to cache is for eviction (CORE-110) to respect, not for this hook to
 decide.
 
+### D-095 Cache statistics are derived from usage and optional on events (CORE-114, 2026-11-24)
+
+**Context.** CORE-112 compares runs by context size and cache hit ratio, and eviction (CORE-110) can only be judged by
+what it does to the cache. Usage already carries `cacheRead` and `cacheWrite`; nothing turned them into a ratio.
+
+**Decision.**
+- `contract.CacheStats` (`promptTokens`, `readTokens`, `writeTokens`, `hitRatio`) is computed by `Usage.CacheStats()`.
+  The prompt is input + cache read + cache write, because providers report the three apart (`InputTokens` excludes the
+  cached ones), as in pi's `cache-stats.ts`. The ratio of a total is over the total tokens, not a mean of ratios.
+- It is on the `usage` event (`cache`, `cumulativeCache`), on `agent_end` (`cache`, the run) and on `SessionStats`
+  (`cache`, the session; compaction's summary calls count, as they do in the totals). All are pointers with `omitempty`,
+  nil when there are no prompt tokens: the recorded fixture streams must round-trip byte for byte (they did not when the
+  fields were plain values), and a missing field is how a consumer tells "no usage reported" from a hit ratio of 0.
+- `larp -p --mode json` needs no extra line: each run already ends with `agent_end`, which now has the numbers.
+
+**Tradeoffs.** A ratio of 0 with no writes is ambiguous: a cold prefix, or a provider that reports no cache activity
+(Ollama, most OpenAI-compatible servers). The statistics say what the provider reported, not whether caching was
+possible. pi's miss detection and its dollar estimate of the waste are not ported (see CORE-114).
+

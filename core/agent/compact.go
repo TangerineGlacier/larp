@@ -246,7 +246,8 @@ func (a *Agent) compact(ctx context.Context, st *runState, reason contract.Compa
 		a.mu.Lock()
 		a.usage = a.usage.Add(*res.Usage)
 		a.mu.Unlock()
-		a.emit(r, &contract.UsageReport{Turn: st.turns, Usage: *res.Usage, Cumulative: st.usage.Add(contract.Usage{}), Purpose: "compaction"})
+		cum := st.usage.Add(contract.Usage{})
+		a.emit(r, &contract.UsageReport{Turn: st.turns, Usage: *res.Usage, Cumulative: cum, Cache: res.Usage.CacheStats(), CumulativeCache: cum.CacheStats(), Purpose: "compaction"})
 	}
 	end := &contract.CompactionEnd{TokensAfter: after}
 	switch {
