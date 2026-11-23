@@ -33,3 +33,38 @@ func (u Usage) CacheStats() *CacheStats {
 	s.HitRatio = float64(s.ReadTokens) / float64(s.PromptTokens)
 	return &s
 }
+
+// CacheMiss is a cache miss on one provider call (CORE-114), pi's CacheMiss in cache-stats.ts: the
+// part of the previous request's prompt that should have been read from the cache and was billed
+// again. Misses at or below 1024 tokens are breakpoint-granularity noise and are not reported.
+type CacheMiss struct {
+	// MissedTokens is the prompt tokens that were in the previous request's prompt but were not
+	// read from the cache.
+	MissedTokens int64 `json:"missedTokens"`
+	// MissedCost is the extra US dollars paid against a full cache hit; 0 when prices are unknown.
+	MissedCost float64 `json:"missedCost"`
+	// IdleMs is the time since the previous request, which last refreshed the cache. A gap longer
+	// than the cache's TTL (five minutes by default) is the likely cause.
+	IdleMs int64 `json:"idleMs"`
+	// ModelChanged is true when the model differs from the previous request's: a model has its own
+	// cache.
+	ModelChanged bool `json:"modelChanged,omitempty"`
+}
+
+// CacheWaste is the total of the cache misses of a run or a session.
+type CacheWaste struct {
+	MissedTokens int64   `json:"missedTokens"`
+	MissedCost   float64 `json:"missedCost"`
+	// MissCount is the number of counted misses.
+	MissCount int `json:"missCount"`
+}
+
+// Add counts one miss.
+func (w *CacheWaste) Add(m *CacheMiss) {
+	if m == nil {
+		return
+	}
+	w.MissedTokens += m.MissedTokens
+	w.MissedCost += m.MissedCost
+	w.MissCount++
+}

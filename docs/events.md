@@ -451,6 +451,7 @@ Go type: `contract.UsageReport`
 | `cumulative` | Run total so far |
 | `cache` | A larp extra (CORE-114): how much of this call's prompt came from the provider's prompt cache, a `CacheStats`: `promptTokens` (input + cacheRead + cacheWrite), `readTokens`, `writeTokens` and `hitRatio` (readTokens / promptTokens). Absent when the call had no prompt tokens |
 | `cumulativeCache` | The same for `cumulative`; its ratio is over the run's total tokens, not a mean of ratios |
+| `cacheMiss` | A larp extra, a `CacheMiss` (pi's `cache-stats.ts`): set when this call billed again more than 1024 tokens of the previous call's prompt that should have been read from the cache. `missedTokens`; `missedCost`, the extra dollars against a full hit (0 when prices are unknown); `idleMs` since the previous call (past the cache's TTL, five minutes by default, that is the likely cause); `modelChanged`. Not set on the first call, after a compaction or eviction, for a provider that has never reported cache activity, or for a miss at or below 1024 tokens (breakpoint noise) |
 | `purpose` | Empty for turns, `"compaction"` for summary calls |
 
 ```json
@@ -864,6 +865,7 @@ Go type: `contract.AgentEnd`
 | `turns` | Turns that ran |
 | `usage` | Cumulative usage of the run |
 | `cache` | The run's `CacheStats` (see `usage`), a larp extra; absent when the run sent no prompt tokens. `larp -p --mode json` ends each run with it |
+| `cacheWaste` | A larp extra, a `CacheWaste` (`missedTokens`, `missedCost`, `missCount`): the run's `cacheMiss` events added up; absent when there were none |
 | `finalMessage` | Last assistant message, if any |
 
 ```json

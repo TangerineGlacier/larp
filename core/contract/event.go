@@ -263,6 +263,9 @@ type UsageReport struct {
 	// the usage has no prompt tokens.
 	Cache           *CacheStats `json:"cache,omitempty"`
 	CumulativeCache *CacheStats `json:"cumulativeCache,omitempty"`
+	// CacheMiss is set when this call re-billed more than 1024 tokens that the previous call's
+	// prompt had cached, with the cost and the likely cause (CORE-114, pi's cache-stats.ts).
+	CacheMiss *CacheMiss `json:"cacheMiss,omitempty"`
 	// Purpose is empty for conversation turns and "compaction" for summary calls.
 	Purpose string `json:"purpose,omitempty"`
 }
@@ -324,7 +327,9 @@ type AgentEnd struct {
 	Usage Usage `json:"usage"`
 	// Cache is the cache statistics of Usage; a larp extra (CORE-114), absent when the run sent
 	// no prompt tokens.
-	Cache        *CacheStats       `json:"cache,omitempty"`
+	Cache *CacheStats `json:"cache,omitempty"`
+	// CacheWaste totals the run's cache misses; absent when the run had none.
+	CacheWaste   *CacheWaste       `json:"cacheWaste,omitempty"`
 	FinalMessage *AssistantMessage `json:"finalMessage,omitempty"`
 }
 

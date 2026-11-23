@@ -26,7 +26,9 @@ fixtures that carry it.
 - **Cache stats** (CORE-114): `CacheStats` (`promptTokens`, `readTokens`, `writeTokens`, `hitRatio`) and
   `Usage.CacheStats()`; optional `cache` and `cumulativeCache` on the `usage` event, optional `cache` on `agent_end`
   and on `SessionStats` (`get_session_stats`). All are larp extras, absent when there are no prompt tokens, so recorded
-  streams from before still round-trip.
+  streams from before still round-trip. Also `CacheMiss` (optional `cacheMiss` on `usage`) and `CacheWaste` (optional
+  `cacheWaste` on `agent_end` and `SessionStats`): pi's cache-miss detection (`cache-stats.ts`) ported to
+  `cache.Detector` and `cache.Waste`.
 
 - **Classifiers** (CORE-089): `Classifier`, `ClassifyRequest`, `ClassifyResult`, `ClassifierStopReason`; the question
   union `Question` (`ChoiceQuestion`, `ScoreQuestion`, `BoolQuestion` with `BoolCriteria`) and answer union `Answer`

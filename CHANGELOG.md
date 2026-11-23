@@ -8,7 +8,10 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 - **Cache stats** (Sprint 18, CORE-114; D-095): `usage` events carry `cache` (this call) and `cumulativeCache` (the run
   so far), `agent_end` carries the run's `cache`, and `get_session_stats` the session's: prompt, read and write tokens
   and the hit ratio. `larp -p --mode json` ends each run with the `agent_end` line. Absent when no prompt tokens were
-  reported, so recorded streams still round-trip.
+  reported, so recorded streams still round-trip. Pi's cache-miss detection is ported too (`cache.Detector`,
+  `cache.Waste`): a `usage` event carries `cacheMiss` when a call billed again more than 1024 tokens the previous call
+  had cached (with the cost, the idle time and whether the model changed), `agent_end` and `get_session_stats` carry
+  `cacheWaste` totals.
 
 - **Prompt-cache breakpoints** (Sprint 18, CORE-113; D-094): `larp` and `larp-rpc` now mark the stable prefix of every
   request (the system prompt, the tools and the newest message) for providers that cache prompts. The hook is

@@ -18,8 +18,12 @@ Port pi's `cache-stats.ts`: make cache hits visible and measurable.
   `cache` on `agent_end` and on `SessionStats`. All optional (nil without prompt tokens). Tests:
   `TestUsageCacheStats`, `TestUsageEventsCarryCacheStats`, `TestNoUsageNoCacheStats`, `TestSessionStatsCache`,
   `TestPrintJSONReportsCacheStats`. pi's miss detection (`computeCacheWaste`: tokens that should have been read but were
-  re-billed, with their cost) is not ported: the ticket asks for hit ratios, and CORE-112 can derive misses from the
-  per-turn numbers when it needs them.
+  re-billed, with their cost) was ported afterwards, at the user's request, so CORE-112 gets the per-turn numbers:
+  `cache.Detector` (pi's `detectMiss` and `scan`), `cache.Waste` over session entries, `cacheMiss` on `usage` events,
+  `cacheWaste` on `agent_end` and `get_session_stats`. Tests: `TestDetectorCountsOnlyRealMisses`,
+  `TestDetectorBoundsAMissByBothPrompts`, `TestDetectorModelChange`, `TestDetectorProvidersThatDoNotReportCaching`,
+  `TestDetectorResetFailuresAndWarming`, `TestWasteOverSessionEntries`, `TestUsageEventsReportCacheMisses`,
+  `TestCompactionResetsCacheMissDetection`, `TestSessionStatsCacheWaste`.
 
 ## Details
 

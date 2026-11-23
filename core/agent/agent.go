@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/TangerineGlacier/larp/core/cache"
 	"github.com/TangerineGlacier/larp/core/compaction"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/event"
@@ -116,6 +117,8 @@ type Agent struct {
 	provider contract.Provider
 	messages contract.Messages
 	usage    contract.Usage
+	// cacheDet finds cache misses across the runs of this agent (CORE-114); a compaction resets it.
+	cacheDet cache.Detector
 	run      *Run
 	system   []contract.Section // the sections the last request declared
 	// baseSystem is the last good System/SystemBuilder output, without extension sections.

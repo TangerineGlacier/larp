@@ -258,6 +258,7 @@ func (a *Agent) compact(ctx context.Context, st *runState, reason contract.Compa
 	}
 	a.emit(r, end)
 	st.compacted = true
+	a.cacheDet.Reset() // the prompt changed on purpose: the next call is new content, not a miss
 	return true
 }
 

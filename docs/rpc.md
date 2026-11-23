@@ -148,7 +148,7 @@ Fields after `pendingMessageCount` are larp extras.
 
 `SessionStats` counts every entry of the session, including history that compaction took out of the context, so the
 totals are what was billed. `cache` (a larp extra, a `CacheStats`) is the cache hit ratio over the whole session: `promptTokens`
-(input + cacheRead + cacheWrite), `readTokens`, `writeTokens` and `hitRatio`; it is absent when no prompt tokens were billed. System messages count as messages, as in pi. `contextUsage` (a `ContextUsage`) is an estimate of the next request:
+(input + cacheRead + cacheWrite), `readTokens`, `writeTokens` and `hitRatio`; it is absent when no prompt tokens were billed. `cacheWaste` (a `CacheWaste`: `missedTokens`, `missedCost`, `missCount`) totals the session's cache misses as pi's `computeCacheWaste` does: prompt tokens that the previous call had cached and the next call was billed for again (above a 1024-token noise floor), and what they cost over a full hit. A compaction, a context edit, a branch summary or a branch starts the comparison over. It is present whenever `cache` is. System messages count as messages, as in pi. `contextUsage` (a `ContextUsage`) is an estimate of the next request:
 
 ```json
 {"sessionFile":"/home/u/.larp/sessions/--repo--/2026-11-12T10-00-00-000Z_ses_01.jsonl","sessionId":"ses_01","userMessages":2,

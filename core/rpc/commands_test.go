@@ -616,9 +616,32 @@ func TestSessionStatsCache(t *testing.T) {
 	if st.Cache == nil || *st.Cache != want {
 		t.Errorf("cache %+v, want %+v", st.Cache, want)
 	}
+	// The second call read 900 of the 1000 the first had cached: a miss of 100, under the noise floor.
+	if st.CacheWaste == nil || st.CacheWaste.MissCount != 0 {
+		t.Errorf("waste %+v", st.CacheWaste)
+	}
 	// A session without usage has none.
 	c.response(c.send(map[string]any{"type": "new_session"}))
 	if st := call[contract.SessionStats](t, c, map[string]any{"type": "get_session_stats"}); st.Cache != nil {
 		t.Errorf("empty session cache %+v", st.Cache)
+	}
+}
+
+// CORE-114: get_session_stats totals the cache misses of the whole session.
+func TestSessionStatsCacheWaste(t *testing.T) {
+	i64 := func(n int64) *int64 { return &n }
+	p := larptest.NewMockProvider(
+		larptest.Turn().Text("first").UsagePatch(contract.UsagePatch{InputTokens: i64(0), OutputTokens: i64(5), CacheWriteTokens: i64(9000)}).Build(),
+		larptest.Turn().Text("second").UsagePatch(contract.UsagePatch{InputTokens: i64(9500), OutputTokens: i64(5)}).Build(),
+	)
+	c := startServer(t, Options{Provider: p, Store: session.NewJSONL(t.TempDir(), session.Options{})})
+	c.next()
+	for _, m := range []string{"one", "two"} {
+		c.response(c.send(map[string]any{"type": "prompt", "message": m}))
+		c.until(contract.EventAgentEnd)
+	}
+	st := call[contract.SessionStats](t, c, map[string]any{"type": "get_session_stats"})
+	if st.CacheWaste == nil || st.CacheWaste.MissCount != 1 || st.CacheWaste.MissedTokens != 9000 {
+		t.Errorf("waste %+v", st.CacheWaste)
 	}
 }

@@ -358,7 +358,10 @@ type SessionStats struct {
 	Cost float64 `json:"cost"`
 	// Cache is the cache statistics of Tokens over the whole session; a larp extra (CORE-114),
 	// absent when no prompt tokens were billed.
-	Cache        *CacheStats   `json:"cache,omitempty"`
+	Cache *CacheStats `json:"cache,omitempty"`
+	// CacheWaste totals the session's cache misses (prompt tokens re-billed that the previous call had
+	// cached, and what they cost); present whenever Cache is. A larp extra (CORE-114).
+	CacheWaste   *CacheWaste   `json:"cacheWaste,omitempty"`
 	ContextUsage *ContextUsage `json:"contextUsage,omitempty"`
 }
 

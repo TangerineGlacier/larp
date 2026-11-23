@@ -69,3 +69,47 @@ func TestNoUsageNoCacheStats(t *testing.T) {
 	}
 	r.Wait()
 }
+
+// CORE-114: a call that re-bills the previous call's prompt reports the miss on its usage event, the
+// run's agent_end totals them, and a compaction in between starts the comparison over.
+func TestUsageEventsReportCacheMisses(t *testing.T) {
+	i64 := func(n int64) *int64 { return &n }
+	usage := func(in, read, write int64) contract.UsagePatch {
+		return contract.UsagePatch{InputTokens: i64(in), OutputTokens: i64(5), CacheReadTokens: i64(read), CacheWriteTokens: i64(write)}
+	}
+	p := larptest.NewMockProvider(
+		larptest.Turn().ToolCall("ls", `{}`).UsagePatch(usage(0, 0, 8000)).Build(),
+		larptest.Turn().ToolCall("ls", `{}`).UsagePatch(usage(0, 8000, 100)).Build(), // a hit
+		larptest.Turn().ToolCall("ls", `{}`).UsagePatch(usage(8100, 0, 0)).Build(),   // the cache is gone
+		larptest.Turn().Text("done").UsagePatch(usage(100, 8000, 0)).Build(),         // and back
+	)
+	a, err := agent.New(agent.Options{Provider: p, CWD: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	r, err := a.PromptText(context.Background(), "go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var misses []*contract.CacheMiss
+	var end *contract.AgentEnd
+	for e := range r.Events() {
+		switch e := e.(type) {
+		case *contract.UsageReport:
+			misses = append(misses, e.CacheMiss)
+		case *contract.AgentEnd:
+			end = e
+		}
+	}
+	r.Wait()
+	if len(misses) != 4 || misses[0] != nil || misses[1] != nil || misses[3] != nil {
+		t.Fatalf("misses %+v", misses)
+	}
+	if m := misses[2]; m == nil || m.MissedTokens != 8100 || m.ModelChanged {
+		t.Errorf("third call %+v", m)
+	}
+	if end == nil || end.CacheWaste == nil || end.CacheWaste.MissCount != 1 || end.CacheWaste.MissedTokens != 8100 {
+		t.Errorf("agent_end waste %+v", end)
+	}
+}

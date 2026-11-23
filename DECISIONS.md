@@ -1297,7 +1297,18 @@ what it does to the cache. Usage already carries `cacheRead` and `cacheWrite`; n
   fields were plain values), and a missing field is how a consumer tells "no usage reported" from a hit ratio of 0.
 - `larp -p --mode json` needs no extra line: each run already ends with `agent_end`, which now has the numbers.
 
-**Tradeoffs.** A ratio of 0 with no writes is ambiguous: a cold prefix, or a provider that reports no cache activity
+- Miss detection is pi's (`cache-stats.ts`), ported to `core/cache` as one stateful `Detector` used twice: live by the
+  agent, for `cacheMiss` on each `usage` event and `cacheWaste` on `agent_end`, and by `cache.Waste` over a session's
+  entries for `get_session_stats`. A miss is the previous prompt's tokens that this call did not read from the cache,
+  above a 1024-token noise floor; model switches count; a provider that has never reported cache activity never
+  misses; a failed call changes nothing. A compaction resets the detector, as in pi, and so does a context edit and a
+  branch (the prompt changed on purpose; larp's additions to pi's list). Whatever later edits the context by
+  design (CORE-110's eviction) must reset it the same way. The cost uses the call's own cost breakdown and the model's
+  cache-read price (the current model's, else the catalog's); with neither it is 0.
+
+**Tradeoffs.** A resumed session starts the live detector empty, so its first call cannot be a miss (the session
+total, which replays the entries, is not affected). Resetting on a context edit means eviction's cost to the cache
+shows in the hit ratio, not in the waste. A ratio of 0 with no writes is ambiguous: a cold prefix, or a provider that reports no cache activity
 (Ollama, most OpenAI-compatible servers). The statistics say what the provider reported, not whether caching was
 possible. pi's miss detection and its dollar estimate of the waste are not ported (see CORE-114).
 

@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/TangerineGlacier/larp/core/agent"
+	"github.com/TangerineGlacier/larp/core/cache"
+	"github.com/TangerineGlacier/larp/core/catalog"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/session"
 	"github.com/TangerineGlacier/larp/core/tool/builtin"
@@ -215,6 +217,10 @@ func (s *server) stats() contract.SessionStats {
 	st.Tokens.Input, st.Tokens.Output, st.Tokens.CacheRead, st.Tokens.CacheWrite = total.InputTokens, total.OutputTokens, total.CacheReadTokens, total.CacheWriteTokens
 	st.Tokens.Total = total.InputTokens + total.OutputTokens + total.CacheReadTokens + total.CacheWriteTokens
 	st.Cache = total.CacheStats()
+	if st.Cache != nil {
+		waste := cache.Waste(sess.Entries(), cache.ReadPrice(s.modelInfo))
+		st.CacheWaste = &waste
+	}
 	if u := s.current().ContextUsage(); u.ContextWindow > 0 {
 		st.ContextUsage = &u
 	}
@@ -409,4 +415,12 @@ func (s *server) abortBash() {
 func (s *server) stopBash() {
 	s.abortBash()
 	s.bashWG.Wait()
+}
+
+// modelInfo finds a model's information for pricing cache misses: the current model's, else the catalog's.
+func (s *server) modelInfo(provider, id string) (contract.ModelInfo, bool) {
+	if info := s.current().Provider().Info(); info.Provider == provider && info.ID == id {
+		return info, true
+	}
+	return catalog.Lookup(provider, id)
 }
