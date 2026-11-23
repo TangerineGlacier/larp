@@ -1100,6 +1100,34 @@ pointed at the permission layer:
 with other arguments. Their settings' `approvalMode` is ignored (it existed for two days). The dialog's preview is
 presentation only: whether a call asks is decided by the rules and the classifier, never by the preview's line counts.
 
+### D-090 Model tiers are settings, resolved by the binaries, passed to the decision layer as values (2026-11-23)
+
+**Context.** The routing hooks of Sprint 17 (CORE-106 escalates from the mid to the frontier tier, CORE-107 picks a tier
+per request) need to name models by role, not by ID, and the user needs to choose them. The decision layer must not
+import `settings` (CORE-089 layering, enforced by archtest).
+
+**Decision.**
+- `settings.json` gains `models.tiers`: `small`, `mid` and `frontier`, each a model reference as `--model` takes it
+  (`"anthropic/claude-sonnet-5-5:high"`, `"sonnet"`). An unknown tier name or an empty reference fails `settings.Load`.
+- `settings.Resolver.Tiers` resolves them with `Resolve`, so a typo gets the same "did you mean" error as `--model`,
+  prefixed with `models.tiers.<tier>`; such an error stops `larp` and `larp-rpc` at startup. A model the catalog does not
+  know resolves with a warning, as it does for `--model`.
+- The values are `decide/route` types (`route.Tier`, `route.Model`, `route.Set`), which import only `contract`. The
+  binaries resolve and pass them in `decide.LoadOptions.Tiers`; the layer exposes `Layer.Tiers`, and `app.Runtime.Tiers`
+  returns the same set.
+- A tier left out is not filled in at startup: `route.Set.Pick(tier, current)` returns the session's model at the time of
+  the decision, so after `/model` the fallback follows the new model. The warning for a missing tier is given only when a
+  routing hook (`escalate`, `route`) is active, by `decide.Load`; with routing off, unset tiers are the normal case and a
+  warning on every start would be noise.
+- `larp --list-tiers` prints each tier's model, context window and input and output prices from the catalog, and for an
+  unset tier the session's model (`--model`, else the default) marked as such. `--model tier:<name>[:level]` starts a
+  session on a tier's model (the Sprint 17 demo); a `:level` after the tier replaces the tier's own.
+
+**Tradeoffs.** A missing tier is silent until routing is turned on, and only a warning then: escalating to a "frontier"
+tier that is really the session's model does nothing, which `--list-tiers` and the warning make visible. Resolution uses
+the key-aware resolver, so a fuzzy reference (`"sonnet"`) can pick a different provider's model once keys change;
+`provider/id` references avoid that.
+
 ## Dependencies
 
 | Module | Used in | Justification |

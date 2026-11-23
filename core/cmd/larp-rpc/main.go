@@ -132,7 +132,14 @@ func serve(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writ
 	if err != nil {
 		return err
 	}
-	layer, err := decide.Load(decide.LoadOptions{Home: home, Project: cwd, Backends: st.DecideBackends(), Logger: logger})
+	tiers, warnings, err := settings.NewResolver(contract.Providers(), usable).Tiers(st)
+	if err != nil {
+		return err
+	}
+	for _, w := range warnings {
+		logger.Warn(w)
+	}
+	layer, err := decide.Load(decide.LoadOptions{Home: home, Project: cwd, Backends: st.DecideBackends(), Tiers: tiers, Logger: logger})
 	if err != nil {
 		return err
 	}

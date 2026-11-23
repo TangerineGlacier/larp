@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/TangerineGlacier/larp/core/bifrostx"
 	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/decide/route"
 	"github.com/TangerineGlacier/larp/core/larptest"
 	"github.com/TangerineGlacier/larp/core/permission"
 	"github.com/TangerineGlacier/larp/core/settings"
@@ -315,5 +317,82 @@ func TestCredentialsDoNotStack(t *testing.T) {
 	t.Setenv(env, "sk-env")
 	if got := bifrostx.Default().Config().Getenv(env); got != "sk-env" {
 		t.Errorf("environment not read after the store: %s = %q", env, got)
+	}
+}
+
+// TestModelTiers: Open resolves settings.json's models.tiers and hands them on; a reference that
+// does not resolve fails with the resolver's message naming the tier; ListTiers shows the tiers
+// left out as the session's model (CORE-105).
+func TestModelTiers(t *testing.T) {
+	noKeys(t)
+	home := t.TempDir()
+	writeSettings := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(home, settings.FileName), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeSettings(`{"models":{"tiers":{"mid":"anthropic/claude-sonnet-5-5:high"}},
+		"decide":{"backends":{"local":{"type":"chat","provider":"mock","model":"mock"}}}}`)
+	// With a routing hook active, the decision layer warns about each tier it did not get.
+	if err := os.WriteFile(filepath.Join(home, "hooks.json"), []byte(`{"hooks":{"escalate":{"mode":"shadow","tiers":["local"]}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var logged strings.Builder
+	rt := open(t, Config{Home: home, Provider: larptest.NewMockProvider(), NoSession: true, Logger: slog.New(slog.NewTextHandler(&logged, nil))})
+	if mid := rt.Tiers()[route.Mid]; mid.Info.ID != "claude-sonnet-5-5" || mid.Thinking != contract.ThinkingHigh || len(rt.Tiers()) != 1 {
+		t.Errorf("tiers %v", rt.Tiers())
+	}
+	if !strings.Contains(logged.String(), `model tier \"small\"`) || strings.Contains(logged.String(), `model tier \"mid\"`) {
+		t.Errorf("the decision layer did not get the tiers: %s", logged.String())
+	}
+
+	tiers, warnings, err := ListTiers(home, "anthropic/claude-opus-5-5")
+	if err != nil || len(warnings) != 0 || len(tiers) != 3 {
+		t.Fatalf("ListTiers = %v, %v, %v", tiers, warnings, err)
+	}
+	for _, c := range tiers {
+		want, set := "claude-opus-5-5", false
+		if c.Tier == route.Mid {
+			want, set = "claude-sonnet-5-5", true
+		}
+		if c.Model.Info.ID != want || c.Set != set || c.Model.Info.ContextWindow == 0 {
+			t.Errorf("%s: %+v", c.Tier, c)
+		}
+	}
+	// With no key and no --model, there is no session model to fall back to: a warning, no error.
+	tiers, warnings, err = ListTiers(home, "")
+	if err != nil || len(warnings) != 1 || tiers[0].Model.Info.ID != "" || tiers[1].Model.Info.ID != "claude-sonnet-5-5" {
+		t.Errorf("ListTiers without a session model = %v, %q, %v", tiers, warnings, err)
+	}
+
+	writeSettings(`{"models":{"tiers":{"frontier":"anthropic/claude-opsu-5-5"}}}`)
+	if _, err := Open(context.Background(), Config{Home: home, CWD: t.TempDir(), Provider: larptest.NewMockProvider(), NoSession: true}); err == nil ||
+		!strings.Contains(err.Error(), "models.tiers.frontier") || !strings.Contains(err.Error(), "did you mean") {
+		t.Errorf("unresolvable tier: %v", err)
+	}
+	if _, _, err := ListTiers(home, ""); err == nil || !strings.Contains(err.Error(), "models.tiers.frontier") {
+		t.Errorf("ListTiers with an unresolvable tier: %v", err)
+	}
+	writeSettings(`{"models":{"tiers":{"huge":"x"}}}`)
+	if _, _, err := ListTiers(home, ""); err == nil || !strings.Contains(err.Error(), "unknown model tier") {
+		t.Errorf("ListTiers with a bad settings file: %v", err)
+	}
+}
+
+// TestModelFlagNamesATier: --model tier:<name> opens the tier's model.
+func TestModelFlagNamesATier(t *testing.T) {
+	noKeys(t)
+	t.Setenv("ANTHROPIC_API_KEY", "sk-test")
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, settings.FileName), []byte(`{"models":{"tiers":{"mid":"anthropic/claude-sonnet-5-5:low"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rt := open(t, Config{Home: home, Model: "tier:mid", NoSession: true})
+	if info := rt.Agent().Provider().Info(); info.ID != "claude-sonnet-5-5" || rt.Agent().Thinking() != contract.ThinkingLow {
+		t.Errorf("tier:mid opened %s at %s", info.ID, rt.Agent().Thinking())
+	}
+	if _, err := Open(context.Background(), Config{Home: home, CWD: t.TempDir(), Model: "tier:frontier", NoSession: true}); err == nil || !strings.Contains(err.Error(), "models.tiers.frontier") {
+		t.Errorf("unset tier: %v", err)
 	}
 }

@@ -5,6 +5,12 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **Model tiers** (Sprint 17, CORE-105; D-090): `models.tiers` in `settings.json` names the `small`, `mid` and `frontier`
+  models the routing hooks will choose between, each a `--model` reference (`"anthropic/claude-sonnet-5-5:high"`). A
+  reference that does not resolve stops `larp` and `larp-rpc` with the resolver's message. A tier left out uses the
+  session's model, with a warning when a routing hook is active. `larp --list-tiers` shows the tiers with context window
+  and prices; `--model tier:mid` starts on a tier's model. The resolved tiers reach the decision layer as values
+  (`decide/route`), so `decide` still does not import `settings`.
 - **Gemini Decisions API backend** (Sprint 17, CORE-125): `type: "gemini"` in `decide.backends` asks Google's
   `gemini-decision-1` (`POST <url>/decisions`, key in `x-goog-api-key`; `url` and `model` default to Google's). It can be
   any tier of a hook, typically the middle one between a small local model and a large one. Usage is priced on input

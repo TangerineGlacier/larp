@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/TangerineGlacier/larp/core/bifrostx"
+	"github.com/TangerineGlacier/larp/core/catalog"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/decide/decisionlog"
 	"github.com/TangerineGlacier/larp/core/session"
@@ -536,4 +538,53 @@ func TestHelpers(t *testing.T) {
 		t.Errorf("exitError = %q", got)
 	}
 	_ = stdinPiped() // a pipe or a terminal, depending on how the tests run; it must not panic
+}
+
+// TestListTiers: --list-tiers shows each tier's model with its context window and prices from
+// the catalog, and the session's model for a tier settings.json leaves out (CORE-105).
+func TestListTiers(t *testing.T) {
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "settings.json"), []byte(`{"models":{"tiers":{"small":"anthropic/claude-sonnet-5-5:low","frontier":"anthropic/claude-opus-5-5:high"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := larp(t, home, "", "--list-tiers", "--model", "anthropic/claude-opus-5-5")
+	if r.err != nil || r.errOut != "" {
+		t.Fatalf("%+v", r)
+	}
+	lines := strings.Split(strings.TrimSpace(r.out), "\n")
+	if len(lines) != 4 || !strings.HasPrefix(lines[0], "TIER") || !strings.Contains(lines[0], "CONTEXT") {
+		t.Fatalf("output:\n%s", r.out)
+	}
+	sonnet, _ := catalog.Lookup("anthropic", "claude-sonnet-5-5")
+	price := fmt.Sprintf("%.2f", sonnet.Pricing.InputPerMTok)
+	for i, want := range [][]string{
+		{"small", "anthropic/claude-sonnet-5-5:low", shortTokens(sonnet.ContextWindow), price, "models.tiers.small"},
+		{"mid", "anthropic/claude-opus-5-5", "not set: the session's model"},
+		{"frontier", "anthropic/claude-opus-5-5:high", "models.tiers.frontier"},
+	} {
+		for _, w := range want {
+			if !strings.Contains(lines[i+1], w) {
+				t.Errorf("line %d lacks %q: %s", i+1, w, lines[i+1])
+			}
+		}
+	}
+	// No session model (no key, no --model): the unset tier says so, with a warning.
+	r = larp(t, home, "", "--list-tiers")
+	if r.err != nil || !strings.Contains(r.errOut, "warning: no session model") || !strings.Contains(r.out, "mid       none") {
+		t.Errorf("%+v", r)
+	}
+	if err := os.WriteFile(filepath.Join(home, "settings.json"), []byte(`{"models":{"tiers":{"mid":"anthropic/claude-sonet-5-5"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r = larp(t, home, "", "--list-tiers"); r.err == nil || !strings.Contains(r.err.Error(), "models.tiers.mid") {
+		t.Errorf("bad tier: %+v", r)
+	}
+}
+
+func TestShortTokens(t *testing.T) {
+	for n, want := range map[int]string{999: "999", 200_000: "200K", 1_000_000: "1M", 1_048_576: "1M", 2_500_000: "2.5M"} {
+		if got := shortTokens(n); got != want {
+			t.Errorf("shortTokens(%d) = %q, want %q", n, got, want)
+		}
+	}
 }

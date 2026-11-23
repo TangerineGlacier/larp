@@ -25,12 +25,15 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
+	"text/tabwriter"
 
 	"charm.land/fang/v2"
 	"charm.land/log/v2"
@@ -71,7 +74,7 @@ type flags struct {
 	cwd, home, resume, mock  string
 	compactor                string
 	cont, noSession, verbose bool
-	showPolicy               bool
+	showPolicy, listTiers    bool
 	approveTTY               bool
 	permissionMode           string
 	maxTurns                 int
@@ -122,6 +125,7 @@ func newRootCmd(stdin io.Reader, piped bool, stdout, stderr io.Writer, code *int
 	fl.BoolVar(&f.approveTTY, "approve-tty", false, "with -p, ask on the controlling terminal before a tool call that needs approval (without it, such calls are refused)")
 	fl.StringVar(&f.permissionMode, "permission-mode", "", `which tool calls ask first: "ask" (all but reads, the default), "auto" (a classifier decides) or "off" (none; hard deny rules still apply). Default: permissions.mode in settings.json`)
 	fl.BoolVar(&f.showPolicy, "show-policy", false, "print the decision-layer policy (hooks.json) as loaded, and exit")
+	fl.BoolVar(&f.listTiers, "list-tiers", false, "print the model tiers (settings.json models.tiers) with context window and prices, and exit")
 	fl.BoolVarP(&f.verbose, "verbose", "v", false, "log engine diagnostics to stderr")
 	cmd.AddCommand(newDecisionsCmd(stdout))
 	cmd.AddCommand(newReplayCmd(stdout, stderr))
@@ -161,6 +165,54 @@ func showPolicy(f flags, stdout io.Writer) error {
 	return err
 }
 
+// listTiers prints each model tier: its model and thinking level, context window and prices
+// from the catalog. A tier settings.json leaves out shows the session's model (--model, else the
+// default) it falls back to.
+func listTiers(f flags, stdout, stderr io.Writer) error {
+	home, err := larpHome(f)
+	if err != nil {
+		return err
+	}
+	tiers, warnings, err := app.ListTiers(home, f.model)
+	if err != nil {
+		return err
+	}
+	for _, w := range warnings {
+		fmt.Fprintln(stderr, "warning:", w)
+	}
+	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "TIER\tMODEL\tCONTEXT\tINPUT $/MTOK\tOUTPUT $/MTOK\tSOURCE")
+	for _, t := range tiers {
+		model, window, in, out := "none", "-", "-", "-"
+		if t.Model.Info.ID != "" {
+			model = t.Model.String()
+			if n := t.Model.Info.ContextWindow; n > 0 {
+				window = shortTokens(n)
+			}
+			if p := t.Model.Info.Pricing; p != nil {
+				in, out = fmt.Sprintf("%.2f", p.InputPerMTok), fmt.Sprintf("%.2f", p.OutputPerMTok)
+			}
+		}
+		source := "models.tiers." + string(t.Tier)
+		if !t.Set {
+			source = "not set: the session's model"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", t.Tier, model, window, in, out, source)
+	}
+	return tw.Flush()
+}
+
+// shortTokens writes a token count as 200K or 1M.
+func shortTokens(n int) string {
+	switch {
+	case n >= 1_000_000:
+		return strconv.FormatFloat(math.Round(float64(n)/100_000)/10, 'f', -1, 64) + "M"
+	case n >= 1000:
+		return fmt.Sprintf("%dK", n/1000)
+	}
+	return strconv.Itoa(n)
+}
+
 func run(ctx context.Context, f flags, args []string, stdin io.Reader, piped bool, stdout, stderr io.Writer) error {
 	level := log.WarnLevel
 	if f.verbose {
@@ -175,6 +227,9 @@ func run(ctx context.Context, f flags, args []string, stdin io.Reader, piped boo
 	}
 	if f.showPolicy {
 		return showPolicy(f, stdout)
+	}
+	if f.listTiers {
+		return listTiers(f, stdout, stderr)
 	}
 	messages, err := readMessages(args, stdin, piped, f.print)
 	if err != nil {

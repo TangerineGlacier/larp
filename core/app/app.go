@@ -25,6 +25,7 @@ import (
 	"github.com/TangerineGlacier/larp/core/compaction"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/decide"
+	"github.com/TangerineGlacier/larp/core/decide/route"
 	"github.com/TangerineGlacier/larp/core/execenv"
 	"github.com/TangerineGlacier/larp/core/larptest"
 	"github.com/TangerineGlacier/larp/core/permission"
@@ -86,6 +87,7 @@ type Runtime struct {
 	agent    *agent.Agent
 	skills   []prompt.Skill
 	perms    *permission.Layer
+	tiers    route.Set
 	logger   *slog.Logger
 	notice   string
 
@@ -150,7 +152,15 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 	if err := r.chooseModel(cfg, &opts, resumed); err != nil {
 		return nil, err
 	}
-	layer, err := decide.Load(decide.LoadOptions{Home: r.home, Project: cwd, Backends: r.settings.DecideBackends(), Logger: logger})
+	tiers, warnings, err := r.resolver().Tiers(r.settings)
+	if err != nil {
+		return nil, err
+	}
+	for _, w := range warnings {
+		logger.Warn(w)
+	}
+	r.tiers = tiers
+	layer, err := decide.Load(decide.LoadOptions{Home: r.home, Project: cwd, Backends: r.settings.DecideBackends(), Tiers: tiers, Logger: logger})
 	if err != nil {
 		return nil, err
 	}
@@ -205,6 +215,10 @@ func (r *Runtime) Expand(ctx context.Context, text string) (string, error) {
 	out, _, err := prompt.ExpandSkillCommand(ctx, text, r.skills, r.env)
 	return out, err
 }
+
+// Tiers returns the model tiers settings.json names (models.tiers), as passed to the decision
+// layer. A tier left out uses the session's model.
+func (r *Runtime) Tiers() route.Set { return r.tiers }
 
 // PermissionMode returns the current permission mode.
 func (r *Runtime) PermissionMode() permission.Mode { return r.perms.Mode() }

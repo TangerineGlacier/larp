@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/TangerineGlacier/larp/core/decide/classify"
 	"github.com/TangerineGlacier/larp/core/decide/decisionlog"
 	"github.com/TangerineGlacier/larp/core/decide/policy"
+	"github.com/TangerineGlacier/larp/core/decide/route"
 )
 
 // Deps is what a hook's Builder gets.
@@ -47,6 +49,9 @@ type Options struct {
 	Policy policy.Policy
 	// Backends are the classifier backends the policy's tiers name (settings decide.backends).
 	Backends map[string]classify.BackendConfig
+	// Tiers are the model tiers the routing hooks choose between (settings models.tiers,
+	// resolved by the binary). A tier left out falls back to the session's model.
+	Tiers route.Set
 	// Builders add to or replace the hook implementations that ship with larp, by hook.
 	// Tests use it, and so can a program that embeds the engine.
 	Builders map[policy.Hook]Builder
@@ -83,6 +88,32 @@ func Extension(opts Options) *Layer {
 
 // Setup is Extension(opts).Setup(api): it registers every decision hook whose mode is not off.
 func Setup(api contract.ExtensionAPI, opts Options) error { return Extension(opts).Setup(api) }
+
+// Tiers returns the model tiers the layer routes between.
+func (l *Layer) Tiers() route.Set { return l.opts.Tiers }
+
+// routingHooks are the hooks that switch between model tiers.
+var routingHooks = []policy.Hook{policy.HookEscalate, policy.HookRoute}
+
+// tierWarnings names each tier that falls back to the session's model, when a routing hook is
+// active: with routing off, unset tiers are expected and not worth a warning on every start.
+func tierWarnings(p policy.Policy, tiers route.Set) []string {
+	var active []string
+	for _, h := range routingHooks {
+		if p.Hook(h).Active() {
+			active = append(active, string(h))
+		}
+	}
+	if len(active) == 0 {
+		return nil
+	}
+	var out []string
+	for _, t := range tiers.Missing() {
+		out = append(out, fmt.Sprintf("model tier %q is not set (settings.json models.tiers.%s); the %s hook uses the session's model for it",
+			t, t, strings.Join(active, " and ")))
+	}
+	return out
+}
 
 // Name implements contract.Extension.
 func (*Layer) Name() string { return "decide" }
@@ -199,6 +230,8 @@ type LoadOptions struct {
 	// Backends are the backends defined in settings.json; their names are what the policy's
 	// tiers may use.
 	Backends map[string]classify.BackendConfig
+	// Tiers are the resolved model tiers (Options.Tiers).
+	Tiers route.Set
 	// Logger receives the policy's warnings and diagnostics; nil discards them.
 	Logger *slog.Logger
 }
@@ -223,5 +256,8 @@ func Load(o LoadOptions) (*Layer, error) {
 	for _, w := range loaded.Warnings {
 		log.Warn(w)
 	}
-	return Extension(Options{Policy: loaded.Policy, Backends: o.Backends, Logger: log}), nil
+	for _, w := range tierWarnings(loaded.Policy, o.Tiers) {
+		log.Warn(w)
+	}
+	return Extension(Options{Policy: loaded.Policy, Backends: o.Backends, Tiers: o.Tiers, Logger: log}), nil
 }

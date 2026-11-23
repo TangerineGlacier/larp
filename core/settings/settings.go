@@ -15,10 +15,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/TangerineGlacier/larp/core/compaction"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/decide/classify"
+	"github.com/TangerineGlacier/larp/core/decide/route"
 	"github.com/TangerineGlacier/larp/core/permission"
 )
 
@@ -42,6 +44,15 @@ type Settings struct {
 	Decide *Decide `json:"decide,omitempty"`
 	// Permissions sets the permission mode and rules (a larp extra pi ignores).
 	Permissions *permission.Config `json:"permissions,omitempty"`
+	// Models names the model tiers the decision layer routes between (a larp extra pi ignores).
+	Models *Models `json:"models,omitempty"`
+}
+
+// Models is the "models" object of the settings file.
+type Models struct {
+	// Tiers maps a tier (small, mid, frontier) to a model reference ("provider/id:level"),
+	// resolved like --model. A tier left out falls back to the session's model.
+	Tiers map[string]string `json:"tiers,omitempty"`
 }
 
 // Decide is the "decide" object of the settings file. It says what classifier backends exist
@@ -91,6 +102,16 @@ func Load(home string) (Settings, error) {
 			}
 		}
 	}
+	if s.Models != nil {
+		for _, name := range slices.Sorted(maps.Keys(s.Models.Tiers)) {
+			if _, err := route.ParseTier(name); err != nil {
+				return Settings{}, fmt.Errorf("settings: %s: models.tiers: %w", path, err)
+			}
+			if strings.TrimSpace(s.Models.Tiers[name]) == "" {
+				return Settings{}, fmt.Errorf("settings: %s: models.tiers.%s is empty", path, name)
+			}
+		}
+	}
 	if s.Permissions != nil {
 		if err := s.Permissions.Validate(); err != nil {
 			return Settings{}, fmt.Errorf("settings: %s: %w", path, err)
@@ -115,6 +136,18 @@ func (s Settings) PermissionConfig() permission.Config {
 		return permission.Config{}
 	}
 	return *s.Permissions
+}
+
+// TierRefs returns the model reference of each tier the settings name; nil when there are none.
+func (s Settings) TierRefs() map[route.Tier]string {
+	if s.Models == nil || len(s.Models.Tiers) == 0 {
+		return nil
+	}
+	out := make(map[route.Tier]string, len(s.Models.Tiers))
+	for name, ref := range s.Models.Tiers {
+		out[route.Tier(name)] = ref // Load checked the names
+	}
+	return out
 }
 
 // CompactionSettings returns the engine's compaction settings with the user's overrides applied.

@@ -274,3 +274,24 @@ func TestRelativeHomeProtectsCredentials(t *testing.T) {
 }
 
 func strconvQuote(s string) string { return strconv.Quote(s) }
+
+// TestModelTiersAreResolved: larp-rpc resolves settings.json's models.tiers like larp does; a
+// tier that does not resolve stops the server with the resolver's message (CORE-105).
+func TestModelTiersAreResolved(t *testing.T) {
+	home := t.TempDir()
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(home, "settings.json"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`{"models":{"tiers":{"mid":"anthropic/claude-sonnet-5-5:high"}}}`)
+	if _, err := runCmd(t, "", "--mock", "../../examples/scripts/hello.json", "--cwd", t.TempDir(), "--home", home, "--memory"); err != nil {
+		t.Fatal(err)
+	}
+	write(`{"models":{"tiers":{"mid":"anthropic/claude-sonet-5-5"}}}`)
+	if _, err := runCmd(t, "", "--mock", "../../examples/scripts/hello.json", "--cwd", t.TempDir(), "--home", home, "--memory"); err == nil ||
+		!strings.Contains(err.Error(), "models.tiers.mid") {
+		t.Errorf("bad tier: %v", err)
+	}
+}

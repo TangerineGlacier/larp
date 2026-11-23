@@ -9,6 +9,7 @@ import (
 
 	"github.com/TangerineGlacier/larp/core/catalog"
 	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/decide/route"
 )
 
 // DefaultModels is pi's default model for each provider larp registers, in pi's order of
@@ -381,12 +382,66 @@ func distance(a, b string) int {
 	return prev[len(b)]
 }
 
-// Pick chooses the model for a run: ref when given; otherwise the settings' default model when its
+// TierPrefix starts a model reference that names a tier from the settings ("tier:mid").
+const TierPrefix = "tier:"
+
+// Tiers resolves the tiers the settings name (models.tiers), with Resolve and its errors. The
+// warnings are Resolve's (a model the catalog does not know, a bad thinking suffix), each naming
+// the tier. Tiers left out are not in the set; they fall back to the session's model
+// (route.Set.Pick).
+func (r Resolver) Tiers(s Settings) (route.Set, []string, error) {
+	refs := s.TierRefs()
+	set := make(route.Set, len(refs))
+	var warnings []string
+	for _, t := range route.Tiers {
+		ref, ok := refs[t]
+		if !ok {
+			continue
+		}
+		c, err := r.Resolve(ref)
+		if err != nil {
+			return nil, nil, fmt.Errorf("settings models.tiers.%s: %w", t, err)
+		}
+		if c.Warning != "" {
+			warnings = append(warnings, fmt.Sprintf("models.tiers.%s: %s", t, c.Warning))
+		}
+		set[t] = route.Model{Info: c.Model, Thinking: c.Thinking}
+	}
+	return set, warnings, nil
+}
+
+// tierRef returns the model reference of "tier:<name>[:level]" from the settings; a level after
+// the tier replaces the tier's own.
+func tierRef(ref string, s Settings) (string, error) {
+	name, level, hasLevel := strings.Cut(strings.TrimPrefix(strings.TrimSpace(ref), TierPrefix), ":")
+	t, err := route.ParseTier(name)
+	if err != nil {
+		return "", err
+	}
+	out, ok := s.TierRefs()[t]
+	if !ok {
+		return "", fmt.Errorf("model tier %q is not set: add models.tiers.%s to %s", t, t, FileName)
+	}
+	if hasLevel {
+		out += ":" + level // the last suffix wins (resolveText)
+	}
+	return out, nil
+}
+
+// Pick chooses the model for a run: ref when given ("tier:<name>" names a tier's model); otherwise the settings' default model when its
 // provider is usable; otherwise the first of DefaultModels whose provider is usable. The thinking
 // level is the reference's suffix, else the settings' default, else DefaultThinkingLevel.
 func (r Resolver) Pick(ref string, s Settings) (Choice, error) {
 	var c Choice
 	switch {
+	case strings.HasPrefix(strings.TrimSpace(ref), TierPrefix):
+		tref, err := tierRef(ref, s)
+		if err != nil {
+			return Choice{}, err
+		}
+		if c, err = r.Resolve(tref); err != nil {
+			return Choice{}, fmt.Errorf("settings models.tiers: %w", err)
+		}
 	case strings.TrimSpace(ref) != "":
 		var err error
 		if c, err = r.Resolve(ref); err != nil {

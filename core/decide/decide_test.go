@@ -20,6 +20,7 @@ import (
 	"github.com/TangerineGlacier/larp/core/decide/classify"
 	"github.com/TangerineGlacier/larp/core/decide/decisionlog"
 	"github.com/TangerineGlacier/larp/core/decide/policy"
+	"github.com/TangerineGlacier/larp/core/decide/route"
 	"github.com/TangerineGlacier/larp/core/larptest"
 	"github.com/TangerineGlacier/larp/core/session"
 	"github.com/TangerineGlacier/larp/core/tool"
@@ -575,5 +576,50 @@ func TestLoad(t *testing.T) {
 	write(home, "hooks.json", `{"hooks":{"permission":{"mode":"on","tiers":["nope"]}}}`)
 	if _, err := Load(LoadOptions{Home: home, Backends: backends}); err == nil {
 		t.Error("a tier naming no backend was accepted")
+	}
+}
+
+// TestTiersReachTheLayer: the resolved model tiers are passed in as values, and a tier that
+// falls back to the session's model is warned about only when a routing hook is active
+// (CORE-105).
+func TestTiersReachTheLayer(t *testing.T) {
+	home := t.TempDir()
+	backends := map[string]classify.BackendConfig{"mock": {Type: classify.TypeChat, Provider: "mock", Model: "mock"}}
+	mid := route.Model{Info: contract.ModelInfo{Provider: "anthropic", ID: "claude-sonnet-5-5"}}
+	tiers := route.Set{route.Mid: mid}
+	load := func(hooks string) (*Layer, string) {
+		t.Helper()
+		if hooks != "" {
+			if err := os.WriteFile(filepath.Join(home, "hooks.json"), []byte(hooks), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var buf bytes.Buffer
+		l, err := Load(LoadOptions{Home: home, Backends: backends, Tiers: tiers, Logger: slog.New(slog.NewTextHandler(&buf, nil))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l, buf.String()
+	}
+	l, logged := load("")
+	if l.Tiers()[route.Mid] != mid {
+		t.Errorf("Tiers() = %v", l.Tiers())
+	}
+	if logged != "" {
+		t.Errorf("warned with routing off: %s", logged)
+	}
+	// Routing hooks in shadow with a classifier tier are active: each unset tier is named.
+	_, logged = load(`{"hooks":{"escalate":{"mode":"shadow","tiers":["mock"]},"route":{"mode":"on","tiers":["mock"]}}}`)
+	for _, tier := range []string{`"small"`, `"frontier"`} {
+		if !strings.Contains(logged, "model tier "+strings.ReplaceAll(tier, `"`, `\"`)) {
+			t.Errorf("no warning for tier %s: %s", tier, logged)
+		}
+	}
+	if strings.Contains(logged, `\"mid\"`) || !strings.Contains(logged, "escalate and route hook") {
+		t.Errorf("warnings: %s", logged)
+	}
+	// A permission hook alone does not route.
+	if _, logged = load(`{"hooks":{"permission":{"mode":"on","tiers":["mock"]}}}`); strings.Contains(logged, "model tier") {
+		t.Errorf("warned with only the permission hook: %s", logged)
 	}
 }
