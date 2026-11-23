@@ -2139,7 +2139,7 @@ Full ticket text is in [`tickets/`](tickets/); Phase 3 sprints do not repeat it 
 | Risk | Mitigation |
 |---|---|
 | Eviction moves the cached prefix every turn | Batch evictions; never above the last breakpoint mid-run |
-| Overlap with the caching teammate | Agree the split before CORE-113 |
+| Breakpoint placement was once assigned to a caching teammate | Settled (D-094): core owns it, no split to agree |
 
 #### Demo
 
@@ -2638,7 +2638,7 @@ teammate's agreement.
 | Sprint 15 | TUI / Web UI | TUI (in `core/cmd/larp`, D-071): the approval dialog (CORE-099) and `decision` events (CORE-096). Web UI: answer RPC `extension_ui_request` and show `decision` events |
 | Sprint 16 | All | `--permission-mode` and `permissions` settings; auto mode behind the eval gate |
 | Sprint 17 | Benchmarking | Routing eval task set reusable for benchmarks |
-| Sprint 18 | Caching | Agree the CORE-113/114 split; eviction respects breakpoints |
+| Sprint 18 | Caching | Eviction respects breakpoints (core owns CORE-113 and CORE-114, D-094) |
 | Sprint 20 | All | MCP servers in settings; Phase 3 release candidate |
 
 ## 6. Project risk register

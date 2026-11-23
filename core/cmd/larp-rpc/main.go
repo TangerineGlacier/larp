@@ -151,6 +151,9 @@ func serve(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writ
 	}
 	// The permission layer goes first: a call it refuses never reaches the decision hooks.
 	opts.Extensions = append(opts.Extensions, perms, layer)
+	if b := st.CacheBreakpoints(); b != nil {
+		opts.Extensions = append(opts.Extensions, b) // last: it marks the request that is sent
+	}
 	opts.Permissions = perms
 	if st.PermissionConfig().AllowWritesOutsideCWD {
 		opts.Tools = builtin.All(builtin.Options{AllowWritesOutsideCWD: true})

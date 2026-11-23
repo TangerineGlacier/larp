@@ -107,7 +107,7 @@ messages that carry the sections and tools), so it can change anything: the chan
 Return the request (modified in place or new). Hooks chain: each one gets a fresh copy of the previous hook's output.
 `agent.Options.TransformContext`, if set, runs after all extension hooks.
 
-The prompt-caching workstream uses this hook to place `CacheHint` values (see `cachebreak` below).
+Core uses this hook to place `CacheHint` values (`core/cache`, D-094; see `cache` below).
 
 ### SystemPrompt
 
@@ -224,9 +224,10 @@ All three live in `core/examples/extensions/` and have tests.
   the host's `Approver` answers (the TUI dialog, RPC's `extension_ui_request`, `--approve-tty`), and when there is no
   one to ask the call is refused with a reason that tells the model it needs approval, so the extension has no "is there
   a UI?" branch. See "Writing a gate" below.
-- **`cachebreak`** marks prompt-cache breakpoints on the last section and the last tool definition of the leading system message, and
-  optionally on the newest message, with a `TransformContext` hook. Its test checks that the provider receives the
-  hints and that neither the agent's messages nor the session file contain them.
+- **`cache`** (`core/cache`, registered by `larp` and `larp-rpc`; not an example any more) marks prompt-cache breakpoints on the last section and the last tool definition of the leading system message, and
+  optionally on the newest message, with a `TransformContext` hook. Its tests check that the provider receives the
+  hints and that neither the agent's messages nor the session file contain them. `promptCache` in `settings.json`
+  turns it off or sets the TTL.
 
 ## Writing a gate
 

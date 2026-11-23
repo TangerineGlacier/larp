@@ -177,6 +177,9 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 		return nil, err
 	}
 	opts.Extensions = append(opts.Extensions, r.perms, layer)
+	if b := r.settings.CacheBreakpoints(); b != nil {
+		opts.Extensions = append(opts.Extensions, b) // last: it marks the request that is sent
+	}
 	opts.Approver = cfg.Approver
 
 	if resumed {

@@ -1,4 +1,4 @@
-package cachebreak_test
+package cache_test
 
 import (
 	"context"
@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/TangerineGlacier/larp/core/agent"
+	"github.com/TangerineGlacier/larp/core/cache"
 	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/examples/extensions/cachebreak"
 	"github.com/TangerineGlacier/larp/core/larptest"
 	"github.com/TangerineGlacier/larp/core/session"
 	"github.com/TangerineGlacier/larp/core/tool"
@@ -38,7 +38,7 @@ func TestBreakpointsReachTheProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := larptest.NewMockProvider(larptest.Turn().ToolCall("a", `{}`).Build(), larptest.Turn().Text("done").Build())
-	ext := &cachebreak.Breakpoints{TTL: "1h", Messages: true}
+	ext := &cache.Breakpoints{TTL: "1h", Messages: true}
 	a, err := agent.New(agent.Options{
 		Provider: m, Tools: tools(t), Session: sess, Extensions: []contract.Extension{ext},
 		System: []contract.Section{{Name: "base", Text: "You are helpful."}, {Name: "env", Text: "cwd: /r"}},
@@ -85,8 +85,8 @@ func TestBreakpointsReachTheProvider(t *testing.T) {
 
 func TestBreakpointsWithoutMessagesAndEmptyRequest(t *testing.T) {
 	m := larptest.NewMockProvider(larptest.Turn().Text("ok").Build())
-	ext := &cachebreak.Breakpoints{}
-	if ext.Name() != "cachebreak" {
+	ext := &cache.Breakpoints{}
+	if ext.Name() != "cache" {
 		t.Fatal(ext.Name())
 	}
 	a, _ := agent.New(agent.Options{Provider: m, Extensions: []contract.Extension{ext}})

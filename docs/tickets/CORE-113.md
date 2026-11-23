@@ -8,13 +8,23 @@ PLAN D2: place prompt-cache breakpoints after the stable prefix (system prompt, 
 
 ## Acceptance criteria
 
-- [ ] `CacheHint` on blocks becomes Bifrost's cache control for Anthropic (and is ignored where unsupported)
-- [ ] A `TransformContext` hook places breakpoints: after the system messages, and on the last stable message
-- [ ] Test on a fake Anthropic server that the request carries the breakpoints
+- [x] `CacheHint` on blocks becomes Bifrost's cache control for Anthropic (and is ignored where unsupported)
+- [x] A `TransformContext` hook places breakpoints: after the system messages, and on the last stable message
+- [x] Test on a fake Anthropic server that the request carries the breakpoints
 
 ## Design notes
 
-- ARCHITECTURE.md assigns prompt caching to a teammate. Agree the split with them before starting: this ticket may become theirs, or only the `bifrostx` part stays in core.
+- There is no separate caching owner: this ticket is core's, both the `bifrostx` mapping and the breakpoint placement (D-094). `bifrostx` already maps `CacheHint` to Bifrost's cache control (`cacheControl` in `request.go`); what is left is the placement hook and the test against a fake Anthropic server.
+
+## Design notes (as built)
+
+- **As built (D-094):** `core/cache.Breakpoints`, registered by `app.Open` and `larp-rpc`, on by default; `promptCache` in
+  `settings.json` (`enabled`, `ttl`, `messages`). Tests: `TestBreakpointsReachAnthropic` (two turns against a fake
+  Anthropic server: the breakpoints are on the last system block, the last tool and the newest message's last block, and
+  nowhere else), `TestBreakpointsAreIgnoredWhereUnsupported` (an OpenAI-compatible request carries no `cache_control`),
+  `TestPromptCacheBreakpoints` (the runtime marks them by default and not when disabled), `TestPromptCacheSettings`.
+  The ticket's "last stable message" is the newest message: that is the breakpoint that moves each turn, and CORE-110's
+  eviction must not edit anything above the previous turn's.
 
 ## Details
 

@@ -6,8 +6,8 @@ Language: **Go 1.27.4+** · Terminal stack: **Charm** (charm.sh) · Contract ver
 L.A.R.P. is a minimal, extensible coding-agent harness, written in Go on the Charm ecosystem. This document covers
 `core/`, the engine that every other part plugs into. Real model providers live in core too, behind one package
 (`bifrostx`, D-061). The interactive TUI (Bubble Tea, in `core/cmd/larp/internal/tui` over `core/app`, D-071, D-088) is
-built by the TUI teammate inside this module; prompt caching, benchmarking and the web UI are built by teammates
-against the contracts defined here.
+built by the TUI teammate inside this module; benchmarking and the web UI are built by teammates against the contracts
+defined here. Prompt caching (cache-breakpoint placement and cache stats) is core's own work (D-094).
 
 The design draws on Pi (`earendil-works/pi`, studied at commit `bd3c9b8`, and since Phase 2 at `ab74d4624`, 11 Nov
 2026). No Pi code is copied, and Pi is TypeScript, so nothing could be anyway. Deviations are recorded in `DECISIONS.md`.
@@ -34,7 +34,6 @@ The design draws on Pi (`earendil-works/pi`, studied at commit `bd3c9b8`, and si
 
 - A TUI library for other programs. The engine packages ship only the `teabridge` adapter; the TUI itself is the
   `larp` binary's interactive mode (`cmd/larp`, D-071), owned by the TUI teammate.
-- Cache-breakpoint placement. Core carries `CacheHint` through untouched.
 - Benchmark suites and scoring. Core ships `headless.RunTask`.
 - MCP, sub-agents, OAuth and telemetry, for now. `PLAN.md` schedules them (D3, S1, L1, L2).
 
@@ -101,7 +100,7 @@ larp/
     │   └── internal/tui/         the interactive TUI (Bubble Tea) over app.Runtime: /model, /login, /permissions, the approval dialog
     ├── cmd/larp-rpc/             RPC binary (Fang + Cobra)
     ├── examples/minimal/         engine + MockProvider; prints events with Lip Gloss (not the TUI)
-    └── examples/extensions/      bashguard, cachebreak, permissiongate (see docs/extensions.md)
+    └── examples/extensions/      bashguard, permissiongate (see docs/extensions.md)
 ```
 
 **Layering rule** (enforced by `core/internal/archtest` in `go test`, mirrored by `depguard` for editor feedback).
@@ -147,7 +146,7 @@ Slices of unions have named types (`Blocks`, `Messages`) with `UnmarshalJSON`, s
 plain `json.Unmarshal`.
 
 ```go
-// CacheHint is opaque to core: it is carried through untouched. Owned by the caching teammate.
+// CacheHint marks a prompt-cache breakpoint. Core places breakpoints itself (D-094) and bifrostx maps them to the provider.
 type CacheHint struct {
     Breakpoint bool            `json:"breakpoint,omitempty"`
     TTL        string          `json:"ttl,omitempty"`  // e.g. "5m", "1h"; meaning defined by the provider layer

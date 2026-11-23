@@ -45,6 +45,7 @@ var ranks = map[string]int{
 	"execenv/docker": 2, // builds on execenv's helpers
 	"catalog":        1, // pi's embedded model catalog
 	"auth":           1, // stored provider credentials ($LARP_HOME/auth.json)
+	"cache":          1, // prompt-cache breakpoints, a TransformContext extension (CORE-113, D-094)
 	"bifrostx":       2, // the Bifrost adapter: contract, catalog and Bifrost (D-061)
 	"larptest":       1,
 	"tool":           2,

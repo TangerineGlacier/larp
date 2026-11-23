@@ -1,37 +1,47 @@
-// Package cachebreak is an example extension that marks prompt-cache breakpoints. It sets
-// a CacheHint with Breakpoint on the last section and the last tool definition of the
-// leading system message (the stable prefix of every request; later system messages are
-// patches and come after it) and, optionally, on the newest message, so a provider
-// that supports prompt caching can reuse the prefix between turns.
+// Package cache places prompt-cache breakpoints (CORE-113, D-094).
 //
-// It works through a TransformContext hook, which receives a deep copy of the request:
-// the hints reach the provider but never the agent's messages or the session file.
+// A provider that caches prompts reuses the longest unchanged prefix of a request, but only
+// up to a breakpoint the request marks. Breakpoints marks three: the last section of the
+// leading system message, the last tool definition, and the last block of the newest
+// message. The first two end the stable prefix (system prompt, then tools) that every
+// request of a session shares; the third lets the conversation so far be reused by the next
+// turn. Anthropic allows four breakpoints in a request, so one is left over.
 //
-//	agent.New(agent.Options{..., Extensions: []contract.Extension{&cachebreak.Breakpoints{TTL: "1h"}}})
-package cachebreak
+// Breakpoints works through a TransformContext hook, which receives a deep copy of the
+// request: the hints reach the provider and never the agent's messages or the session file.
+// bifrostx turns them into cache_control on Anthropic requests and ignores them for providers
+// that do not take them. Register it after every other extension that edits the request, so
+// the hints land on the request that is sent.
+package cache
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 // Breakpoints is the extension.
 type Breakpoints struct {
-	// TTL is passed through in each hint ("" leaves it to the provider).
+	// TTL is passed through in each hint: "5m", "1h", or "" to leave it to the provider.
 	TTL string
-	// Messages also marks the last block of the newest message, so the conversation so
-	// far is cached too.
+	// Messages also marks the last block of the newest message, so the conversation so far is
+	// cached too.
 	Messages bool
 }
 
 var _ contract.Extension = (*Breakpoints)(nil)
 
 // Name implements contract.Extension.
-func (b *Breakpoints) Name() string { return "cachebreak" }
+func (b *Breakpoints) Name() string { return "cache" }
 
 // Setup implements contract.Extension: it registers a TransformContext hook.
 func (b *Breakpoints) Setup(api contract.ExtensionAPI) error {
+	switch b.TTL {
+	case "", "5m", "1h":
+	default:
+		return fmt.Errorf("cache: ttl %q is not 5m or 1h", b.TTL)
+	}
 	api.TransformContext(b.transform)
 	return nil
 }

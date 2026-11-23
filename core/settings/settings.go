@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TangerineGlacier/larp/core/cache"
 	"github.com/TangerineGlacier/larp/core/compaction"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/decide/classify"
@@ -50,6 +51,20 @@ type Settings struct {
 	// model's limit (a larp extra pi ignores). OpenRouter reserves credit for the whole cap, so a
 	// small balance needs one. --max-output-tokens wins over it.
 	MaxOutputTokens int `json:"maxOutputTokens,omitempty"`
+	// PromptCache configures prompt-cache breakpoints (a larp extra pi ignores).
+	PromptCache *PromptCache `json:"promptCache,omitempty"`
+}
+
+// PromptCache is the "promptCache" object of the settings file. Breakpoints are on by default:
+// a provider that does not cache ignores them.
+type PromptCache struct {
+	// Enabled turns breakpoints off when false.
+	Enabled *bool `json:"enabled,omitempty"`
+	// TTL is how long the provider keeps the prefix: "5m" (the default) or "1h". A longer one
+	// costs more to write.
+	TTL string `json:"ttl,omitempty"`
+	// Messages marks the newest message too, so the conversation so far is reused (default true).
+	Messages *bool `json:"messages,omitempty"`
 }
 
 // Models is the "models" object of the settings file.
@@ -109,6 +124,9 @@ func Load(home string) (Settings, error) {
 	if s.MaxOutputTokens < 0 {
 		return Settings{}, fmt.Errorf("settings: %s: maxOutputTokens must not be negative", path)
 	}
+	if c := s.PromptCache; c != nil && c.TTL != "5m" && c.TTL != "1h" && c.TTL != "" {
+		return Settings{}, fmt.Errorf("settings: %s: promptCache.ttl %q is not 5m or 1h", path, c.TTL)
+	}
 	if s.Models != nil {
 		for _, name := range slices.Sorted(maps.Keys(s.Models.Tiers)) {
 			if _, err := route.ParseTier(name); err != nil {
@@ -125,6 +143,22 @@ func Load(home string) (Settings, error) {
 		}
 	}
 	return s, nil
+}
+
+// CacheBreakpoints returns the extension that places prompt-cache breakpoints, or nil when the
+// settings turn them off. Register it after every extension that edits the request.
+func (s Settings) CacheBreakpoints() *cache.Breakpoints {
+	b := &cache.Breakpoints{Messages: true}
+	if c := s.PromptCache; c != nil {
+		if c.Enabled != nil && !*c.Enabled {
+			return nil
+		}
+		b.TTL = c.TTL
+		if c.Messages != nil {
+			b.Messages = *c.Messages
+		}
+	}
+	return b
 }
 
 // DecideBackends returns the classifier backends the settings define, by name. It is nil

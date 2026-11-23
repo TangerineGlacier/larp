@@ -39,7 +39,7 @@ func TestLoad(t *testing.T) {
 	if got := (Settings{}).CompactionSettings(); got != compaction.DefaultSettings {
 		t.Errorf("defaults %+v", got)
 	}
-	for _, bad := range []string{`{`, `{"defaultThinkingLevel":"huge"}`, `{"compaction":{"reserveTokens":-1}}`, `{"maxOutputTokens":-1}`} {
+	for _, bad := range []string{`{`, `{"defaultThinkingLevel":"huge"}`, `{"compaction":{"reserveTokens":-1}}`, `{"maxOutputTokens":-1}`, `{"promptCache":{"ttl":"2h"}}`} {
 		if _, err := Load(writeSettings(t, bad)); err == nil || !strings.Contains(err.Error(), FileName) {
 			t.Errorf("%s: %v", bad, err)
 		}
@@ -297,5 +297,27 @@ func TestSaveKeepsOtherFields(t *testing.T) {
 	}
 	if err := SavePermissionMode(home, permission.ModeAsk); err == nil {
 		t.Error("broken settings file overwritten")
+	}
+}
+
+// CORE-113: breakpoints are on by default, with the provider's own TTL and the newest message marked;
+// the promptCache setting turns them off or changes them.
+func TestPromptCacheSettings(t *testing.T) {
+	if b := (Settings{}).CacheBreakpoints(); b == nil || b.TTL != "" || !b.Messages {
+		t.Errorf("default %+v", b)
+	}
+	s, err := Load(writeSettings(t, `{"promptCache":{"ttl":"1h","messages":false}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := s.CacheBreakpoints(); b == nil || b.TTL != "1h" || b.Messages {
+		t.Errorf("configured %+v", b)
+	}
+	s, err = Load(writeSettings(t, `{"promptCache":{"enabled":false}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := s.CacheBreakpoints(); b != nil {
+		t.Errorf("disabled but got %+v", b)
 	}
 }

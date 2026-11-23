@@ -5,6 +5,11 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **Prompt-cache breakpoints** (Sprint 18, CORE-113; D-094): `larp` and `larp-rpc` now mark the stable prefix of every
+  request (the system prompt, the tools and the newest message) for providers that cache prompts. The hook is
+  `core/cache`, the former `cachebreak` example, moved. `promptCache` in `settings.json` turns it off, sets the TTL
+  (`5m` or `1h`) or leaves the newest message unmarked. Providers that do not cache never see the hints.
+
 - **Bug bash** (Sprint 17, CORE-109): `larp` without `-p` now refuses to start the UI when stdout is not a terminal (it
   drew into files and pipes, and on Windows took over the console, which hung CI). `maxOutputTokens` in `settings.json`
   caps each response for the TUI and `larp-rpc` as `--max-output-tokens` does; the flag wins. CORE-126 (escalate a stuck

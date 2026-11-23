@@ -419,3 +419,35 @@ func TestMaxOutputTokens(t *testing.T) {
 		}
 	}
 }
+
+// CORE-113: a runtime marks prompt-cache breakpoints by default, and promptCache.enabled=false turns
+// them off.
+func TestPromptCacheBreakpoints(t *testing.T) {
+	marked := func(home string) bool {
+		p := larptest.NewMockProvider(larptest.Turn().Text("hi").Build())
+		rt := open(t, Config{Home: home, Provider: p, NoSession: true})
+		r, err := rt.Agent().PromptText(context.Background(), "hello")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Wait()
+		req := p.Requests()[0]
+		sm := contract.InitialSystemMessage(req.Messages)
+		if sm == nil || len(sm.Sections) == 0 || len(sm.ToolsAdded) == 0 {
+			t.Fatalf("leading system message %+v", sm)
+		}
+		last := sm.Sections[len(sm.Sections)-1].Cache
+		tools := sm.ToolsAdded[len(sm.ToolsAdded)-1].Cache
+		return last != nil && last.Breakpoint && tools != nil && tools.Breakpoint
+	}
+	if !marked(t.TempDir()) {
+		t.Error("no breakpoints by default")
+	}
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "settings.json"), []byte(`{"promptCache":{"enabled":false}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if marked(home) {
+		t.Error("breakpoints with promptCache.enabled=false")
+	}
+}

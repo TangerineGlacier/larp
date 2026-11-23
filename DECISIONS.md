@@ -1254,3 +1254,31 @@ runs slow and its overloads add noise, which the reruns hide from the pass rate 
 | `mvdan.cc/sh/v3` | `internal/bashparse` | Parsing bash into simple commands for permission rules and the auto-mode classifier (D-080). Pure Go, BSD-3, no dependencies of its own in `go.mod`. |
 | `github.com/google/go-cmp`, `go.uber.org/goleak` | tests, `larptest` | Diffs, goroutine leak detection (`larptest.VerifyNoLeaks`) |
 | `github.com/golangci/golangci-lint/v2` | `tools/` only | Pinned linter (D-027), never a dependency of `core` |
+
+### D-094 Prompt-cache breakpoints are core's: `core/cache`, on by default (CORE-113, 2026-11-24)
+
+**Context.** ARCHITECTURE.md listed cache-breakpoint placement as a non-goal of core, to be built by a caching
+teammate, and left `CacheHint` "owned by the caching teammate". There is no such teammate; the work is core's. The
+pieces were mostly there: `bifrostx` already turned a `CacheHint` into Anthropic's `cache_control`, and the `cachebreak`
+example extension placed the hints, but nothing in `larp` or `larp-rpc` ran it.
+
+**Decision.**
+- `core/cache.Breakpoints` (the former `cachebreak` example, moved and renamed) is a `TransformContext` extension. It
+  marks the last section and the last tool of the leading system message and the last block of the newest message:
+  three of the four breakpoints Anthropic allows. The hints go on the request copy, never into the agent's messages or
+  the session file.
+- `app.Open` and `larp-rpc` register it, after the permission layer and the decision layer, so it marks the request as
+  the other hooks left it. Eviction and compaction (Sprint 18) edit the request before it runs.
+- It is on by default. `promptCache` in `settings.json` turns it off (`enabled: false`), sets the TTL (`5m`, the default,
+  or `1h`) and can leave the newest message unmarked (`messages: false`). A provider that does not cache never sees the
+  hints: `bifrostx` sends `cache_control` to Anthropic only (checked against an OpenAI-compatible server in
+  `TestBreakpointsAreIgnoredWhereUnsupported`).
+- `TestBreakpointsReachAnthropic` runs the agent through `bifrostx` against a fake Anthropic server and checks the
+  request body of two turns: the breakpoints are on exactly those three items.
+
+**Tradeoffs.** Writing a cache costs more than reading one (Anthropic charges 1.25 times the input price to write a
+five-minute entry, 2 times for one hour), so a session that never repeats a prefix pays a little for nothing; the
+newest-message breakpoint is the one that moves every turn. The setting is the way out. The hint is still a bare
+"breakpoint here": which messages are stable enough to cache is for eviction (CORE-110) to respect, not for this hook to
+decide.
+
