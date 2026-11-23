@@ -85,6 +85,25 @@ type RequestState struct {
 	// Messages is the conversation as the provider would see it, system messages included, a
 	// deep copy the hook may edit or replace. TransformContext then runs on the result.
 	Messages Messages
+	// ContextEdits replace the content of earlier tool results for good (CORE-110, a larp extra).
+	// Unlike an edit to Messages, which applies to this request only, the agent writes each edit to
+	// the session as a context_edit entry and applies it to its own conversation, so every later
+	// request, a resumed session and pi see the same shorter view. It also applies them to this
+	// request, so a hook leaves Messages alone for them. An edit that names no message, a message
+	// that is not a tool result or is pinned, or content that is not text or images is reported as
+	// a hook failure and skipped.
+	//
+	// An edit changes the cached prompt prefix from that message on, so the cache has to be
+	// written again: a hook should make its edits rarely and not in the middle of a run.
+	ContextEdits []ContextEdit
+}
+
+// ContextEdit replaces the content of one tool result (RequestState.ContextEdits).
+type ContextEdit struct {
+	// MessageID is the ID of the tool result message, as in Messages (Message.MessageID).
+	MessageID string `json:"messageId"`
+	// Content is what the model sees in its place: text and image blocks.
+	Content Blocks `json:"content"`
 }
 
 // Clone returns a deep copy of s.
@@ -95,6 +114,7 @@ func (s *RequestState) Clone() (*RequestState, error) {
 	}
 	out := *s
 	out.ActiveTools = append([]string(nil), s.ActiveTools...)
+	out.ContextEdits = append([]ContextEdit(nil), s.ContextEdits...)
 	if s.Route != nil {
 		route := *s.Route
 		out.Route = &route

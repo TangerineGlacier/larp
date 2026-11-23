@@ -692,6 +692,11 @@ func (a *Agent) prepareRequest(ctx context.Context, r *Run, turn int, provider c
 		view = out.Messages
 	}
 
+	// Edits the hooks asked to keep: written to the session and applied here and to the conversation.
+	if len(out.ContextEdits) > 0 {
+		view = a.applyContextEdits(r, out.ContextEdits, view, fail)
+	}
+
 	// The tools: a different set is declared with a patch, which also goes into this request.
 	if !slices.Equal(out.ActiveTools, names) {
 		if specs, err := a.toolSet(out.ActiveTools); err != nil {

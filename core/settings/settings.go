@@ -51,6 +51,9 @@ type Settings struct {
 	// model's limit (a larp extra pi ignores). OpenRouter reserves credit for the whole cap, so a
 	// small balance needs one. --max-output-tokens wins over it.
 	MaxOutputTokens int `json:"maxOutputTokens,omitempty"`
+	// Eviction tunes the evict decision hook (a larp extra pi ignores); unset fields keep the
+	// defaults.
+	Eviction *compaction.EvictionSettings `json:"eviction,omitempty"`
 	// PromptCache configures prompt-cache breakpoints (a larp extra pi ignores).
 	PromptCache *PromptCache `json:"promptCache,omitempty"`
 }
@@ -124,6 +127,16 @@ func Load(home string) (Settings, error) {
 	if s.MaxOutputTokens < 0 {
 		return Settings{}, fmt.Errorf("settings: %s: maxOutputTokens must not be negative", path)
 	}
+	if e := s.Eviction; e != nil {
+		for name, v := range map[string]int{
+			"keepRecentTurns": e.KeepRecentTurns, "everyTurns": e.EveryTurns, "minItemTokens": e.MinItemTokens,
+			"minSavedTokens": e.MinSavedTokens, "maxItems": e.MaxItems,
+		} {
+			if v < 0 {
+				return Settings{}, fmt.Errorf("settings: %s: eviction.%s must not be negative", path, name)
+			}
+		}
+	}
 	if c := s.PromptCache; c != nil && c.TTL != "5m" && c.TTL != "1h" && c.TTL != "" {
 		return Settings{}, fmt.Errorf("settings: %s: promptCache.ttl %q is not 5m or 1h", path, c.TTL)
 	}
@@ -143,6 +156,14 @@ func Load(home string) (Settings, error) {
 		}
 	}
 	return s, nil
+}
+
+// EvictionSettings returns the eviction settings with the defaults filled in.
+func (s Settings) EvictionSettings() compaction.EvictionSettings {
+	if s.Eviction == nil {
+		return compaction.EvictionSettings{}.Resolved()
+	}
+	return s.Eviction.Resolved()
 }
 
 // CacheBreakpoints returns the extension that places prompt-cache breakpoints, or nil when the

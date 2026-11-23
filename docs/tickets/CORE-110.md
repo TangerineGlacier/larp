@@ -8,11 +8,22 @@ PLAN D2: score old tool outputs and file reads for relevance to the current step
 
 ## Acceptance criteria
 
-- [ ] Runs in `PrepareRequest` on items older than the last N turns; a stub names the tool, its arguments and how to get the content back
-- [ ] Each eviction is persisted as a `context_edit` entry, so resume and pi see the same view
-- [ ] Never evicts above the last cache breakpoint within a run; evictions are batched to happen at most once every K turns, so the cached prefix moves rarely
-- [ ] Pinned messages and the last tool group are never evicted
-- [ ] Shadow by default; tests for persistence, breakpoint safety and batching
+- [x] Runs in `PrepareRequest` on items older than the last N turns; a stub names the tool, its arguments and how to get the content back
+- [x] Each eviction is persisted as a `context_edit` entry, so resume and pi see the same view
+- [x] Never evicts above the last cache breakpoint within a run; evictions are batched to happen at most once every K turns, so the cached prefix moves rarely
+- [x] Pinned messages and the last tool group are never evicted
+- [x] Shadow by default; tests for persistence, breakpoint safety and batching
+
+## Design notes (as built)
+
+- **As built (D-096):** `RequestState.ContextEdits` (the engine applies and persists them, `agent/contextedit.go`) and the
+  `evict` hook (`core/decide/evict.go`, `docs/context.md`). "Never above the last breakpoint within a run" is kept by
+  evicting only on the first request of a run. Tests: `TestEvictOldToolOutput`, `TestEvictShadow`,
+  `TestEvictThreshold`, `TestEvictNeverMidRun` (breakpoint safety), `TestEvictIsBatched` (batching),
+  `TestEvictNeverTouches` (pinned, stubs, the last tool group), `TestEvictNeedsEnoughToSave`, `TestEvictMaxItems`,
+  `TestEvictClassifierFailure`, `TestEvictThroughTheAgent` (persistence: the session's `context_edit` entries and a
+  rebuilt context) and, for the engine, `TestContextEditsArePermanent` and `TestContextEditsThatCannotApplyAreSkipped`.
+- Not measured yet: whether the classifier evicts the right things. That is CORE-112.
 
 ## Details
 

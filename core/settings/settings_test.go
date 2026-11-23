@@ -39,7 +39,7 @@ func TestLoad(t *testing.T) {
 	if got := (Settings{}).CompactionSettings(); got != compaction.DefaultSettings {
 		t.Errorf("defaults %+v", got)
 	}
-	for _, bad := range []string{`{`, `{"defaultThinkingLevel":"huge"}`, `{"compaction":{"reserveTokens":-1}}`, `{"maxOutputTokens":-1}`, `{"promptCache":{"ttl":"2h"}}`} {
+	for _, bad := range []string{`{`, `{"defaultThinkingLevel":"huge"}`, `{"compaction":{"reserveTokens":-1}}`, `{"maxOutputTokens":-1}`, `{"promptCache":{"ttl":"2h"}}`, `{"eviction":{"everyTurns":-1}}`} {
 		if _, err := Load(writeSettings(t, bad)); err == nil || !strings.Contains(err.Error(), FileName) {
 			t.Errorf("%s: %v", bad, err)
 		}
@@ -319,5 +319,21 @@ func TestPromptCacheSettings(t *testing.T) {
 	}
 	if b := s.CacheBreakpoints(); b != nil {
 		t.Errorf("disabled but got %+v", b)
+	}
+}
+
+// CORE-110: eviction settings keep the defaults for what the file leaves out.
+func TestEvictionSettings(t *testing.T) {
+	if got := (Settings{}).EvictionSettings(); got != (compaction.EvictionSettings{}).Resolved() || got.KeepRecentTurns != compaction.DefaultEvictKeepRecentTurns {
+		t.Errorf("default %+v", got)
+	}
+	s, err := Load(writeSettings(t, `{"eviction":{"keepRecentTurns":3,"maxItems":4}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := s.EvictionSettings()
+	if got.KeepRecentTurns != 3 || got.MaxItems != 4 || got.EveryTurns != compaction.DefaultEvictEveryTurns ||
+		got.MinItemTokens != compaction.DefaultEvictMinItemTokens || got.MinSavedTokens != compaction.DefaultEvictMinSavedTokens {
+		t.Errorf("configured %+v", got)
 	}
 }

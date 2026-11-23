@@ -86,7 +86,7 @@ names the models the routing hooks choose between (`{"small": "…", "mid": "…
 reference); `larp --list-tiers` shows them with context window and prices, and `--model tier:mid` starts on one. The
 `escalate` hook moves a session from the small or mid tier to the frontier tier when a check of its work finds a problem
 and the `route` hook picks a tier for each
-request by how hard the step looks (`docs/routing.md`). Using the engine from
+request by how hard the step looks (`docs/routing.md`), and evicts old tool output nobody needs any more (`docs/context.md`). Using the engine from
 Go takes a provider and a prompt:
 
 ```go

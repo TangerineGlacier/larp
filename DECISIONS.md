@@ -1312,3 +1312,45 @@ shows in the hit ratio, not in the waste. A ratio of 0 with no writes is ambiguo
 (Ollama, most OpenAI-compatible servers). The statistics say what the provider reported, not whether caching was
 possible. pi's miss detection and its dollar estimate of the waste are not ported (see CORE-114).
 
+### D-096 Eviction is a hook that edits the context for good, at the start of a run only (CORE-110, 2026-11-24)
+
+**Context.** Old tool output is most of a long session's context, and most of it is dead weight: a file read twice, a
+failing test run since fixed. PLAN D2 has a decision model score old output and replace the low scorers with a stub. Two
+things in the engine did not fit. A `PrepareRequest` hook edits a copy of the request, for that request only, so an
+eviction would be recomputed (and re-asked) on every request. And any change inside the prompt moves the provider's
+cached prefix: the cache is written again from the first edited message on. PLAN says "never evict above the last
+breakpoint mid-turn".
+
+**Decision.**
+- **The engine gets one new seam**: `RequestState.ContextEdits` (`ContextEdit`: a tool result's message ID and its
+  replacement content). The agent applies them after the hooks ran: each is written to the session as a pi
+  `context_edit` entry (the replacement for the tool result's entry; the original stays in the file), the agent's own
+  conversation and this request are updated, and cache-miss detection starts over (D-095). An edit it cannot apply (a
+  pinned message, not a tool result, empty or non-text content, unknown ID, twice) is reported and skipped; a failed
+  session write ends the run, as any does. Only tool results can be edited: replacing an assistant message would
+  break thinking signatures and tool-call pairing.
+- **The `evict` hook** (`core/decide/evict.go`, `hooks.evict`, shadow by default) runs in `PrepareRequest` and only on
+  the first request of a run (the last message is a prompt, a steering message or a follow-up). Within a run the
+  prefix up to the last breakpoint (D-094) stays still. It looks at most once every `everyTurns` assistant turns,
+  counted from the last time it asked (not the last time it evicted: a shadow-mode look counts too, so it does not
+  ask on every run), at results older than the last `keepRecentTurns` turns, skipping pinned messages, the results of
+  the latest tool group, stubs, results under `minItemTokens` and results with no ID. With less than `minSavedTokens`
+  of old output it does not ask; after the answers, a batch that saves less than that is dropped.
+- **One Bool question per result, in one classifier call** (at most `maxItems`, the oldest first), "is it no longer
+  needed", shown the request, the assistant's reply and each result's tool, arguments, size, age and the head and tail
+  of its output. A result goes when the answer is at least `thresholds.evict` (0.8). No answer, no eviction.
+- **The stub** names the tool, its arguments and its size and says to call the tool again; that is how the content
+  comes back (the model has no tool to read a session file).
+- **The counts** are `eviction` in `settings.json` (`compaction.EvictionSettings`), not hook thresholds: thresholds are
+  probabilities in [0, 1] and the policy file validates them as such. The binaries pass them in, as they pass tiers.
+- **The decision record** is one per classifier call: `evict` with the count, tokens saved and tool names, or `keep`
+  with why; `acted` is false in shadow mode.
+
+**Tradeoffs.** A run that never ends never evicts: a 60-turn autonomous run is left to compaction. That is the price of
+a still prefix, and the mid-run cost of an edit is the whole conversation written again on every request until the next
+one. A new run after an hour of idling has lost its cache anyway, so evicting then is free; one a minute later is not,
+which is what `everyTurns` and `minSavedTokens` are for. Tool output is untrusted text in the classifier's prompt; the
+worst it can do is keep a result. Eviction resets the cache-miss detector, so its cost shows in the hit ratio rather than
+in the waste. The decision about *what to keep* is only as good as the classifier; the Sprint 18 eval (CORE-112) measures
+it, and until then the hook stays in shadow mode.
+

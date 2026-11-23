@@ -518,7 +518,7 @@ these docs).
 | `Approver`, `ApproverFunc` | approval.go | The host interface that answers an ask |
 | `AfterToolCallHook`, `ResultOverride` | extension.go | Override a tool result |
 | `TransformContextHook`, `TurnInfo` | extension.go | Rewrite a provider request |
-| `PrepareRequestHook`, `RequestState` | extension.go | Change the model, thinking level, tools and messages of the next request |
+| `PrepareRequestHook`, `RequestState`, `ContextEdit` | extension.go | Change the model, thinking level, tools and messages of the next request, or edit earlier tool results for good (`ContextEdits`, written as `context_edit` entries) |
 | `FinishTurnHook`, `TurnOutcome`, `TurnDecision` | extension.go | Continue, end or switch model after a turn |
 | `BeforeCompactHook`, `CompactionPrep` | extension.go | Adjust or cancel a compaction |
 | `SessionEndHook`, `SessionEndInfo` | extension.go | Run when an agent closes |

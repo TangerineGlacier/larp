@@ -23,6 +23,11 @@ fixtures that carry it.
 
 ### Additions (no migration needed)
 
+- **Context edits from hooks** (CORE-110): `RequestState.ContextEdits` and `ContextEdit` (`messageId`, `content`): a
+  `PrepareRequest` hook's permanent replacement of a tool result's content, written by the agent as a `context_edit`
+  session entry (pi's own entry type) and applied to its conversation and to the request. Hooks that do not set it see
+  no change.
+
 - **Cache stats** (CORE-114): `CacheStats` (`promptTokens`, `readTokens`, `writeTokens`, `hitRatio`) and
   `Usage.CacheStats()`; optional `cache` and `cumulativeCache` on the `usage` event, optional `cache` on `agent_end`
   and on `SessionStats` (`get_session_stats`). All are larp extras, absent when there are no prompt tokens, so recorded

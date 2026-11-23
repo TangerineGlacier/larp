@@ -5,6 +5,14 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **Relevance eviction** (Sprint 18, CORE-110; D-096; `docs/context.md`): the `evict` decision hook replaces old tool
+  output the assistant no longer needs with a one-line stub that names the tool and its arguments. One batched
+  classifier call with a yes/no question per result, at the start of a run only (never in the middle of one, so the
+  cached prefix stays still), at most every 5 turns, only for results older than the last 6 turns, and only when it
+  saves enough to pay for rewriting the cache. Each eviction is a `context_edit` session entry, so resume and pi see
+  the same view. Shadow by default (`hooks.evict`); `eviction` in `settings.json` sets the counts. For extensions:
+  `RequestState.ContextEdits` makes a `PrepareRequest` hook's edit to a tool result permanent.
+
 - **Cache stats** (Sprint 18, CORE-114; D-095): `usage` events carry `cache` (this call) and `cumulativeCache` (the run
   so far), `agent_end` carries the run's `cache`, and `get_session_stats` the session's: prompt, read and write tokens
   and the hit ratio. `larp -p --mode json` ends each run with the `agent_end` line. Absent when no prompt tokens were

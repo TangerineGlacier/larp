@@ -141,7 +141,7 @@ func serve(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writ
 	for _, w := range warnings {
 		logger.Warn(w)
 	}
-	layer, err := decide.Load(decide.LoadOptions{Home: home, Project: cwd, Backends: st.DecideBackends(), Tiers: tiers, Logger: logger})
+	layer, err := decide.Load(decide.LoadOptions{Home: home, Project: cwd, Backends: st.DecideBackends(), Tiers: tiers, Evict: st.EvictionSettings(), Logger: logger})
 	if err != nil {
 		return err
 	}

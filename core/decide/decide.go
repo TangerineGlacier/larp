@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/TangerineGlacier/larp/core/compaction"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/decide/classify"
 	"github.com/TangerineGlacier/larp/core/decide/decisionlog"
@@ -29,6 +30,8 @@ type Deps struct {
 	Classifier contract.Classifier
 	// Tiers are the model tiers (Options.Tiers), for the hooks that switch models.
 	Tiers route.Set
+	// Evict is Options.Evict with its defaults filled in.
+	Evict compaction.EvictionSettings
 	// Log records the hook's decisions and outcomes in the session and reports each decision
 	// as a decision event.
 	Log *decisionlog.Log
@@ -55,6 +58,8 @@ type Options struct {
 	// Tiers are the model tiers the routing hooks choose between (settings models.tiers,
 	// resolved by the binary). A tier left out falls back to the session's model.
 	Tiers route.Set
+	// Evict tunes the evict hook (settings.json eviction); zero fields take the defaults.
+	Evict compaction.EvictionSettings
 	// Builders add to or replace the hook implementations that ship with larp, by hook.
 	// Tests use it, and so can a program that embeds the engine.
 	Builders map[policy.Hook]Builder
@@ -144,7 +149,7 @@ func (l *Layer) Setup(api contract.ExtensionAPI) error {
 		if log == nil {
 			log = decisionlog.New(appender{api}, decisionlog.WithEvents(api.EmitDecision))
 		}
-		d := Deps{Hook: h, Policy: hp, Classifier: l.classifier(hp), Tiers: l.opts.Tiers, Log: log, Logger: l.log.With("hook", string(h))}
+		d := Deps{Hook: h, Policy: hp, Classifier: l.classifier(hp), Tiers: l.opts.Tiers, Evict: l.opts.Evict.Resolved(), Log: log, Logger: l.log.With("hook", string(h))}
 		if err := build(api, d); err != nil {
 			return fmt.Errorf("decision hook %s: %w", h, err)
 		}
@@ -235,6 +240,8 @@ type LoadOptions struct {
 	Backends map[string]classify.BackendConfig
 	// Tiers are the resolved model tiers (Options.Tiers).
 	Tiers route.Set
+	// Evict tunes the evict hook (Options.Evict).
+	Evict compaction.EvictionSettings
 	// Logger receives the policy's warnings and diagnostics; nil discards them.
 	Logger *slog.Logger
 }
@@ -262,5 +269,5 @@ func Load(o LoadOptions) (*Layer, error) {
 	for _, w := range tierWarnings(loaded.Policy, o.Tiers) {
 		log.Warn(w)
 	}
-	return Extension(Options{Policy: loaded.Policy, Backends: o.Backends, Tiers: o.Tiers, Logger: log}), nil
+	return Extension(Options{Policy: loaded.Policy, Backends: o.Backends, Tiers: o.Tiers, Evict: o.Evict, Logger: log}), nil
 }
