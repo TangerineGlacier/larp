@@ -164,7 +164,7 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 		logger.Warn(w)
 	}
 	r.tiers = tiers
-	layer, err := decide.Load(decide.LoadOptions{Home: r.home, Project: cwd, Backends: r.settings.DecideBackends(), Tiers: tiers, Evict: r.settings.EvictionSettings(), Logger: logger})
+	layer, err := decide.Load(decide.LoadOptions{Home: r.home, Project: cwd, Backends: r.settings.DecideBackends(), Tiers: tiers, Evict: r.settings.EvictionSettings(), Compaction: r.settings.CompactionSettings(), Logger: logger})
 	if err != nil {
 		return nil, err
 	}

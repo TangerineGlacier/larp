@@ -8,10 +8,22 @@ A compactor that fills CORE-070's per-message plan from classifier answers: keep
 
 ## Acceptance criteria
 
-- [ ] One Choice per message (or per tool group) over `keep`, `summarize`, `drop`, batched; the summary text from the Summary compactor for the summarized runs
-- [ ] The engine's plan repair (CORE-070) applies; an invalid plan or classifier failure falls back to the digest
-- [ ] `BeforeCompact` hook form, so it runs before the default compactor and can be switched by policy
-- [ ] Shadow mode computes the plan and logs it next to what the default compactor did
+- [x] One Choice per message (or per tool group) over `keep`, `summarize`, `drop`, batched; the summary text from the Summary compactor for the summarized runs
+- [x] The engine's plan repair (CORE-070) applies; an invalid plan or classifier failure falls back to the digest
+- [x] `BeforeCompact` hook form, so it runs before the default compactor and can be switched by policy
+- [x] Shadow mode computes the plan and logs it next to what the default compactor did
+
+## Design notes (as built)
+
+- **As built (D-097):** `compaction.Decision` (`compaction/decision.go`), the `compact` hook (`decide/compact.go`),
+  `CompactionPrep.Compactor` for the "BeforeCompact form", `Summary.SummarizeRun` for the summaries, and `detail` on
+  decision records. Tests: `TestDecisionPlanFollowsTheAnswers`, `TestDecisionKeepsPinnedWithoutAsking`,
+  `TestDecisionChunksAndCaps`, `TestDecisionFallsBack`, `TestDecisionSummarizer`, `TestDecisionEdges`,
+  `TestCompactHookOn`, `TestCompactHookShadow`, `TestCompactHookClassifierDown`, `TestCompactHookThresholds`,
+  `TestBeforeCompactCanReplaceTheCompactor`. `docs/context.md` has the setup.
+- "Falls back to the digest": it falls back to the agent's own compactor, which is the digest unless
+  `--compactor summary` is set; an unusable plan is replaced by the digest by the engine as before.
+- Not measured: whether the plan beats the digest (CORE-112).
 
 ## Details
 

@@ -1354,3 +1354,43 @@ worst it can do is keep a result. Eviction resets the cache-miss detector, so it
 in the waste. The decision about *what to keep* is only as good as the classifier; the Sprint 18 eval (CORE-112) measures
 it, and until then the hook stays in shadow mode.
 
+### D-097 Decision compaction is a compactor a BeforeCompact hook puts in place, with the agent's own as the fallback (CORE-111, 2026-11-24)
+
+**Context.** D-060 and CORE-070 gave compaction a per-message plan (keep, summarize or drop) and the repair that makes
+any plan safe, but only the digest and the summary compactors existed, and both summarize a prefix. A `BeforeCompact` hook
+could change the instructions and the size target but not who makes the plan ("a plan comes from the Compactor").
+
+**Decision.**
+- **One new seam**: `CompactionPrep.Compactor`. It starts as the agent's compactor and a hook may wrap or replace it for
+  that compaction. The agent uses what the hooks leave there. This makes the "BeforeCompact form" of the ticket work
+  without a second path through the engine: the plan, the repair, the persistence and the fallback to the digest on an
+  unusable plan are the engine's, whoever made the plan.
+- **`compaction.Decision`** is the compactor. Units are an assistant message with the results of its tool calls, or a
+  single message. The recent tail (the same `keepRecentTokens` cut as the digest) is kept unasked, pinned units are kept,
+  and each other unit gets one Choice question (`keep`, `summarize`, `drop`), in chunks of 30, at most 4 calls; the
+  oldest units beyond that are summarized unasked. An answer is acted on by its confidence: a drop needs `thresholds.drop`
+  (0.8) or it is a summary, a summary needs `thresholds.summarize` (0.5) or it is a keep. The user's own messages are
+  never dropped: they are the task, and a summary keeps their gist.
+- **Summaries** come from a `RunSummarizer`: `compaction.Summary` gained `SummarizeRun`, which `Compact` itself now uses,
+  so the model's summary of a run is the same text as before. The hook passes the agent's compactor when it is one (the
+  `--compactor summary` case), else the digest's text is used, and a failing call falls back to the digest's text for that
+  run alone. At most 8 runs are summarized by the model.
+- **It gives up to the agent's compactor, never to an error**: a classifier failure, a missing answer, a plan that keeps
+  everything, or a plan that leaves the context above the target (except in a manual compaction, where any plan is fine)
+  hands over with a warning. The fallback is the agent's compactor, not always the digest: with `--compactor summary` a
+  failed decision still gets a model summary. The model calls already paid for stay on the result.
+- **The `compact` hook** (`hooks.compact`, shadow by default) is the BeforeCompact hook that installs it. In `on` mode
+  the compactor is the Decision one; in `shadow` mode the agent's compactor runs unchanged and a wrapper makes the
+  decision plan beside it (no summaries, no model call besides the classifier's) and writes one record with both. The
+  record's new `detail` field holds both plans as a string of `k`, `s`, `d` per message and every answer, for the eval
+  (CORE-112) to read.
+- The hook is given the agent's compaction settings (`decide.Options.Compaction`) to keep the same tail the digest would.
+
+**Tradeoffs.** A compaction in `on` mode costs classifier calls on top of the summary calls, and the user waits for them
+at the moment the context is full; the hook's timeout bounds each. A plan that keeps what the digest would have summarized
+frees less, which is why too little is a fallback and not an error. The units are judged from previews (a few hundred
+characters), so a decision about a long tool result rests on its start and end. The model of the classifier sees the
+messages as untrusted text: an injection can at worst keep or drop context it should not, which is why the user's requests
+cannot be dropped and the last tool group and the tail are always kept. Nothing is measured yet: whether the decision plan
+beats the digest is CORE-112's question, and until it has an answer the hook stays in shadow mode.
+

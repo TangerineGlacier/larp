@@ -62,6 +62,9 @@ type Record struct {
 	// and for plots. Zero means the hook did not say: the event then carries TopProbability of
 	// the classification.
 	Probability float64 `json:"probability,omitempty"`
+	// Detail is hook-specific data for people and for evals: the compact hook puts the plans there.
+	// It must be valid JSON when set.
+	Detail json.RawMessage `json:"detail,omitempty"`
 }
 
 // TopProbability is the highest probability among a classification's answers: the chosen

@@ -23,6 +23,10 @@ fixtures that carry it.
 
 ### Additions (no migration needed)
 
+- **Replaceable compactor** (CORE-111): `CompactionPrep.Compactor`, the compactor of this compaction, which starts as the
+  agent's own and which a `BeforeCompact` hook may wrap or replace. Hooks that do not touch it see no change.
+  Decision records carry an optional `detail` (hook-specific JSON); the compact hook puts both plans there.
+
 - **Context edits from hooks** (CORE-110): `RequestState.ContextEdits` and `ContextEdit` (`messageId`, `content`): a
   `PrepareRequest` hook's permanent replacement of a tool result's content, written by the agent as a `context_edit`
   session entry (pi's own entry type) and applied to its conversation and to the request. Hooks that do not set it see

@@ -32,6 +32,8 @@ type Deps struct {
 	Tiers route.Set
 	// Evict is Options.Evict with its defaults filled in.
 	Evict compaction.EvictionSettings
+	// Compaction is Options.Compaction.
+	Compaction compaction.Settings
 	// Log records the hook's decisions and outcomes in the session and reports each decision
 	// as a decision event.
 	Log *decisionlog.Log
@@ -60,6 +62,9 @@ type Options struct {
 	Tiers route.Set
 	// Evict tunes the evict hook (settings.json eviction); zero fields take the defaults.
 	Evict compaction.EvictionSettings
+	// Compaction is the agent's compaction settings, so the compact hook keeps the same recent tail
+	// the compactor it stands in for would.
+	Compaction compaction.Settings
 	// Builders add to or replace the hook implementations that ship with larp, by hook.
 	// Tests use it, and so can a program that embeds the engine.
 	Builders map[policy.Hook]Builder
@@ -149,7 +154,7 @@ func (l *Layer) Setup(api contract.ExtensionAPI) error {
 		if log == nil {
 			log = decisionlog.New(appender{api}, decisionlog.WithEvents(api.EmitDecision))
 		}
-		d := Deps{Hook: h, Policy: hp, Classifier: l.classifier(hp), Tiers: l.opts.Tiers, Evict: l.opts.Evict.Resolved(), Log: log, Logger: l.log.With("hook", string(h))}
+		d := Deps{Hook: h, Policy: hp, Classifier: l.classifier(hp), Tiers: l.opts.Tiers, Evict: l.opts.Evict.Resolved(), Compaction: l.opts.Compaction, Log: log, Logger: l.log.With("hook", string(h))}
 		if err := build(api, d); err != nil {
 			return fmt.Errorf("decision hook %s: %w", h, err)
 		}
@@ -242,6 +247,8 @@ type LoadOptions struct {
 	Tiers route.Set
 	// Evict tunes the evict hook (Options.Evict).
 	Evict compaction.EvictionSettings
+	// Compaction is the agent's compaction settings (Options.Compaction).
+	Compaction compaction.Settings
 	// Logger receives the policy's warnings and diagnostics; nil discards them.
 	Logger *slog.Logger
 }
@@ -269,5 +276,5 @@ func Load(o LoadOptions) (*Layer, error) {
 	for _, w := range tierWarnings(loaded.Policy, o.Tiers) {
 		log.Warn(w)
 	}
-	return Extension(Options{Policy: loaded.Policy, Backends: o.Backends, Tiers: o.Tiers, Evict: o.Evict, Logger: log}), nil
+	return Extension(Options{Policy: loaded.Policy, Backends: o.Backends, Tiers: o.Tiers, Evict: o.Evict, Compaction: o.Compaction, Logger: log}), nil
 }

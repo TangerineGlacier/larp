@@ -180,6 +180,12 @@ type CompactionPrep struct {
 	// compacted then ends the run with the provider's error.
 	Skip       bool
 	SkipReason string
+	// Compactor makes the plan of this compaction. It starts as the agent's compactor (the
+	// digest unless Options.Compactor says otherwise); a hook may replace it for this compaction,
+	// or wrap it, as the compact decision hook does (CORE-111, a larp extra). Setting it to nil
+	// leaves the agent's compactor in place. A plan that cannot be applied is replaced by the
+	// digest's, whoever made it.
+	Compactor Compactor
 }
 
 // BeforeCompactHook adjusts a compaction before the compactor runs. A hook that fails is skipped.

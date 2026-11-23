@@ -78,10 +78,45 @@ func (s *Summary) Compact(ctx context.Context, in contract.CompactionInput) (*co
 		res.Details = mergeDetails(res.Details, map[string]string{"fallback": reason})
 		return res, nil
 	}
-	if in.Provider == nil {
-		return fallback(nil, "no provider")
+	text, usage, err := s.SummarizeRun(ctx, in, in.Messages[:cut])
+	switch {
+	case ctx.Err() != nil:
+		return nil, ctx.Err()
+	case err != nil:
+		return fallback(usage, err.Error())
 	}
+	clock := s.Clock
+	if clock == nil {
+		clock = time.Now
+	}
+	details, _ := json.Marshal(map[string]int{"compactedMessages": cut})
+	res := contract.PrefixPlan(len(in.Messages), cut, &contract.CompactionSummaryMessage{
+		Timestamp: clock().UnixMilli(), Summary: text, TokensBefore: in.EstimatedTokens,
+	})
+	if res == nil {
+		return nil, nil
+	}
+	res.Details, res.Usage = details, usage
+	return res, nil
+}
 
+// RunSummarizer summarizes a stretch of the conversation with the model, for the compactors that
+// replace parts of it (Decision, CORE-111).
+type RunSummarizer interface {
+	// SummarizeRun returns the summary text of run, with the model that in names, and the usage of
+	// the call (set even when err is not). An error means no usable summary: the caller falls back.
+	SummarizeRun(ctx context.Context, in contract.CompactionInput, run contract.Messages) (string, *contract.Usage, error)
+}
+
+var _ RunSummarizer = (*Summary)(nil)
+
+// SummarizeRun implements RunSummarizer: it asks the model, through in.Provider, for a summary of
+// run in the form SummaryPrompt describes, with in.Instructions as extra guidance. It fails when
+// there is no provider, the call fails or times out, or the summary is empty or over-long.
+func (s *Summary) SummarizeRun(ctx context.Context, in contract.CompactionInput, run contract.Messages) (string, *contract.Usage, error) {
+	if in.Provider == nil {
+		return "", nil, errors.New("no provider")
+	}
 	maxOut := s.MaxSummaryTokens
 	if maxOut <= 0 {
 		maxOut = 2000
@@ -91,7 +126,7 @@ func (s *Summary) Compact(ctx context.Context, in contract.CompactionInput) (*co
 		window = 100_000
 	}
 	inputBudget := max(window-maxOut-4000, 2000) // room for the prompt and framing
-	transcript := Transcript(in.Messages[:cut], inputBudget)
+	transcript := Transcript(run, inputBudget)
 	framing := "Summarize the transcript above as instructed."
 	if extra := strings.TrimSpace(in.Instructions); extra != "" {
 		framing += "\n\nAdditional instructions from the user for this summary:\n" + extra
@@ -114,28 +149,16 @@ func (s *Summary) Compact(ctx context.Context, in contract.CompactionInput) (*co
 	text, usage, err := collect(callCtx, in.Provider, req)
 	switch {
 	case ctx.Err() != nil:
-		return nil, ctx.Err()
+		return "", usage, ctx.Err()
 	case err != nil:
-		return fallback(usage, err.Error())
+		return "", usage, err
 	case strings.TrimSpace(text) == "":
-		return fallback(usage, "the model returned an empty summary")
+		return "", usage, errors.New("the model returned an empty summary")
 	case textTokens(text) > maxOut*3/2:
-		return fallback(usage, fmt.Sprintf("the summary was too long (about %d tokens, limit %d)", textTokens(text), maxOut))
+		return "", usage, fmt.Errorf("the summary was too long (about %d tokens, limit %d)", textTokens(text), maxOut)
 	}
-	clock := s.Clock
-	if clock == nil {
-		clock = time.Now
-	}
-	header := fmt.Sprintf("[Earlier conversation compacted: %d messages were replaced by this summary to save context. The full history is still in the session file.]\n\n", cut)
-	details, _ := json.Marshal(map[string]int{"compactedMessages": cut})
-	res := contract.PrefixPlan(len(in.Messages), cut, &contract.CompactionSummaryMessage{
-		Timestamp: clock().UnixMilli(), Summary: header + strings.TrimSpace(text), TokensBefore: in.EstimatedTokens,
-	})
-	if res == nil {
-		return nil, nil
-	}
-	res.Details, res.Usage = details, usage
-	return res, nil
+	header := fmt.Sprintf("[Earlier conversation compacted: %d messages were replaced by this summary to save context. The full history is still in the session file.]\n\n", len(run))
+	return header + strings.TrimSpace(text), usage, nil
 }
 
 // collect runs one provider call and returns its text and usage (usage may be set even

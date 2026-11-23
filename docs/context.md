@@ -2,7 +2,7 @@
 
 larp keeps long sessions small in three ways (PLAN D2, Sprint 18): it marks the stable start of every request for the
 provider's prompt cache, it replaces old tool output nobody needs any more with a one-line stub, and (CORE-111) it can
-let a decision model choose what compaction keeps. This page covers the first two. The decision layer's setup, modes and
+let a decision model choose what compaction keeps. All three are on this page. The decision layer's setup, modes and
 backends are in [`docs/permissions.md`](permissions.md); `shadow` mode, which only records what a hook would do, is the
 default for every hook.
 
@@ -97,3 +97,58 @@ nothing; change `mode` to `on` once the log looks right. The counts are `evictio
 Each evicted result is a `context_edit` entry in the session (pi's own entry type), so `larp --resume`, `larp-rpc` and
 pi rebuild the same shorter conversation. Extensions do the same through `RequestState.ContextEdits` in a
 `PrepareRequest` hook (`docs/extensions.md`).
+
+## Compaction planned by a decision model
+
+When the context nears the model's window, or you run `/compact`, the agent's compactor replaces the old part of the
+conversation with a summary. The default compactor (the digest, or the summary with `--compactor summary`) summarizes
+everything before the recent tail. The `compact` hook (CORE-111, D-097) lets a decision model choose, message by
+message, instead: keep it word for word, summarize it, or drop it.
+
+### What it asks
+
+For each message older than the recent tail (about 20,000 tokens, as `compaction.keepRecentTokens` says), or for each
+assistant message together with the results of its tool calls, one yes-or-no-or-maybe question with three answers:
+
+| Answer | Meaning | Becomes |
+|---|---|---|
+| `keep` | the assistant is likely to rely on exactly what it says, or it is the user's request or a decision | the message, unchanged |
+| `summarize` | it matters for the story but not word for word | part of a summary |
+| `drop` | a dead end, a superseded result, noise | gone from the context |
+
+The classifier sees your first request, the latest activity, and for each item a short preview (a tool's name and
+arguments, the start and end of its output). An answer is acted on only when its confidence reaches
+`thresholds.summarize` (default 0.5) or, for a drop, `thresholds.drop` (default 0.8); a drop below that is only a
+summary, and a summary below its threshold is a keep. Your own messages are never dropped, at most summarized, and
+pinned messages are always kept. At most 30 items go in one call and at most 4 calls are made; the oldest items beyond
+that are summarized without asking.
+
+Each run of summarized messages becomes one summary. Its text comes from the model when the agent's compactor is the
+summary one (one call per run, at most 8; the rest get the digest's text), else from the digest, which needs no call.
+A summary that fails falls back to the digest's text for that run. The usual repairs apply to the plan as to any: a
+tool call and its results share one disposition, and the last messages and their tool group are always kept.
+
+### When it gives up
+
+It never fails the compaction. A classifier that is down, an answer it cannot use, a plan that keeps everything or
+frees too little to get under the target, all hand the compaction to the agent's own compactor, with a warning
+(`compaction_fallback`) and a decision record that says why.
+
+### Setting it up
+
+```json
+{"hooks": {"compact": {"mode": "shadow", "tiers": ["local"], "timeout": "20s", "thresholds": {"drop": 0.9}}}}
+```
+
+A compaction asks up to four questions' worth in a row, so raise the hook's `timeout` for a slow backend.
+
+- **`shadow`** (the default): the agent's compactor does the compaction as it always did. Beside it the hook makes
+  the decision plan, without summaries, and records both in one decision record (`larp decisions <session>`): how many
+  messages each plan keeps, summarizes and drops, the estimated size after, and in `detail` each plan as a string with a
+  letter per message (`k`, `s`, `d`) and the classifier's answer for every item. Run it for a while and compare.
+- **`on`**: the decision plan is the compaction. In the session it is a `compaction` entry for a leading cut, if the
+  plan summarizes the first messages, and `context_edit` entries for everything else (pi's own entries), so a resumed
+  session and pi see the same context.
+
+For extensions, `CompactionPrep.Compactor` in a `BeforeCompact` hook is the compactor of this compaction: it starts as
+the agent's, and a hook may wrap or replace it (`docs/extensions.md`).

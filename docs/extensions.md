@@ -151,6 +151,17 @@ add tools rather than replace them, and keep the set stable when you can.
 A tool is deferred by setting `ToolSpec.Exposure = contract.ExposureDeferred`. It is registered and can run, but the
 model is not told about it (and the `tools` prompt section does not list it) until a hook activates it.
 
+### BeforeCompact
+
+```go
+type BeforeCompactHook func(ctx context.Context, prep *CompactionPrep) error
+```
+
+Runs before every compaction. Edit `prep` in place: `Instructions` and `TargetTokens` guide the compactor, `Skip`
+cancels the compaction, and `Compactor` (CORE-111) is the compactor that will make the plan. It starts as the
+agent's own, and a hook may replace it for this compaction or wrap it; nil leaves the agent's in place. The `compact`
+decision hook wraps it (`docs/context.md`). A plan that cannot be applied is replaced by the digest's, whoever made it.
+
 ### FinishTurn
 
 ```go

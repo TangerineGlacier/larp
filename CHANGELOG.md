@@ -5,6 +5,14 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **Decision-model compaction** (Sprint 18, CORE-111; D-097; `docs/context.md`): the `compact` decision hook lets a
+  classifier plan compaction message by message: keep, summarize or drop each message or tool group older than the
+  recent tail, in batched calls. Summaries come from the Summary compactor, one call per run, or the digest. The plan
+  goes through the engine's usual repair; a classifier that is down, an unusable plan or one that frees too little
+  falls back to the agent's compactor with a warning. Shadow by default: the agent's compactor runs as before and both
+  plans are recorded side by side. For extensions: `CompactionPrep.Compactor` in a `BeforeCompact` hook, and
+  `compaction.Summary.SummarizeRun`.
+
 - **Relevance eviction** (Sprint 18, CORE-110; D-096; `docs/context.md`): the `evict` decision hook replaces old tool
   output the assistant no longer needs with a one-line stub that names the tool and its arguments. One batched
   classifier call with a yes/no question per result, at the start of a run only (never in the middle of one, so the
