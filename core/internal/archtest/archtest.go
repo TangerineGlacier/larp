@@ -44,6 +44,7 @@ var ranks = map[string]int{
 	"execenv":        1,
 	"execenv/docker": 2, // builds on execenv's helpers
 	"catalog":        1, // pi's embedded model catalog
+	"auth":           1, // stored provider credentials ($LARP_HOME/auth.json)
 	"bifrostx":       2, // the Bifrost adapter: contract, catalog and Bifrost (D-061)
 	"larptest":       1,
 	"tool":           2,
@@ -67,9 +68,11 @@ var ranks = map[string]int{
 	"decide/context":      3,
 	"decide/tools":        3,
 	"headless":            5,
+	"app":                 5, // the larp binary's composition root (no UI)
 	"teabridge":           5,
 	"rpc":                 6,
 	"cmd":                 7,
+	"cmd/larp/internal":   6, // larp's front ends (the TUI), imported by its main (D-088)
 	"examples":            7,
 	"examples/extensions": 6, // example extension libraries, used by the demo binaries
 	"internal/archtest":   7, // test-only tooling, may look at everything

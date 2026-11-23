@@ -1,4 +1,4 @@
-package main
+package tui
 
 import (
 	"context"
@@ -7,7 +7,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/TangerineGlacier/larp/core/agent"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/larptest"
 )
@@ -64,14 +63,10 @@ func TestMarkdownRendererWidthAndResize(t *testing.T) {
 
 func TestTUIStreamingMarkdown(t *testing.T) {
 	p := larptest.NewMockProvider(larptest.Turn().Text("# Title\n\n- bullet").Build())
-	a, err := agent.New(agent.Options{Provider: p})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer a.Close()
+	rt := newRuntime(t, p, "")
 
-	m := newTUIModel(context.Background(), a, nil, nil, nil)
-	defer m.sub.Close()
+	m := newTUIModel(context.Background(), rt, nil)
+	defer m.close()
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 
 	// Simulate streaming delta before MessageEnd.

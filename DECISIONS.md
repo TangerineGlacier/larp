@@ -1006,6 +1006,96 @@ allowing every external call.
   outside rule, and one inside the project under another name not at all.
 - Lexical, like the rest of the layer: a symbolic link inside the project that points outside is not followed.
 
+### D-086 Credentials in `$LARP_HOME/auth.json`, pi's shape (2026-11-21)
+`core/auth` (layer 1) stores provider credentials in pi's `auth.json` shape, `{"<provider>": {"type": "api_key",
+"key": "…"}}`, with 0600 permissions and atomic replacement. Each write re-reads the file first, so two larp processes
+do not undo each other's changes. Entries of other types (pi's `oauth`) are kept verbatim and ignored, so PLAN L1 can
+add OAuth to the same file. A stored key takes precedence over the provider's environment variable, as in pi:
+`app.UseCredentials` gives bifrostx's default client a `Getenv` that checks the store first. Because that lookup
+happens at request time, a key added with the TUI's `/login` works on the next request without restarting. Both
+binaries use it. This partly supersedes D-068's "API keys are not settings": they are still not in `settings.json`,
+but they are no longer environment-only. The OS keychain (`go-keyring`) is left for L1.
+
+### D-087 Tool-call approvals as a `BeforeToolCall` extension (2026-11-21) — superseded by D-089
+**Superseded (2026-11-23):** `core/approval` was removed when `main` was merged into Phase 3; the permission layer
+(D-081, D-082, D-085) judges every tool call, and the TUI's dialog and ⇧tab now drive it. See D-089. The text below
+is kept as it was decided.
+
+`core/approval` (layer 3, no UI) implements the human-in-the-loop half of PLAN D3's "risk tier, block, ask" as a
+`contract.Extension`, so it needs no engine change. It works in three steps:
+
+1. **Classify.** `Classify` gives each call a risk. `read`, `grep`, `find` and `ls` are read-only. Every other tool
+   is a change. A change counts as **large** when a write or edit touches 200 lines or more. It counts as
+   **destructive** when it writes over an existing file, or when the shell command matches a deletion or overwrite
+   pattern: `rm`, `find -delete`, `git reset --hard`, `git clean -f`, a force push, a `>` redirect other than to
+   `/dev/null`, `dd`, `mkfs`, `mv`/`cp`, recursive `chmod`/`chown`, `DROP TABLE`, `sudo`. The patterns err towards
+   asking.
+2. **Decide whether to ask.** The **mode** decides: `ask` asks about every change, `risky` asks only about large or
+   destructive ones, and `off` never asks. The mode can change at any time, including during a run, because it is
+   read for each call. The answer **always** allows that tool for the rest of the session.
+3. **Block on a refusal.** A denied call is blocked. The model is told the user declined and should wait for
+   instructions, so it does not try an alternative right away. An abort while a question is open blocks the call
+   without an error event.
+
+`Prompter` turns the asker into a channel that a Bubble Tea program can wait on. Tool calls are prepared in order, so
+questions arrive one at a time. Only interactive sessions ask. Print and JSON modes, `larp-rpc` and `RunTask` keep
+running every call. The web UI's dialog (RPC `extension_ui_request`, D3) can reuse the gate with its own asker.
+
+### D-088 `core/app` assembles the agent; the TUI is its own package (2026-11-21; amended by D-089)
+`cmd/larp` built the agent inline (settings, session, tools, prompt, compaction, model choice, skills), and the TUI
+sat in `package main` beside it, holding the agent, the skills and the env. That setup now lives in **`core/app`**
+(layer 5, no Charm): `app.Open(ctx, app.Config)` returns a `Runtime`, and front ends change things at runtime only
+through it:
+
+- the model: `SwitchModel`, which also saves the choice as the default in `settings.json` as pi's selector does, and
+  lists models with `Models`;
+- credentials: `SetAPIKey`, `RemoveAPIKey` and `Providers`;
+- approvals: `SetApprovalMode` and `SaveApprovalMode`, which writes `approvalMode` to `settings.json`.
+
+An interactive runtime with no usable model no longer exits. It starts on a placeholder provider, "none", whose
+requests fail with a hint to use `/login` or `/model`. A session saved on the placeholder picks a model again when it
+is resumed.
+
+The TUI moved to **`core/cmd/larp/internal/tui`** (archtest rank 6, under `cmd/`, so the Charm-at-the-edges rule is
+unchanged). It imports only `app`, `approval`, `teabridge` and `contract`, and it gained `/model`, `/login`,
+`/logout`, `/approvals`, `/help`, ⇧tab to cycle the approval mode, and the approval dialog. `main.go` keeps only
+flags, print mode and the call to `tui.Run`. This keeps D-071's single binary. `larp-rpc` uses
+`app.UseCredentials`; moving its per-session agent setup onto `app` is left for later, because `rpc.Options` builds
+agents itself.
+
+### D-089 One engine for tool-call approvals: the permission layer, with the TUI's dialog (2026-11-23)
+
+**Context.** `main` gained `core/approval` (D-087) while Phase 3 built `core/permission` and the decision layer
+(D-080 to D-085) on its own branch. Both judged every tool call before it ran, with different modes (`ask`/`risky`/`off`
+against `ask`/`auto`/`off`), different "allow always" (the whole tool against one rule) and different behaviour without
+a person (run everything against refuse). Two gates on one call would ask twice and disagree.
+
+**Decision.** The permission layer is the only engine. `core/approval` is removed. What `main` built around it stays,
+pointed at the permission layer:
+- `core/app` (D-088) loads the decision layer and the permission layer for both front ends: `app.Config.PermissionMode`
+  (from `--permission-mode`, else `permissions.mode`) and `app.Config.Approver` (print mode's `--approve-tty`).
+  `Runtime.PermissionMode`, `SetPermissionMode` and `SavePermissionMode` replace the approval-mode methods;
+  `settings.SavePermissionMode` writes `permissions.mode` and keeps the rest of the file. `approvalMode` and
+  `--approve` are gone.
+- The TUI asks through `teabridge.Approver` (CORE-099), so every hook's question reaches it, not only the permission
+  layer's. The dialog keeps the permission layer's choices (allow once, allow always with the rule it names, deny with a
+  note to the model) and gains `main`'s preview of the call: an edit's removed and added lines, the start of a written
+  file. ⇧tab cycles `ask` → `auto` → `off`; `/permissions [ask|auto|off|save]` (also `/approvals`) sets or saves it.
+- `risky` is dropped: without a classifier it would run anything its patterns miss (`curl … | sh`, `git push`); `auto`
+  is the mode that asks only about risky calls, by risk tier. "Allow always" grants the rule the question names
+  (`bash(npm test)`, `dir(/var/log)`, `write`), never every call of a shell; `/approvals reset` is gone, because grants
+  belong to the session and survive resuming it (D-081).
+- Print mode and `larp-rpc` keep D-081: a call that needs asking is refused without `--approve-tty` or a client, and
+  `--permission-mode off` restores running everything.
+- `$LARP_HOME/auth.json` (D-086), wherever `LARP_HOME` points, is a credential file for D-085: reading it always asks.
+- `app.UseCredentials` keeps the current Bifrost client's configuration (base URLs, keys given in code) and only puts
+  the credential store before the environment; it used to replace the client with defaults on every `app.Open`, which
+  dropped a test's fake endpoint and left the old client's workers running.
+
+**Tradeoffs.** Users of `main`'s TUI lose `risky` and tool-wide "always"; a shell command asked about once may ask again
+with other arguments. Their settings' `approvalMode` is ignored (it existed for two days). The dialog's preview is
+presentation only: whether a call asks is decided by the rules and the classifier, never by the preview's line counts.
+
 ## Dependencies
 
 | Module | Used in | Justification |

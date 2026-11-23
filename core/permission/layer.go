@@ -115,6 +115,9 @@ type Options struct {
 	Home string
 	// Auto decides calls in auto mode; nil means auto mode asks, as ask mode does.
 	Auto Decider
+	// Secrets are more files or directories that hold credentials, treated as SensitivePath
+	// treats its list: larp's own $LARP_HOME/auth.json, wherever LARP_HOME points (D-085).
+	Secrets []string
 	// Logger receives diagnostics; nil discards them.
 	Logger *slog.Logger
 }
@@ -127,6 +130,7 @@ type Layer struct {
 	allow, deny []Rule
 	projectDeny []Rule
 	dirs        []string // permissions.additionalDirectories, absolute
+	secrets     []string // Options.Secrets, absolute
 	home        string
 	overrideCWD bool
 	auto        Decider
@@ -159,6 +163,11 @@ func New(opts Options) (*Layer, error) {
 			d = filepath.Join(l.home, d[1:])
 		}
 		l.dirs = append(l.dirs, filepath.Clean(d))
+	}
+	for _, p := range opts.Secrets {
+		if p != "" {
+			l.secrets = append(l.secrets, filepath.Clean(p))
+		}
 	}
 	if l.log == nil {
 		l.log = slog.New(slog.NewTextHandler(io.Discard, nil))

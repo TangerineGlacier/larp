@@ -184,17 +184,19 @@ func TestFailedRunExitsNonZero(t *testing.T) {
 func TestFlagErrors(t *testing.T) {
 	home := t.TempDir()
 	cases := map[string][]string{
-		"no -p":             {"--mock", hello, "hi"},
-		"bad mode":          {"-p", "--mode", "yaml", "--mock", hello, "hi"},
-		"no message":        {"-p", "--mock", hello},
-		"continue + resume": {"-p", "-c", "-r", "x", "hi"},
-		"no-session + -c":   {"-p", "--no-session", "-c", "hi"},
-		"bad thinking":      {"-p", "--thinking", "huge", "hi"},
-		"mock + model":      {"-p", "--mock", hello, "--model", "anthropic/claude-sonnet-5-5", "hi"},
-		"bad compactor":     {"-p", "--mock", hello, "--compactor", "magic", "hi"},
-		"no key":            {"-p", "hi"},
-		"typo":              {"-p", "--model", "anthropic/claude-sonet-5-5", "hi"},
-		"bad resume":        {"-p", "-r", "does-not-exist", "hi"},
+		"no -p":              {"--mock", hello, "hi"},
+		"bad mode":           {"-p", "--mode", "yaml", "--mock", hello, "hi"},
+		"no message":         {"-p", "--mock", hello},
+		"continue + resume":  {"-p", "-c", "-r", "x", "hi"},
+		"no-session + -c":    {"-p", "--no-session", "-c", "hi"},
+		"bad thinking":       {"-p", "--thinking", "huge", "hi"},
+		"mock + model":       {"-p", "--mock", hello, "--model", "anthropic/claude-sonnet-5-5", "hi"},
+		"bad compactor":      {"-p", "--mock", hello, "--compactor", "magic", "hi"},
+		"no key":             {"-p", "hi"},
+		"typo":               {"-p", "--model", "anthropic/claude-sonet-5-5", "hi"},
+		"bad resume":         {"-p", "-r", "does-not-exist", "hi"},
+		"bad permission":     {"-p", "--permission-mode", "risky", "--mock", hello, "hi"},
+		"approve-tty in TUI": {"--approve-tty", "--mock", hello, "hi"},
 	}
 	for name, args := range cases {
 		if r := larp(t, home, "", append(args, "-C", t.TempDir())...); r.err == nil {
@@ -216,8 +218,14 @@ func TestRealModelIsResolved(t *testing.T) {
 	c := bifrostx.New(bifrostx.Config{Keys: map[string]string{"anthropic": "sk-test"}, BaseURLs: map[string]string{"anthropic": "http://127.0.0.1:1"}})
 	prev := bifrostx.Default()
 	bifrostx.SetDefault(c)
-	defer bifrostx.SetDefault(prev)
 	defer c.Close()
+	defer func() {
+		// The run's app.UseCredentials made its own client from c's configuration; close it too.
+		if d := bifrostx.Default(); d != c && d != prev {
+			d.Close()
+		}
+		bifrostx.SetDefault(prev)
+	}()
 	for _, p := range bifrostx.Providers() {
 		if env := bifrostx.EnvVar(p); env != "" {
 			t.Setenv(env, "")
@@ -521,4 +529,11 @@ func TestAutoModeWithAnUnreachableClassifierAsks(t *testing.T) {
 	if !found {
 		t.Errorf("no decision event with the classifier's failure:\n%s", r.out)
 	}
+}
+
+func TestHelpers(t *testing.T) {
+	if got := (exitError{130}).Error(); got != "exit status 130" {
+		t.Errorf("exitError = %q", got)
+	}
+	_ = stdinPiped() // a pipe or a terminal, depending on how the tests run; it must not panic
 }

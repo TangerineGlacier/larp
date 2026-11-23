@@ -6,6 +6,7 @@
 package settings
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -131,4 +132,92 @@ func (s Settings) CompactionSettings() compaction.Settings {
 		}
 	}
 	return out
+}
+
+// SaveDefaultModel records provider/model as the default model in home's settings file, as pi's
+// model selector does. Every other field in the file, including ones larp does not read, is kept.
+func SaveDefaultModel(home, provider, model string) error {
+	return update(home, map[string]any{"defaultProvider": provider, "defaultModel": model})
+}
+
+// SavePermissionMode records mode as permissions.mode in home's settings file, the default for
+// new sessions. The other permission settings and every other field are kept.
+func SavePermissionMode(home string, mode permission.Mode) error {
+	if _, err := permission.ParseMode(string(mode)); err != nil {
+		return fmt.Errorf("settings: %w", err)
+	}
+	return edit(home, func(raw map[string]json.RawMessage) error {
+		perms := map[string]json.RawMessage{}
+		if p, ok := raw["permissions"]; ok && len(bytes.TrimSpace(p)) > 0 && string(bytes.TrimSpace(p)) != "null" {
+			if err := json.Unmarshal(p, &perms); err != nil {
+				return fmt.Errorf("settings: permissions: %w", err)
+			}
+		}
+		b, err := json.Marshal(mode)
+		if err != nil {
+			return err
+		}
+		perms["mode"] = b
+		if raw["permissions"], err = json.Marshal(perms); err != nil {
+			return err
+		}
+		return nil
+	})
+}
+
+// update sets top-level fields of the settings file and writes it atomically.
+func update(home string, fields map[string]any) error {
+	return edit(home, func(raw map[string]json.RawMessage) error {
+		for k, v := range fields {
+			b, err := json.Marshal(v)
+			if err != nil {
+				return err
+			}
+			raw[k] = b
+		}
+		return nil
+	})
+}
+
+// edit reads home's settings file as raw top-level fields, lets change modify them, and writes
+// the file back atomically. Fields larp does not read are kept as they are.
+func edit(home string, change func(raw map[string]json.RawMessage) error) error {
+	path := filepath.Join(home, FileName)
+	raw := map[string]json.RawMessage{}
+	data, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return fmt.Errorf("settings: %w", err)
+	case len(bytes.TrimSpace(data)) > 0:
+		if err := json.Unmarshal(data, &raw); err != nil {
+			return fmt.Errorf("settings: %s: %w", path, err)
+		}
+	}
+	if err := change(raw); err != nil {
+		return err
+	}
+	out, err := json.MarshalIndent(raw, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return fmt.Errorf("settings: %w", err)
+	}
+	tmp, err := os.CreateTemp(home, ".settings-*.json")
+	if err != nil {
+		return fmt.Errorf("settings: %w", err)
+	}
+	defer os.Remove(tmp.Name()) // a no-op after the rename
+	if _, err := tmp.Write(append(out, '\n')); err != nil {
+		tmp.Close()
+		return fmt.Errorf("settings: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("settings: %w", err)
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return fmt.Errorf("settings: %w", err)
+	}
+	return nil
 }

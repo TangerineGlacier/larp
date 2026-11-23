@@ -43,6 +43,24 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
   project can only tighten), and decision records as `larp.decision` session entries in `core/decide/decisionlog`.
   `settings.json` takes `decide.backends`; `larp --show-policy` and `larp decisions <session>` are new; `larptest`
   has `MockClassifier`. No hook uses them yet (Sprint 15), so behaviour is unchanged.
+- **TUI decoupled from the CLI** (D-088): `core/app` builds the agent (settings, credentials, session, tools,
+  prompt, compaction, skills, model, and the permission and decision layers) for both print mode and the TUI. The TUI
+  moved to `core/cmd/larp/internal/tui` and only renders events and forwards input through `app.Runtime`.
+- **`/model` in the TUI:** a filterable picker over every provider's models. Providers with a key come first, and the
+  current model is marked. Choosing a model whose provider has no key asks for one. `/model provider/id[:level]`
+  switches directly, and a reference the catalog lacks (`ollama/<model>`) can be typed. The choice is saved as
+  `defaultProvider`/`defaultModel`.
+- **Providers and credentials** (D-086): `/login [provider]` stores an API key in `$LARP_HOME/auth.json` (pi's shape,
+  0600), and `/logout <provider>` removes it. A stored key wins over the environment variable. `larp-rpc` reads the
+  same file. `larp` without any key now opens the TUI with a hint instead of exiting. Reading `auth.json` always asks
+  (D-085, D-089).
+- **One approval engine** (D-089, merging `main` into Phase 3): the permission layer judges every tool call; the
+  short-lived `core/approval` gate (D-087), its `risky` mode, `--approve`, `approvalMode` and `/approvals reset` are
+  gone. The TUI's question shows what the call will do (the command, an edit as `-`/`+` lines, the start of a written
+  file) with the permission layer's choices: allow once, allow always (the rule it names), or deny with a note.
+  ⇧tab cycles `ask` → `auto` → `off`; `/permissions [ask|auto|off|save]` (or `/approvals`) sets the mode or saves it
+  as `permissions.mode`.
+
 - **Interactive TUI** (M7, first cut; D-071): `larp` without `-p` opens a Bubble Tea TUI in `core/cmd/larp` with
   streamed markdown replies (glamour), highlighted code blocks (`ctrl+y` copies the last one), tool calls with live
   output, steering while the agent runs, `esc` to abort, and a status bar with the model, turns and tokens.

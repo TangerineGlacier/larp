@@ -1,44 +1,25 @@
-package main
+package tui
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/TangerineGlacier/larp/core/agent"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/permission"
 	"github.com/TangerineGlacier/larp/core/teabridge"
-	"github.com/TangerineGlacier/larp/core/tool"
 )
-
-func key(s string) tea.KeyPressMsg {
-	switch s {
-	case "enter":
-		return tea.KeyPressMsg{Code: tea.KeyEnter}
-	case "esc":
-		return tea.KeyPressMsg{Code: tea.KeyEscape}
-	case "tab":
-		return tea.KeyPressMsg{Code: tea.KeyTab}
-	}
-	r := []rune(s)
-	return tea.KeyPressMsg{Code: r[0], Text: s}
-}
 
 // dialogModel is a TUI model with one request open. The returned channel carries the answer.
 func dialogModel(t *testing.T, req contract.ApprovalRequest) (*tuiModel, <-chan contract.ApprovalResponse) {
 	t.Helper()
-	a, err := agent.New(agent.Options{Provider: larptest.NewMockProvider(larptest.Turn().Text("ok").Build())})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(a.Close)
-	m := newTUIModel(context.Background(), a, nil, nil, nil)
-	t.Cleanup(m.sub.Close)
+	rt := newRuntime(t, larptest.NewMockProvider(larptest.Turn().Text("ok").Build()), "")
+	m := newTUIModel(context.Background(), rt, nil)
+	t.Cleanup(m.close)
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	got := make(chan contract.ApprovalResponse, 1)
 	m.Update(teabridge.ApprovalRequestMsg{Request: req, Reply: func(r contract.ApprovalResponse) { got <- r }})
@@ -231,56 +212,37 @@ type msgCollector struct{ ch chan tea.Msg }
 
 func (c *msgCollector) Send(m tea.Msg) { c.ch <- m }
 
-func askingAgent(t *testing.T, col *msgCollector) *agent.Agent {
+// askingModel is a TUI over a runtime in ask mode whose model writes a file, so the permission
+// layer asks; the questions go to col.
+func askingModel(t *testing.T, col *msgCollector) *tuiModel {
 	t.Helper()
-	p := larptest.NewMockProvider(larptest.Turn().ToolCall("ls", `{"path":"."}`).Build(), larptest.Turn().Text("all done").Build())
-	type params struct {
-		Path string `json:"path"`
-	}
-	ls := tool.New(contract.ToolSpec{Name: "ls", Description: "List.", InputSchema: json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"}}}`)},
-		func(_ context.Context, p params, _ *contract.ToolContext) (contract.ToolResult, error) {
-			return tool.Text("listed " + p.Path), nil
-		})
-	reg, err := tool.NewRegistry(ls)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, err := agent.New(agent.Options{Provider: p, Tools: reg, Extensions: []contract.Extension{tuiAskExt{}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.SetApprover(teabridge.NewApprover(col))
-	t.Cleanup(a.Close)
-	return a
-}
-
-type tuiAskExt struct{}
-
-func (tuiAskExt) Name() string { return "gate" }
-func (tuiAskExt) Setup(api contract.ExtensionAPI) error {
-	api.BeforeToolCall(func(context.Context, contract.ToolCallInfo) (contract.BeforeDecision, error) {
-		return contract.BeforeDecision{Ask: &contract.ApprovalRequest{Title: "List a directory?", Tier: "low"}}, nil
-	})
-	return nil
+	p := larptest.NewMockProvider(
+		larptest.Turn().ToolCall("write", `{"path":"x.txt","content":"x"}`).Build(), larptest.Turn().Text("all done").Build())
+	rt := newRuntime(t, p, permission.ModeAsk)
+	rt.Agent().SetApprover(teabridge.NewApprover(col))
+	t.Cleanup(func() { rt.Agent().SetApprover(nil) })
+	m := newTUIModel(context.Background(), rt, []string{"look"})
+	t.Cleanup(m.close)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	return m
 }
 
 func TestTUIAnswersAnAskFromARealRun(t *testing.T) {
 	t.Cleanup(func() { verifyNoLeaks(t) })
 	col := &msgCollector{ch: make(chan tea.Msg, 10)}
-	a := askingAgent(t, col)
-	m := newTUIModel(context.Background(), a, nil, nil, []string{"look"})
-	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m := askingModel(t, col)
 	m.Init()
 	pumpApproval(t, m, col, func(msg tea.Msg) {
 		if _, ok := msg.(teabridge.ApprovalRequestMsg); ok {
-			if view := plain(m.View().Content); !strings.Contains(view, "List a directory?") || !strings.Contains(view, "[low risk]") {
+			if view := plain(m.View().Content); !strings.Contains(view, "Allow the write tool?") || !strings.Contains(view, "[medium risk]") ||
+				!strings.Contains(view, "write x.txt") {
 				t.Errorf("dialog missing:\n%s", view)
 			}
 			m.Update(key("y"))
 		}
 	})
 	view := plain(m.View().Content)
-	if !strings.Contains(view, "allowed once: ls") || !strings.Contains(view, "all done") {
+	if !strings.Contains(view, "allowed once: write") || !strings.Contains(view, "all done") {
 		t.Errorf("view:\n%s", view)
 	}
 }
@@ -288,15 +250,13 @@ func TestTUIAnswersAnAskFromARealRun(t *testing.T) {
 func TestTUIAbortWhileTheDialogIsOpen(t *testing.T) {
 	t.Cleanup(func() { verifyNoLeaks(t) })
 	col := &msgCollector{ch: make(chan tea.Msg, 10)}
-	a := askingAgent(t, col)
-	m := newTUIModel(context.Background(), a, nil, nil, []string{"look"})
-	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m := askingModel(t, col)
 	m.Init()
 	sawEnded := false
 	pumpApproval(t, m, col, func(msg tea.Msg) {
 		switch msg.(type) {
 		case teabridge.ApprovalRequestMsg:
-			a.Abort() // the run is aborted while the dialog is open
+			m.agent.Abort() // the run is aborted while the dialog is open
 		case teabridge.ApprovalEndedMsg:
 			sawEnded = true
 			if len(m.dialogs) != 0 {

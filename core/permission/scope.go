@@ -53,6 +53,12 @@ func SensitivePath(abs, home string) bool {
 	return false
 }
 
+// sensitive reports whether abs holds credentials: SensitivePath, or one of the layer's Secrets.
+func (l *Layer) sensitive(abs string) bool {
+	return SensitivePath(abs, l.home) ||
+		(abs != "" && slices.ContainsFunc(l.secrets, func(p string) bool { return ancestorOrSelf(p, abs) }))
+}
+
 // scope is the directories that count as inside the working directory for a call: the working
 // directory, permissions.additionalDirectories, and the directory rules among the allow rules and
 // the session's grants.
@@ -83,7 +89,7 @@ func (l *Layer) prepare(c Call, scope []string) Call {
 		if !inside && !harmlessDevice(abs) && !slices.Contains(c.Outside, abs) {
 			c.Outside = append(c.Outside, abs)
 		}
-		if SensitivePath(abs, l.home) && !slices.Contains(c.Sensitive, abs) {
+		if l.sensitive(abs) && !slices.Contains(c.Sensitive, abs) {
 			c.Sensitive = append(c.Sensitive, abs)
 		}
 	}
@@ -122,12 +128,12 @@ func (l *Layer) prepare(c Call, scope []string) Call {
 // touchesSensitive reports whether a simple command names a sensitive path.
 func (l *Layer) touchesSensitive(cmd bashparse.Command) bool {
 	for _, p := range cmd.Paths {
-		if !p.Unknown && SensitivePath(p.Abs, l.home) {
+		if !p.Unknown && l.sensitive(p.Abs) {
 			return true
 		}
 	}
 	for _, r := range cmd.Redirects {
-		if r.Path != nil && !r.Path.Unknown && SensitivePath(r.Path.Abs, l.home) {
+		if r.Path != nil && !r.Path.Unknown && l.sensitive(r.Path.Abs) {
 			return true
 		}
 	}

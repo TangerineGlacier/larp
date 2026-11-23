@@ -107,6 +107,10 @@ func New(cfg Config) *Client {
 	return &Client{cfg: cfg}
 }
 
+// Config returns the configuration the client was made with, defaults filled in, so a caller can
+// make a client that differs in one field (app.UseCredentials adds the credential store).
+func (c *Client) Config() Config { return c.cfg }
+
 // Close stops Bifrost if it was started. Providers opened from the client must not be used after.
 func (c *Client) Close() {
 	c.mu.Lock()

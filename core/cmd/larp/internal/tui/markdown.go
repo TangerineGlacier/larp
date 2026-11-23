@@ -1,4 +1,4 @@
-package main
+package tui
 
 import (
 	"strings"
@@ -17,6 +17,7 @@ func newMarkdownRenderer(width int) *markdownRenderer {
 	return m
 }
 
+// SetWidth rebuilds the renderer for a new wrap width.
 func (m *markdownRenderer) SetWidth(width int) {
 	if width <= 0 {
 		width = 80
@@ -34,11 +35,14 @@ func (m *markdownRenderer) SetWidth(width int) {
 	}
 }
 
+// Render renders markdown without numbering its code blocks.
 func (m *markdownRenderer) Render(src string) string {
 	rendered, _ := m.RenderWithBlocks(src, 0)
 	return rendered
 }
 
+// RenderWithBlocks renders markdown with highlighted code blocks numbered from baseIndex (0: unnumbered)
+// and returns the blocks.
 func (m *markdownRenderer) RenderWithBlocks(src string, baseIndex int) (string, []codeBlock) {
 	if strings.TrimSpace(src) == "" {
 		return src, nil

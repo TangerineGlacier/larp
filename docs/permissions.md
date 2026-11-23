@@ -17,7 +17,8 @@ tool suite in a container (`docs/ARCHITECTURE.md`).
 | `off` | run | `--permission-mode off` |
 
 `larp-rpc` clients change the mode with `set_permission_mode` (`docs/rpc.md`). The flag wins over settings; the default
-is `ask`.
+is `ask`. In the TUI, ⇧tab cycles `ask` → `auto` → `off` for the session, `/permissions <mode>` sets one, and
+`/permissions save` writes the current mode to `permissions.mode` (D-089).
 
 ## What happens to a call
 
@@ -38,7 +39,8 @@ Each tool call is checked in this order, and the first step that settles it wins
    - Your `permissions.allow` rules, and the "allow always" grants of this session.
 3. **Credentials are asked about** in `ask` and `auto` mode, wherever they are and whatever the classifier would say:
    `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.azure`, `~/.kube`, `~/.config/gh`, `~/.config/gcloud`, `~/.docker/config.json`,
-   `~/.netrc`, `~/.git-credentials`, `~/.npmrc`, `~/.pypirc`, `/etc/shadow`, `/etc/sudoers`, and `.env` files
+   `~/.netrc`, `~/.git-credentials`, `~/.npmrc`, `~/.pypirc`, `/etc/shadow`, `/etc/sudoers`, larp's own
+   `$LARP_HOME/auth.json` (the keys `/login` stores, wherever `LARP_HOME` points), and `.env` files
    anywhere, the project's included (`.env.example`, `.env.sample`, `.env.template` and `.env.dist` are not). Only a
    rule or grant that names the tool or command (`bash(cat)`) lets such a call run without asking (D-085).
 4. **The mode.**

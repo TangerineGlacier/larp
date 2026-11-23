@@ -1,0 +1,282 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"go.uber.org/goleak"
+
+	"github.com/TangerineGlacier/larp/core/bifrostx"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/permission"
+	"github.com/TangerineGlacier/larp/core/settings"
+)
+
+func TestMain(m *testing.M) {
+	// Opening a real provider may start fasthttp's idle-connection cleaners (see cmd/larp's tests).
+	goleak.VerifyTestMain(m,
+		goleak.IgnoreAnyFunction("github.com/valyala/fasthttp.(*Client).mCleaner"),
+		goleak.IgnoreAnyFunction("github.com/valyala/fasthttp.(*HostClient).connsCleaner"))
+}
+
+// noKeys hides every provider key the environment may have.
+func noKeys(t *testing.T) {
+	t.Helper()
+	for _, p := range bifrostx.Providers() {
+		if env := bifrostx.EnvVar(p); env != "" {
+			t.Setenv(env, "")
+		}
+	}
+}
+
+func open(t *testing.T, cfg Config) *Runtime {
+	t.Helper()
+	if cfg.Home == "" {
+		cfg.Home = t.TempDir()
+	}
+	if cfg.CWD == "" {
+		cfg.CWD = t.TempDir()
+	}
+	rt, err := Open(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(rt.Close)
+	return rt
+}
+
+func TestOpenWithMock(t *testing.T) {
+	p := larptest.NewMockProvider(larptest.Turn().Text("hi").Build())
+	cwd := t.TempDir()
+	rt := open(t, Config{Provider: p, CWD: cwd, NoSession: true})
+	if rt.Env().CWD() != cwd || rt.Home() == "" || rt.Session() == nil || !rt.HasModel() || rt.Notice() != "" {
+		t.Errorf("runtime: cwd %q home %q", rt.Env().CWD(), rt.Home())
+	}
+	// The permission layer is there in every front end; with no settings it asks.
+	if rt.PermissionMode() != permission.ModeAsk {
+		t.Errorf("default permission mode %q", rt.PermissionMode())
+	}
+	r, err := rt.Agent().PromptText(context.Background(), "hello")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res := r.Wait(); res.FinalMessage.Content.Text() != "hi" {
+		t.Errorf("reply %q", res.FinalMessage.Content.Text())
+	}
+	if out, err := rt.Expand(context.Background(), "plain text"); err != nil || out != "plain text" {
+		t.Errorf("Expand = %q, %v", out, err)
+	}
+	if len(rt.Skills()) != 0 {
+		t.Error("skills in an empty directory")
+	}
+}
+
+func TestOpenErrors(t *testing.T) {
+	noKeys(t)
+	p := larptest.NewMockProvider()
+	for _, c := range []struct {
+		cfg  Config
+		want string
+	}{
+		{Config{Continue: true, Resume: "x"}, "either --continue or --resume"},
+		{Config{NoSession: true, Continue: true}, "--no-session"},
+		{Config{Thinking: "lots"}, "--thinking"},
+		{Config{Provider: p, Model: "sonnet"}, "either --mock or --model"},
+		{Config{Provider: p, Compactor: "magic"}, "--compactor"},
+		{Config{Continue: true, Provider: p}, "no session to continue"},
+		{Config{NoSession: true}, "no model"},                                         // print mode needs a model
+		{Config{NoSession: true, Interactive: true, Model: "nosuchmodel-x"}, "model"}, // a named model must resolve
+		{Config{Mock: filepath.Join(t.TempDir(), "missing.json")}, "missing.json"},
+	} {
+		c.cfg.Home, c.cfg.CWD = t.TempDir(), t.TempDir()
+		_, err := Open(context.Background(), c.cfg)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("Open(%+v) = %v, want %q", c.cfg, err, c.want)
+		}
+	}
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, settings.FileName), []byte(`{"permissions":{"mode":"sometimes"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(context.Background(), Config{Home: home, CWD: t.TempDir(), Provider: p, NoSession: true, Interactive: true}); err == nil {
+		t.Error("bad permissions.mode accepted")
+	}
+	if _, err := Open(context.Background(), Config{Home: t.TempDir(), CWD: t.TempDir(), Provider: p, NoSession: true, PermissionMode: "risky"}); err == nil ||
+		!strings.Contains(err.Error(), "--permission-mode") {
+		t.Errorf("bad PermissionMode: %v", err)
+	}
+}
+
+func TestNoModelThenLoginAndSwitch(t *testing.T) {
+	noKeys(t)
+	home := t.TempDir()
+	rt := open(t, Config{Home: home, Interactive: true})
+	if rt.HasModel() || !strings.Contains(rt.Notice(), "/login") {
+		t.Fatalf("HasModel %v, notice %q", rt.HasModel(), rt.Notice())
+	}
+	// A prompt fails with the hint instead of crashing.
+	r, err := rt.Agent().PromptText(context.Background(), "hi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res := r.Wait(); res.Reason != contract.EndError || !strings.Contains(res.FinalMessage.ErrorMessage, "/model") {
+		t.Errorf("placeholder run: %s %q", res.Reason, res.FinalMessage.ErrorMessage)
+	}
+
+	for _, p := range rt.Providers() {
+		if p.Ready() != (p.Source == KeyLocal) {
+			t.Errorf("%s ready=%v with source %s", p.Name, p.Ready(), p.Source)
+		}
+	}
+	var need *NeedKeyError
+	if _, _, err := rt.SwitchModel("anthropic/claude-opus-5-5"); !errors.As(err, &need) || need.Provider != "anthropic" || !strings.Contains(err.Error(), "ANTHROPIC_API_KEY") {
+		t.Fatalf("switch without a key: %v", err)
+	}
+	if err := rt.SetAPIKey("ollama", "x"); err == nil {
+		t.Error("key for a keyless provider accepted")
+	}
+	if err := rt.SetAPIKey("nosuch", "x"); err == nil {
+		t.Error("key for an unknown provider accepted")
+	}
+	if err := rt.SetAPIKey("anthropic", "sk-test"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(rt.CredentialsPath(), home) {
+		t.Errorf("credentials at %s", rt.CredentialsPath())
+	}
+	var anthropic ProviderStatus
+	for _, p := range rt.Providers() {
+		if p.Name == "anthropic" {
+			anthropic = p
+		}
+	}
+	if anthropic.Source != KeyStored || anthropic.Models == 0 {
+		t.Errorf("anthropic after login: %+v", anthropic)
+	}
+	models := rt.Models()
+	if len(models) == 0 || models[0].Info.Provider != "anthropic" || !models[0].Ready {
+		t.Fatalf("models with a key do not come first: %+v", models[0])
+	}
+
+	info, _, err := rt.SwitchModel("anthropic/claude-opus-5-5:high")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.ID != "claude-opus-5-5" || !rt.HasModel() || rt.Notice() != "" || rt.Agent().Thinking() != contract.ThinkingHigh {
+		t.Errorf("after switch: %+v thinking %s", info, rt.Agent().Thinking())
+	}
+	cur := 0
+	for _, m := range rt.Models() {
+		if m.Current {
+			cur++
+			if m.Ref() != "anthropic/claude-opus-5-5" {
+				t.Errorf("current model %s", m.Ref())
+			}
+		}
+	}
+	if cur != 1 {
+		t.Errorf("%d current models", cur)
+	}
+	st, err := settings.Load(home)
+	if err != nil || st.DefaultProvider != "anthropic" || st.DefaultModel != "claude-opus-5-5" {
+		t.Errorf("default not saved: %+v %v", st, err)
+	}
+	if _, _, err := rt.SwitchModel("nosuchmodel-zz"); err == nil {
+		t.Error("unknown model accepted")
+	}
+
+	removed, err := rt.RemoveAPIKey("anthropic")
+	if err != nil || !removed {
+		t.Errorf("RemoveAPIKey = %v, %v", removed, err)
+	}
+}
+
+func TestEnvKeyAndResumeAfterNoModel(t *testing.T) {
+	noKeys(t)
+	home, cwd := t.TempDir(), t.TempDir()
+	// A saved session that never had a model…
+	rt, err := Open(context.Background(), Config{Home: home, CWD: cwd, Interactive: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt.Close()
+	// …continues on a real model once a key is in the environment.
+	t.Setenv("GEMINI_API_KEY", "g-test")
+	rt = open(t, Config{Home: home, CWD: cwd, Interactive: true, Continue: true})
+	if !rt.HasModel() || rt.Agent().Provider().Info().Provider != "google" {
+		t.Errorf("continued on %+v", rt.Agent().Provider().Info())
+	}
+	for _, p := range rt.Providers() {
+		if p.Name == "google" && p.Source != KeyEnv {
+			t.Errorf("google key source %s", p.Source)
+		}
+	}
+}
+
+func TestPermissionSettings(t *testing.T) {
+	home := t.TempDir()
+	p := larptest.NewMockProvider()
+	rt := open(t, Config{Home: home, Provider: p, NoSession: true, Interactive: true})
+	if rt.PermissionMode() != permission.ModeAsk {
+		t.Fatalf("default mode %q", rt.PermissionMode())
+	}
+	if err := rt.SetPermissionMode(permission.ModeAuto); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.SetPermissionMode("yolo"); err == nil || rt.PermissionMode() != permission.ModeAuto {
+		t.Errorf("unknown mode: %v, mode %q", err, rt.PermissionMode())
+	}
+	if err := rt.SavePermissionMode(); err != nil {
+		t.Fatal(err)
+	}
+	// New sessions start in the saved mode, unless the configuration names one.
+	if m := open(t, Config{Home: home, Provider: p, NoSession: true}).PermissionMode(); m != permission.ModeAuto {
+		t.Errorf("saved mode not used: %q", m)
+	}
+	if m := open(t, Config{Home: home, Provider: p, NoSession: true, PermissionMode: "off"}).PermissionMode(); m != permission.ModeOff {
+		t.Errorf("configured mode not used: %q", m)
+	}
+}
+
+// TestPermissionsJudgeEveryCall: a print-mode runtime with no one to ask refuses a call that
+// needs asking, and an Approver given in the configuration is asked (D-081, CORE-098).
+func TestPermissionsJudgeEveryCall(t *testing.T) {
+	cwd := t.TempDir()
+	write := func() *larptest.MockProvider {
+		return larptest.NewMockProvider(
+			larptest.Turn().ToolCall("write", `{"path":"x.txt","content":"hi"}`).Build(),
+			larptest.Turn().Text("done").Build(),
+		)
+	}
+	rt := open(t, Config{Provider: write(), CWD: cwd, NoSession: true})
+	r, err := rt.Agent().PromptText(context.Background(), "write x.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Wait()
+	if _, err := os.Stat(filepath.Join(cwd, "x.txt")); err == nil {
+		t.Error("print mode with no approver ran a write that needs asking")
+	}
+
+	var asked []string
+	ap := contract.ApproverFunc(func(_ context.Context, req contract.ApprovalRequest) (contract.ApprovalResponse, error) {
+		asked = append(asked, req.ToolName)
+		return contract.ApprovalResponse{Choice: contract.AllowOnce}, nil
+	})
+	rt = open(t, Config{Provider: write(), CWD: cwd, NoSession: true, Approver: ap})
+	if r, err = rt.Agent().PromptText(context.Background(), "write x.txt"); err != nil {
+		t.Fatal(err)
+	}
+	r.Wait()
+	if len(asked) != 1 || asked[0] != "write" {
+		t.Errorf("asked %v", asked)
+	}
+	if data, err := os.ReadFile(filepath.Join(cwd, "x.txt")); err != nil || string(data) != "hi" {
+		t.Errorf("allowed write: %q %v", data, err)
+	}
+}

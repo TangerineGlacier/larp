@@ -1,4 +1,4 @@
-package main
+package tui
 
 import (
 	"context"
@@ -7,7 +7,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/TangerineGlacier/larp/core/agent"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/larptest"
 	"github.com/TangerineGlacier/larp/core/teabridge"
@@ -15,13 +14,9 @@ import (
 
 func decisionModel(t *testing.T) *tuiModel {
 	t.Helper()
-	a, err := agent.New(agent.Options{Provider: larptest.NewMockProvider(larptest.Turn().Text("ok").Build())})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(a.Close)
-	m := newTUIModel(context.Background(), a, nil, nil, nil)
-	t.Cleanup(m.sub.Close)
+	rt := newRuntime(t, larptest.NewMockProvider(larptest.Turn().Text("ok").Build()), "")
+	m := newTUIModel(context.Background(), rt, nil)
+	t.Cleanup(m.close)
 	m.Update(tea.WindowSizeMsg{Width: 110, Height: 24})
 	return m
 }

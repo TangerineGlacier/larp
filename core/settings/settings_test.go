@@ -9,6 +9,7 @@ import (
 
 	"github.com/TangerineGlacier/larp/core/compaction"
 	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/permission"
 )
 
 func writeSettings(t *testing.T, body string) string {
@@ -250,5 +251,51 @@ func TestPermissionsSettings(t *testing.T) {
 		if _, err := Load(home); err == nil || !strings.Contains(err.Error(), "permissions") {
 			t.Errorf("%s: %v", bad, err)
 		}
+	}
+}
+
+func TestSaveKeepsOtherFields(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, FileName)
+	if err := os.WriteFile(path, []byte(`{"theme":"dark","defaultModel":"old","compaction":{"enabled":false},
+		"permissions":{"allow":["bash(go test)"],"mode":"ask"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveDefaultModel(home, "google", "gemini-3.5-flash"); err != nil {
+		t.Fatal(err)
+	}
+	if err := SavePermissionMode(home, permission.ModeAuto); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Load(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := s.PermissionConfig()
+	if s.DefaultProvider != "google" || s.DefaultModel != "gemini-3.5-flash" || c.Mode != permission.ModeAuto ||
+		len(c.Allow) != 1 || c.Allow[0] != "bash(go test)" || s.Compaction == nil || *s.Compaction.Enabled {
+		t.Errorf("settings after save: %+v, permissions %+v", s, c)
+	}
+	data, _ := os.ReadFile(path)
+	if !strings.Contains(string(data), `"theme": "dark"`) {
+		t.Errorf("unknown field dropped:\n%s", data)
+	}
+	if err := SavePermissionMode(home, "yolo"); err == nil {
+		t.Error("an unknown mode was saved")
+	}
+
+	// A new home is created; a broken file is not overwritten.
+	fresh := filepath.Join(t.TempDir(), "new")
+	if err := SavePermissionMode(fresh, permission.ModeOff); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := Load(fresh); s.PermissionConfig().Mode != permission.ModeOff {
+		t.Error("not saved in a new home")
+	}
+	if err := os.WriteFile(path, []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := SavePermissionMode(home, permission.ModeAsk); err == nil {
+		t.Error("broken settings file overwritten")
 	}
 }

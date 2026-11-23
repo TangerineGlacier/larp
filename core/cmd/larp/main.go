@@ -9,8 +9,12 @@
 //
 // Each message is sent in turn, as pi's print mode does. The model comes from --model, else the
 // resumed session, else $LARP_HOME/settings.json, else pi's default for the first provider with an
-// API key (see the settings package). Sessions are saved under $LARP_HOME/sessions unless
-// --no-session is given. The interactive TUI runs by default when -p is omitted.
+// API key (see the settings package); keys come from $LARP_HOME/auth.json (written by the TUI's
+// /login) or the providers' environment variables. Sessions are saved under $LARP_HOME/sessions
+// unless --no-session is given. The interactive TUI (internal/tui) runs by default when -p is
+// omitted; the agent behind both modes is assembled by the app package. Every tool call is judged
+// by the permission layer (--permission-mode, D-081): the TUI asks in its dialog, print mode
+// refuses a call that needs asking unless --approve-tty is given.
 package main
 
 import (
@@ -33,19 +37,13 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/TangerineGlacier/larp/core/agent"
-	"github.com/TangerineGlacier/larp/core/bifrostx"
-	"github.com/TangerineGlacier/larp/core/compaction"
+	"github.com/TangerineGlacier/larp/core/app"
+	_ "github.com/TangerineGlacier/larp/core/bifrostx" // registers the real providers
+	"github.com/TangerineGlacier/larp/core/cmd/larp/internal/tui"
 	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/decide"
 	"github.com/TangerineGlacier/larp/core/decide/policy"
-	"github.com/TangerineGlacier/larp/core/execenv"
-	"github.com/TangerineGlacier/larp/core/larptest"
-	"github.com/TangerineGlacier/larp/core/permission"
-	"github.com/TangerineGlacier/larp/core/prompt"
 	"github.com/TangerineGlacier/larp/core/session"
 	"github.com/TangerineGlacier/larp/core/settings"
-	"github.com/TangerineGlacier/larp/core/tool"
-	"github.com/TangerineGlacier/larp/core/tool/builtin"
 )
 
 func main() {
@@ -172,12 +170,6 @@ func run(ctx context.Context, f flags, args []string, stdin io.Reader, piped boo
 	switch {
 	case f.mode != "text" && f.mode != "json":
 		return fmt.Errorf(`--mode must be "text" or "json", not %q`, f.mode)
-	case f.cont && f.resume != "":
-		return errors.New("use either --continue or --resume, not both")
-	case f.noSession && (f.cont || f.resume != ""):
-		return errors.New("--no-session cannot continue or resume a session")
-	case f.thinking != "" && !contract.ValidThinkingLevel(contract.ThinkingLevel(f.thinking)):
-		return fmt.Errorf("unknown --thinking level %q", f.thinking)
 	case f.approveTTY && !f.print:
 		return errors.New("--approve-tty is for print mode (-p); the interactive terminal UI asks in its own dialog")
 	}
@@ -188,42 +180,11 @@ func run(ctx context.Context, f flags, args []string, stdin io.Reader, piped boo
 	if err != nil {
 		return err
 	}
-	home, err := larpHome(f)
-	if err != nil {
-		return err
+	cfg := app.Config{
+		Home: f.home, CWD: f.cwd, Model: f.model, Thinking: contract.ThinkingLevel(f.thinking), Mock: f.mock,
+		Continue: f.cont, Resume: f.resume, NoSession: f.noSession, MaxTurns: f.maxTurns, Compactor: f.compactor,
+		Logger: logger, Interactive: !f.print, PermissionMode: f.permissionMode,
 	}
-	st, err := settings.Load(home)
-	if err != nil {
-		return err
-	}
-	cwd, err := filepath.Abs(f.cwd)
-	if err != nil {
-		return err
-	}
-	env, err := execenv.NewLocal(cwd)
-	if err != nil {
-		return err
-	}
-
-	sess, resumed, err := openSession(ctx, f, home, cwd)
-	if err != nil {
-		return err
-	}
-	opts, err := agentOptions(f, st, env, home, logger)
-	if err != nil {
-		return err
-	}
-	layer, err := decide.Load(decide.LoadOptions{Home: home, Project: cwd, Backends: st.DecideBackends(), Logger: logger})
-	if err != nil {
-		return err
-	}
-	// The permission layer goes first: a call it refuses never reaches the decision hooks.
-	perms, err := permission.Load(permission.LoadOptions{Config: st.PermissionConfig(), Mode: f.permissionMode, Project: cwd, Auto: layer.PermissionDecider(), Logger: logger})
-	if err != nil {
-		return err
-	}
-	opts.Extensions = append(opts.Extensions, perms, layer)
-	opts.Session = sess
 	if f.approveTTY {
 		// Print mode reads piped stdin as the message, so questions go to the terminal itself.
 		tty, err := newTTYApprover()
@@ -231,44 +192,40 @@ func run(ctx context.Context, f flags, args []string, stdin io.Reader, piped boo
 			return err
 		}
 		defer tty.Close()
-		opts.Approver = tty
+		cfg.Approver = tty
 	}
-	if err := chooseModel(f, st, &opts, resumed, logger); err != nil {
-		return err
-	}
-	var a *agent.Agent
-	if resumed {
-		a, err = agent.FromSession(ctx, sess, opts)
-	} else {
-		a, err = agent.New(opts)
-	}
+	rt, err := app.Open(ctx, cfg)
 	if err != nil {
 		return err
 	}
-	defer a.Close()
-
-	skills := prompt.DiscoverSkills(ctx, contract.PromptContext{Env: env, CWD: env.CWD(), GlobalDir: home}, func(msg string) { logger.Warn(msg) })
+	defer rt.Close()
 	if !f.print {
-		return runTUI(ctx, a, skills, env, messages)
+		return tui.Run(ctx, rt, messages)
 	}
+	return printMode(ctx, rt, f.mode, messages, stdout, stderr)
+}
+
+// printMode sends each message in turn and reports the last run, as pi's print mode does.
+func printMode(ctx context.Context, rt *app.Runtime, mode string, messages []string, stdout, stderr io.Writer) error {
 	enc := json.NewEncoder(stdout)
-	if f.mode == "json" {
-		if err := enc.Encode(sess.Header()); err != nil {
+	if mode == "json" {
+		if err := enc.Encode(rt.Session().Header()); err != nil {
 			return err
 		}
 	}
 	var last agent.RunResult
 	for _, msg := range messages {
 		// "/skill:<name> args" sends the skill's instructions, as in pi.
-		if msg, _, err = prompt.ExpandSkillCommand(ctx, msg, skills, env); err != nil {
+		msg, err := rt.Expand(ctx, msg)
+		if err != nil {
 			return err
 		}
-		r, err := a.PromptText(ctx, msg)
+		r, err := rt.Agent().PromptText(ctx, msg)
 		if err != nil {
 			return err
 		}
 		for e := range r.Events() {
-			if f.mode == "json" {
+			if mode == "json" {
 				if err := enc.Encode(e); err != nil {
 					return err
 				}
@@ -279,7 +236,7 @@ func run(ctx context.Context, f flags, args []string, stdin io.Reader, piped boo
 			break
 		}
 	}
-	return report(f.mode, last, stdout, stderr)
+	return report(mode, last, stdout, stderr)
 }
 
 // readMessages returns the messages to send: the arguments, with piped stdin added to the first
@@ -303,113 +260,6 @@ func readMessages(args []string, stdin io.Reader, piped, requireOne bool) ([]str
 		return nil, errors.New(`no message: larp -p "your task" (or pipe it on stdin)`)
 	}
 	return messages, nil
-}
-
-// openSession returns the session to write to: a resumed one (resumed=true), a new one in home, or a
-// new in-memory one with --no-session.
-func openSession(ctx context.Context, f flags, home, cwd string) (contract.Session, bool, error) {
-	if f.noSession {
-		s, err := session.NewMemory(session.Options{}).Create(ctx, contract.CreateOptions{CWD: cwd})
-		return s, false, err
-	}
-	store := session.NewJSONL(home, session.Options{})
-	switch {
-	case f.resume != "" && strings.HasSuffix(f.resume, ".jsonl"):
-		s, err := store.OpenFile(ctx, f.resume)
-		return s, true, err
-	case f.resume != "":
-		s, err := store.Open(ctx, f.resume)
-		return s, true, err
-	case f.cont:
-		list, err := store.List(ctx, contract.ListFilter{CWD: cwd, Limit: 1})
-		if err != nil {
-			return nil, false, err
-		}
-		if len(list) == 0 {
-			return nil, false, fmt.Errorf("no session to continue in %s", cwd)
-		}
-		s, err := store.Open(ctx, list[0].ID)
-		return s, true, err
-	}
-	s, err := store.Create(ctx, contract.CreateOptions{CWD: cwd})
-	return s, false, err
-}
-
-func agentOptions(f flags, st settings.Settings, env *execenv.Local, home string, logger *slog.Logger) (agent.Options, error) {
-	reg, err := tool.NewRegistry(builtin.All(builtin.Options{AllowWritesOutsideCWD: st.PermissionConfig().AllowWritesOutsideCWD})...)
-	if err != nil {
-		return agent.Options{}, err
-	}
-	prompts := prompt.NewCache(prompt.Options{Warn: func(msg string) { logger.Warn(msg) }})
-	cs := st.CompactionSettings()
-	opts := agent.Options{
-		Tools: reg, Env: env, Files: execenv.NewTracker(), CWD: env.CWD(), MaxTurns: f.maxTurns,
-		Logger: logger, Compaction: &cs,
-		SystemBuilder: func(ctx context.Context, pc contract.PromptContext) ([]contract.Section, error) {
-			pc.GlobalDir = home
-			return prompts.Build(ctx, pc)
-		},
-	}
-	switch f.compactor {
-	case "digest":
-	case "summary":
-		opts.Compactor = &compaction.Summary{}
-	default:
-		return agent.Options{}, fmt.Errorf(`--compactor must be "digest" or "summary", not %q`, f.compactor)
-	}
-	return opts, nil
-}
-
-// chooseModel sets the provider and thinking level. A resumed session keeps its own model and level
-// unless the flags name others.
-func chooseModel(f flags, st settings.Settings, opts *agent.Options, resumed bool, logger *slog.Logger) error {
-	var level contract.ThinkingLevel
-	switch {
-	case f.mock != "":
-		if f.model != "" {
-			return errors.New("use either --mock or --model, not both")
-		}
-		p, err := larptest.LoadScript(f.mock)
-		if err != nil {
-			return err
-		}
-		opts.Provider = p
-	case resumed && f.model == "":
-		// agent.FromSession opens the session's model.
-	default:
-		c, err := settings.NewResolver(contract.Providers(), hasKey).Pick(f.model, st)
-		if err != nil {
-			return err
-		}
-		if c.Warning != "" {
-			logger.Warn(c.Warning)
-		}
-		p, err := contract.OpenProvider(c.Model.Provider, c.Model.ID)
-		if err != nil {
-			return err
-		}
-		opts.Provider = p
-		if !resumed || strings.Contains(f.model, ":") {
-			level = c.Thinking
-		}
-	}
-	if f.thinking != "" {
-		level = contract.ThinkingLevel(f.thinking)
-	}
-	if level != "" && opts.Provider != nil {
-		level = contract.ClampThinkingLevel(opts.Provider.Info(), level)
-	}
-	opts.Thinking = level
-	return nil
-}
-
-// hasKey reports whether a provider's API key is set in the environment, or it needs none.
-func hasKey(provider string) bool {
-	if bifrostx.Keyless(provider) {
-		return true
-	}
-	env := bifrostx.EnvVar(provider)
-	return env != "" && os.Getenv(env) != ""
 }
 
 // report prints the result in text mode and turns a failed run into an exit code (1, or 130 after

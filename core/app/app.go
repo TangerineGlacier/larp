@@ -1,0 +1,355 @@
+// Package app assembles a ready-to-use agent for the larp binary's front ends (print mode and the
+// interactive TUI): the L.A.R.P. home and settings, stored credentials, the working directory's
+// ExecEnv, the session (new, continued or resumed), the built-in tools, the cached system prompt,
+// compaction, skills, the model, and the permission and decision layers that judge every tool call
+// (D-081, D-082, D-088, D-089).
+//
+// It is the composition root that cmd/larp used to inline. It imports no UI library, so a front
+// end only renders events and forwards input: everything it can change at runtime (the model,
+// API keys, the permission mode) goes through Runtime.
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/TangerineGlacier/larp/core/agent"
+	"github.com/TangerineGlacier/larp/core/auth"
+	"github.com/TangerineGlacier/larp/core/bifrostx"
+	"github.com/TangerineGlacier/larp/core/catalog"
+	"github.com/TangerineGlacier/larp/core/compaction"
+	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/decide"
+	"github.com/TangerineGlacier/larp/core/execenv"
+	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/permission"
+	"github.com/TangerineGlacier/larp/core/prompt"
+	"github.com/TangerineGlacier/larp/core/session"
+	"github.com/TangerineGlacier/larp/core/settings"
+	"github.com/TangerineGlacier/larp/core/tool"
+	"github.com/TangerineGlacier/larp/core/tool/builtin"
+)
+
+// Config says how to assemble a Runtime. The zero value is a new, saved session in the current
+// directory with the model from the settings.
+type Config struct {
+	// Home is the L.A.R.P. home; "" means $LARP_HOME or ~/.larp.
+	Home string
+	// CWD is the working directory for the agent's tools; "" means the current directory.
+	CWD string
+	// Model is a model reference ("provider/id", a bare id or part of one, optional ":level").
+	Model string
+	// Thinking is a thinking level that overrides the model reference's and the settings'.
+	Thinking contract.ThinkingLevel
+	// Mock replays a larptest script instead of a real model. Provider, when set, is used as is.
+	// Neither can be combined with Model.
+	Mock     string
+	Provider contract.Provider
+	// Continue opens the newest session in CWD; Resume opens one by ID or .jsonl path; NoSession
+	// keeps the session in memory.
+	Continue  bool
+	Resume    string
+	NoSession bool
+	// MaxTurns caps each run; 0 means the engine default.
+	MaxTurns int
+	// Compactor is "digest" (the default) or "summary".
+	Compactor string
+	// Logger receives diagnostics; nil discards them.
+	Logger *slog.Logger
+
+	// Interactive means a missing model is not fatal: the runtime starts without one and
+	// Runtime.Notice says how to choose one.
+	Interactive bool
+	// PermissionMode is the starting permission mode ("ask", "auto" or "off"); "" means the
+	// settings' permissions.mode, else ask. The permission layer judges every tool call in every
+	// front end; a call it asks about goes to Approver.
+	PermissionMode string
+	// Approver answers the questions the permission layer and the decision hooks ask. Nil means
+	// no one can answer, and such calls are refused (print mode without --approve-tty). The TUI
+	// sets its own on the agent once its program exists (agent.SetApprover).
+	Approver contract.Approver
+}
+
+// Runtime is an assembled agent and what its front end may change while it runs. It is safe for
+// concurrent use.
+type Runtime struct {
+	home     string
+	settings settings.Settings
+	creds    *auth.Store
+	env      *execenv.Local
+	sess     contract.Session
+	agent    *agent.Agent
+	skills   []prompt.Skill
+	perms    *permission.Layer
+	logger   *slog.Logger
+	notice   string
+
+	mu       sync.Mutex
+	thinking contract.ThinkingLevel // the level asked for, re-applied (and clamped) on every model switch
+}
+
+// Open assembles a Runtime.
+func Open(ctx context.Context, cfg Config) (*Runtime, error) {
+	switch {
+	case cfg.Continue && cfg.Resume != "":
+		return nil, errors.New("use either --continue or --resume, not both")
+	case cfg.NoSession && (cfg.Continue || cfg.Resume != ""):
+		return nil, errors.New("--no-session cannot continue or resume a session")
+	case cfg.Thinking != "" && !contract.ValidThinkingLevel(cfg.Thinking):
+		return nil, fmt.Errorf("unknown --thinking level %q", cfg.Thinking)
+	case (cfg.Mock != "" || cfg.Provider != nil) && cfg.Model != "":
+		return nil, errors.New("use either --mock or --model, not both")
+	}
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	r := &Runtime{logger: logger}
+	var err error
+	if r.home = cfg.Home; r.home == "" {
+		if r.home, err = session.DefaultHome(); err != nil {
+			return nil, err
+		}
+	}
+	if r.settings, err = settings.Load(r.home); err != nil {
+		return nil, err
+	}
+	if r.creds, err = UseCredentials(r.home); err != nil {
+		return nil, err
+	}
+	cwd := cfg.CWD
+	if cwd == "" {
+		cwd = "."
+	}
+	if cwd, err = filepath.Abs(cwd); err != nil {
+		return nil, err
+	}
+	if r.env, err = execenv.NewLocal(cwd); err != nil {
+		return nil, err
+	}
+	sess, resumed, err := openSession(ctx, cfg, r.home, cwd)
+	if err != nil {
+		return nil, err
+	}
+	r.sess = sess
+
+	opts, err := r.agentOptions(cfg)
+	if err != nil {
+		return nil, err
+	}
+	opts.Session = sess
+	if err := r.chooseModel(cfg, &opts, resumed); err != nil {
+		return nil, err
+	}
+	layer, err := decide.Load(decide.LoadOptions{Home: r.home, Project: cwd, Backends: r.settings.DecideBackends(), Logger: logger})
+	if err != nil {
+		return nil, err
+	}
+	// The permission layer goes first: a call it refuses never reaches the decision hooks.
+	r.perms, err = permission.Load(permission.LoadOptions{
+		Config: r.settings.PermissionConfig(), Mode: cfg.PermissionMode, Project: cwd, Auto: layer.PermissionDecider(),
+		Secrets: []string{filepath.Join(r.home, auth.FileName)}, Logger: logger,
+	})
+	if err != nil {
+		return nil, err
+	}
+	opts.Extensions = append(opts.Extensions, r.perms, layer)
+	opts.Approver = cfg.Approver
+
+	if resumed {
+		r.agent, err = agent.FromSession(ctx, sess, opts)
+	} else {
+		r.agent, err = agent.New(opts)
+	}
+	if err != nil {
+		return nil, err
+	}
+	r.skills = prompt.DiscoverSkills(ctx, contract.PromptContext{Env: r.env, CWD: r.env.CWD(), GlobalDir: r.home},
+		func(msg string) { logger.Warn(msg) })
+	return r, nil
+}
+
+// Close ends the agent's session.
+func (r *Runtime) Close() { r.agent.Close() }
+
+// Agent returns the agent. Front ends drive it directly (Prompt, Steer, Abort, …).
+func (r *Runtime) Agent() *agent.Agent { return r.agent }
+
+// Session returns the session the agent writes to.
+func (r *Runtime) Session() contract.Session { return r.sess }
+
+// Env returns the working directory's execution environment.
+func (r *Runtime) Env() contract.ExecEnv { return r.env }
+
+// Home returns the L.A.R.P. home directory.
+func (r *Runtime) Home() string { return r.home }
+
+// Skills returns the skills found for the working directory.
+func (r *Runtime) Skills() []prompt.Skill { return r.skills }
+
+// Notice is a message for the person at startup, e.g. that no model is configured; "" if none.
+func (r *Runtime) Notice() string { return r.notice }
+
+// Expand expands a "/skill:<name> args" message into the skill's instructions; other text is
+// returned unchanged.
+func (r *Runtime) Expand(ctx context.Context, text string) (string, error) {
+	out, _, err := prompt.ExpandSkillCommand(ctx, text, r.skills, r.env)
+	return out, err
+}
+
+// PermissionMode returns the current permission mode.
+func (r *Runtime) PermissionMode() permission.Mode { return r.perms.Mode() }
+
+// SetPermissionMode changes the permission mode for this session; it applies from the next tool
+// call.
+func (r *Runtime) SetPermissionMode(m permission.Mode) error { return r.perms.SetMode(m) }
+
+// SavePermissionMode makes the current permission mode the default for new sessions
+// (permissions.mode in settings.json).
+func (r *Runtime) SavePermissionMode() error {
+	return settings.SavePermissionMode(r.home, r.perms.Mode())
+}
+
+func openSession(ctx context.Context, cfg Config, home, cwd string) (contract.Session, bool, error) {
+	if cfg.NoSession {
+		s, err := session.NewMemory(session.Options{}).Create(ctx, contract.CreateOptions{CWD: cwd})
+		return s, false, err
+	}
+	store := session.NewJSONL(home, session.Options{})
+	switch {
+	case cfg.Resume != "" && strings.HasSuffix(cfg.Resume, ".jsonl"):
+		s, err := store.OpenFile(ctx, cfg.Resume)
+		return s, true, err
+	case cfg.Resume != "":
+		s, err := store.Open(ctx, cfg.Resume)
+		return s, true, err
+	case cfg.Continue:
+		list, err := store.List(ctx, contract.ListFilter{CWD: cwd, Limit: 1})
+		if err != nil {
+			return nil, false, err
+		}
+		if len(list) == 0 {
+			return nil, false, fmt.Errorf("no session to continue in %s", cwd)
+		}
+		s, err := store.Open(ctx, list[0].ID)
+		return s, true, err
+	}
+	s, err := store.Create(ctx, contract.CreateOptions{CWD: cwd})
+	return s, false, err
+}
+
+func (r *Runtime) agentOptions(cfg Config) (agent.Options, error) {
+	reg, err := tool.NewRegistry(builtin.All(builtin.Options{AllowWritesOutsideCWD: r.settings.PermissionConfig().AllowWritesOutsideCWD})...)
+	if err != nil {
+		return agent.Options{}, err
+	}
+	prompts := prompt.NewCache(prompt.Options{Warn: func(msg string) { r.logger.Warn(msg) }})
+	cs := r.settings.CompactionSettings()
+	home := r.home
+	opts := agent.Options{
+		Tools: reg, Env: r.env, Files: execenv.NewTracker(), CWD: r.env.CWD(), MaxTurns: cfg.MaxTurns,
+		Logger: r.logger, Compaction: &cs,
+		SystemBuilder: func(ctx context.Context, pc contract.PromptContext) ([]contract.Section, error) {
+			pc.GlobalDir = home
+			return prompts.Build(ctx, pc)
+		},
+	}
+	switch cfg.Compactor {
+	case "", "digest":
+	case "summary":
+		opts.Compactor = &compaction.Summary{}
+	default:
+		return agent.Options{}, fmt.Errorf(`--compactor must be "digest" or "summary", not %q`, cfg.Compactor)
+	}
+	return opts, nil
+}
+
+// chooseModel sets the provider and thinking level. A resumed session keeps its own model and level
+// unless the configuration names others. An interactive runtime without a usable model starts on
+// a placeholder that tells the person to pick one.
+func (r *Runtime) chooseModel(cfg Config, opts *agent.Options, resumed bool) error {
+	var level contract.ThinkingLevel
+	switch {
+	case cfg.Provider != nil:
+		opts.Provider = cfg.Provider
+	case cfg.Mock != "":
+		p, err := larptest.LoadScript(cfg.Mock)
+		if err != nil {
+			return err
+		}
+		opts.Provider = p
+	case resumed && cfg.Model == "" && !sessionHasNoModel(r.sess):
+		// agent.FromSession opens the session's model.
+	default:
+		c, err := r.resolver().Pick(cfg.Model, r.settings)
+		if err != nil {
+			if !cfg.Interactive || cfg.Model != "" {
+				return err
+			}
+			opts.Provider = unconfigured{}
+			r.notice = "No model is set up yet. Use /login to add an API key, or /model to pick a model."
+			r.thinking = r.settings.DefaultThinkingLevel
+			return nil
+		}
+		if c.Warning != "" {
+			r.logger.Warn(c.Warning)
+		}
+		p, err := contract.OpenProvider(c.Model.Provider, c.Model.ID)
+		if err != nil {
+			return err
+		}
+		opts.Provider = p
+		if !resumed || strings.Contains(cfg.Model, ":") {
+			level = c.Thinking
+		}
+	}
+	if cfg.Thinking != "" {
+		level = cfg.Thinking
+	}
+	r.thinking = level
+	if r.thinking == "" {
+		r.thinking = r.settings.DefaultThinkingLevel
+	}
+	if level != "" && opts.Provider != nil {
+		level = contract.ClampThinkingLevel(opts.Provider.Info(), level)
+	}
+	opts.Thinking = level
+	return nil
+}
+
+// UseCredentials makes the providers registered by bifrostx read API keys from home's auth.json
+// first and from their environment variables second (pi's order), and returns the store. Keys
+// added to the store later are used from the next request on. The rest of the current default
+// client's configuration (base URLs, keys given in code) is kept.
+func UseCredentials(home string) (*auth.Store, error) {
+	creds, err := auth.Open(home)
+	if err != nil {
+		return nil, err
+	}
+	byEnv := map[string]string{}
+	for _, p := range bifrostx.Providers() {
+		if env := bifrostx.EnvVar(p); env != "" {
+			byEnv[env] = p
+		}
+	}
+	cfg := bifrostx.Default().Config()
+	if cfg.Models == nil {
+		cfg.Models = catalog.Lookup
+	}
+	getenv := cfg.Getenv
+	cfg.Getenv = func(name string) string {
+		if p, ok := byEnv[name]; ok {
+			if k := creds.Key(p); k != "" {
+				return k
+			}
+		}
+		return getenv(name)
+	}
+	bifrostx.SetDefault(bifrostx.New(cfg))
+	return creds, nil
+}

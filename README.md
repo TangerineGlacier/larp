@@ -35,6 +35,13 @@ git diff | larp -p "review this diff"                # piped input joins the fir
 larp -c -p "now update the docs"                     # continue the latest session in this directory
 ```
 
+Without `-p`, `larp` opens the interactive TUI. `/model` picks a model, and `/login <provider>` stores an API key in
+`$LARP_HOME/auth.json`, which takes precedence over the environment variable. Before a tool call changes anything, the
+permission layer decides whether to ask ([`docs/permissions.md`](docs/permissions.md)); when it does, the TUI shows the call (the command, an
+edit's `-`/`+` lines) and you answer **y** (allow once), **a** (allow always: the rule shown, such as `bash(npm test)`)
+or **n** (deny, with an optional note to the model). ⇧tab or `/permissions ask|auto|off` changes the mode for the
+session, and `/permissions save` makes it the default. `/help` lists the rest.
+
 Skills (the Agent Skills format) are found in `$LARP_HOME/skills` and `.agents/skills` from the repository root down
 to the working directory; the model sees their names and descriptions and reads a skill with `read` when it needs it,
 and `larp -p "/skill:<name> …"` sends one directly.
@@ -95,7 +102,7 @@ Each workstream builds against the `contract` package and the documents below. E
 
 | Workstream | Start here | You implement or use |
 |---|---|---|
-| **TUI** (Bubble Tea) | [`docs/events.md`](docs/events.md), `core/examples/tea` | `teabridge.Subscribe(agent)` turns engine events into `tea.Msg`s: return `sub.Next()` from `Init` and after every `teabridge.EventMsg` in `Update`; `teabridge.Coalesce` merges text deltas to cut redraws. Drive the agent with `Prompt`, `Steer`, `FollowUp`, `Abort`, `Compact`; sessions come from `session.NewJSONL`. |
+| **TUI** (Bubble Tea) | [`docs/events.md`](docs/events.md), `core/cmd/larp/internal/tui` | `app.Open` assembles the agent, and the TUI works only through the `app.Runtime` it returns: the model (`SwitchModel`, `Models`), keys (`SetAPIKey`, `Providers`) and the permission mode (`PermissionMode`, `SetPermissionMode`, `SavePermissionMode`). Questions come as `teabridge.ApprovalRequestMsg` once `rt.Agent().SetApprover(teabridge.NewApprover(program))` is set; answer with the message's `Reply`. Events come through `teabridge.Subscribe(rt.Agent())`: return `sub.Next()` from `Init` and after every `teabridge.EventMsg`. Drive the agent with `Prompt`, `Steer`, `Abort`, `Compact`. |
 | **Model provider** | [`docs/contracts.md`](docs/contracts.md) ("Provider"), `core/bifrostx` | Real providers already ship in `core/bifrostx` (Bifrost: Anthropic, OpenAI, Google and six more; D-061), with models from `core/catalog`. Routing builds on the `PrepareRequest` and `FinishTurn` hooks (D-062, D-065). A new provider is a `contract.Provider` that streams `Stream*` events, maps errors to `ProviderError` codes (`context_overflow` makes the engine compact and retry), and registers with `contract.RegisterProvider`; test it against scripted requests from `larptest`. |
 | **Prompt caching** | [`docs/extensions.md`](docs/extensions.md) | An `Extension` with a `TransformContext` hook that sets `CacheHint`s; `core/examples/extensions/cachebreak` is a starting point. Hints reach the provider, never the session. |
 | **Benchmarking** | [`docs/contracts.md`](docs/contracts.md) ("Headless API"), [`docs/perf.md`](docs/perf.md) | `headless.RunTask` runs one task and returns events, usage, tool-call count, duration and end reason; it never returns an error. |

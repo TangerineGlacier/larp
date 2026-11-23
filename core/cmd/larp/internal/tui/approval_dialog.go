@@ -1,4 +1,4 @@
-package main
+package tui
 
 import (
 	"fmt"
@@ -160,13 +160,20 @@ func (m *tuiModel) approvalView() string {
 	if d.req.Tier != "" {
 		title += " " + lipgloss.NewStyle().Foreground(tierColor(d.req.Tier)).Bold(true).Render("["+d.req.Tier+" risk]")
 	}
-	lines := []string{title}
+	out := []string{title}
 	if d.req.Message != "" {
-		lines = append(lines, strings.Split(lipgloss.NewStyle().Width(inner).Render(d.req.Message), "\n")...)
+		out = append(out, strings.Split(lipgloss.NewStyle().Width(inner).Render(d.req.Message), "\n")...)
 	}
-	lines = append(lines, renderToolStart(d.req.ToolName, d.req.Args, inner))
+	// The preview adds what the message does not say: an edit's lines, a file's content, a
+	// command the message does not quote (the permission layer's message starts with it).
+	pv := previewCall(d.req.ToolName, d.req.Args)
+	if d.req.ToolName != "bash" || !strings.Contains(d.req.Message, strings.Join(pv.Lines, "\n")) {
+		// The summary ("write a.txt (3 lines)") goes unless the message starts with what it says.
+		said := firstLine(d.req.Message)
+		out = append(out, previewView(pv, inner, said == "" || !strings.HasPrefix(pv.Summary, said))...)
+	}
 	if d.noting {
-		lines = append(lines, "Tell the model why (optional):", d.note.View(),
+		out = append(out, "Tell the model why (optional):", d.note.View(),
 			keyHints("enter", "deny", "esc", "deny without a note"))
 	} else {
 		var opts []string
@@ -184,13 +191,13 @@ func (m *tuiModel) approvalView() string {
 			hints = append(hints, "a", "always")
 		}
 		hints = append(hints, "n/esc", "deny", "enter", "choose")
-		lines = append(lines, strings.Join(opts, " "), keyHints(hints...))
+		out = append(out, strings.Join(opts, " "), keyHints(hints...))
 	}
 	if d.req.TimeoutMs > 0 {
-		lines = append(lines, tuiFaintStyle.Render(fmt.Sprintf("denied automatically after %s without an answer", humanDuration(d.req.TimeoutMs))))
+		out = append(out, tuiFaintStyle.Render(fmt.Sprintf("denied automatically after %s without an answer", humanDuration(d.req.TimeoutMs))))
 	}
 	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(tierColor(d.req.Tier)).
-		Padding(0, 1).Width(max(m.width, 12)).Render(strings.Join(lines, "\n"))
+		Padding(0, 1).Width(max(m.width, 12)).Render(strings.Join(out, "\n"))
 }
 
 // humanDuration formats milliseconds as "30s" or "5m".
@@ -205,15 +212,35 @@ func humanDuration(ms int64) string {
 	return fmt.Sprintf("%ds", s)
 }
 
-// layout sizes the transcript to what is left under the header and above the status bar: the
-// input frame, or the dialog, which is taller.
-func (m *tuiModel) layout() {
-	if m.height == 0 {
-		return
+// approvalHints are the status bar's keys while a dialog is open.
+func (m *tuiModel) approvalHints() string {
+	return keyHints("y", "allow", "n", "deny", "^c", "quit")
+}
+
+// previewView renders a call's preview for the dialog: the summary (when withSummary), then at
+// most approvalPreviewLines of its content, an edit's removed lines red and added lines green.
+func previewView(p callPreview, width int, withSummary bool) []string {
+	var out []string
+	if withSummary {
+		out = append(out, tuiStatusStyle.Render(truncate(p.Summary, width)))
 	}
-	bottom := inputFrameHeight
-	if len(m.dialogs) > 0 {
-		bottom = lipgloss.Height(m.approvalView())
+	pv, more := p.Lines, 0
+	if len(pv) > approvalPreviewLines {
+		pv, more = pv[:approvalPreviewLines], len(pv)-approvalPreviewLines
 	}
-	m.view.SetHeight(max(m.height-2-bottom, 1)) // header, bottom area, status bar
+	for _, l := range pv {
+		l = truncate(strings.ReplaceAll(l, "\t", "    "), width)
+		switch {
+		case strings.HasPrefix(l, "+ "):
+			out = append(out, tuiOkStyle.Render(l))
+		case strings.HasPrefix(l, "- "):
+			out = append(out, tuiErrorStyle.Render(l))
+		default:
+			out = append(out, tuiFaintStyle.Render(l))
+		}
+	}
+	if more > 0 {
+		out = append(out, tuiFaintStyle.Render(fmt.Sprintf("… %d more lines", more)))
+	}
+	return out
 }

@@ -65,6 +65,8 @@ type LoadOptions struct {
 	Project string
 	// Auto decides calls in auto mode (CORE-102); nil asks instead.
 	Auto Decider
+	// Secrets are more credential files, asked about like ~/.ssh (Options.Secrets).
+	Secrets []string
 	// Logger receives the warnings about the project's settings; nil discards them.
 	Logger *slog.Logger
 }
@@ -93,5 +95,5 @@ func Load(o LoadOptions) (*Layer, error) {
 			}
 		}
 	}
-	return New(Options{Config: cfg, ProjectDeny: projectDeny, Auto: o.Auto, Logger: o.Logger})
+	return New(Options{Config: cfg, ProjectDeny: projectDeny, Auto: o.Auto, Secrets: o.Secrets, Logger: o.Logger})
 }
