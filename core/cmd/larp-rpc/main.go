@@ -102,6 +102,11 @@ func serve(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writ
 			return err
 		}
 	}
+	// An absolute home keeps its auth.json a credential path for the permission layer (D-089).
+	home, err := filepath.Abs(home)
+	if err != nil {
+		return err
+	}
 	st, err := settings.Load(home)
 	if err != nil {
 		return err

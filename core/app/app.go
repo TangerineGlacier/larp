@@ -116,6 +116,10 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 			return nil, err
 		}
 	}
+	// An absolute home keeps its auth.json a credential path for the permission layer (D-089).
+	if r.home, err = filepath.Abs(r.home); err != nil {
+		return nil, err
+	}
 	if r.settings, err = settings.Load(r.home); err != nil {
 		return nil, err
 	}
@@ -337,11 +341,19 @@ func UseCredentials(home string) (*auth.Store, error) {
 			byEnv[env] = p
 		}
 	}
-	cfg := bifrostx.Default().Config()
+	credsClient.Lock()
+	defer credsClient.Unlock()
+	cur := bifrostx.Default()
+	cfg := cur.Config()
 	if cfg.Models == nil {
 		cfg.Models = catalog.Lookup
 	}
+	// When the default client is one made here, wrap what it wrapped, not it: otherwise each call
+	// adds a layer, and a later home falls back to an earlier home's keys.
 	getenv := cfg.Getenv
+	if cur == credsClient.made {
+		getenv = credsClient.base
+	}
 	cfg.Getenv = func(name string) string {
 		if p, ok := byEnv[name]; ok {
 			if k := creds.Key(p); k != "" {
@@ -350,6 +362,16 @@ func UseCredentials(home string) (*auth.Store, error) {
 		}
 		return getenv(name)
 	}
-	bifrostx.SetDefault(bifrostx.New(cfg))
+	// The replaced client is not closed: providers opened from it keep using it (SetDefault).
+	c := bifrostx.New(cfg)
+	credsClient.made, credsClient.base = c, getenv
+	bifrostx.SetDefault(c)
 	return creds, nil
+}
+
+// credsClient is the client UseCredentials last made the default, and the Getenv it wrapped.
+var credsClient struct {
+	sync.Mutex
+	made *bifrostx.Client
+	base func(string) string
 }

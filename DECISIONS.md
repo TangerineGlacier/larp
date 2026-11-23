@@ -1088,9 +1088,13 @@ pointed at the permission layer:
 - Print mode and `larp-rpc` keep D-081: a call that needs asking is refused without `--approve-tty` or a client, and
   `--permission-mode off` restores running everything.
 - `$LARP_HOME/auth.json` (D-086), wherever `LARP_HOME` points, is a credential file for D-085: reading it always asks.
+  Both binaries make the home absolute, and `permission.New` makes each secret path absolute, because a relative path
+  never matches the absolute paths of calls (`LARP_HOME=.larp-dev` would otherwise switch the protection off).
 - `app.UseCredentials` keeps the current Bifrost client's configuration (base URLs, keys given in code) and only puts
   the credential store before the environment; it used to replace the client with defaults on every `app.Open`, which
-  dropped a test's fake endpoint and left the old client's workers running.
+  dropped a test's fake endpoint and left the old client's workers running. When the default client is one it made, it
+  wraps that client's original key lookup rather than the client, so calls do not stack and a second home never falls
+  back to an earlier home's keys. The replaced client is not closed, since providers opened from it still use it.
 
 **Tradeoffs.** Users of `main`'s TUI lose `risky` and tool-wide "always"; a shell command asked about once may ask again
 with other arguments. Their settings' `approvalMode` is ignored (it existed for two days). The dialog's preview is

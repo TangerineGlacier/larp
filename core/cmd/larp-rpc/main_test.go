@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -217,3 +218,59 @@ func TestPermissionModeFlagAndCommand(t *testing.T) {
 		t.Errorf("bad flag: %v", err)
 	}
 }
+
+// TestRelativeHomeProtectsCredentials: with a relative --home, reading its auth.json still asks
+// (D-089), although a read inside the working directory would just run. A client that never answers gets the call denied.
+func TestRelativeHomeProtectsCredentials(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.MkdirAll("h", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join("h", "auth.json"), []byte(`{"anthropic":{"type":"api_key","key":"sk-secret-7"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(t.TempDir(), "read.json")
+	read := `{"turns":[{"toolCalls":[{"name":"read","args":{"path":` + strconvQuote(filepath.Join(dir, "h", "auth.json")) + `}}]},{"text":"done"}]}`
+	if err := os.WriteFile(script, []byte(read), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	var errOut bytes.Buffer
+	cmd := newRootCmd(inR, outW, &errOut)
+	cmd.SetArgs([]string{"--mock", script, "--cwd", dir, "--home", "h", "--memory", "--permission-mode", "ask", "--approval-timeout", "50ms"})
+	cmd.SetOut(&errOut)
+	cmd.SetErr(&errOut)
+	done := make(chan error, 1)
+	go func() {
+		done <- cmd.ExecuteContext(context.Background())
+		_ = outW.Close()
+	}()
+	go func() { _, _ = io.WriteString(inW, `{"id":"1","type":"prompt","message":"read it"}`+"\n") }()
+	var out strings.Builder
+	sc := bufio.NewScanner(outR)
+	sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
+	for sc.Scan() {
+		out.WriteString(sc.Text() + "\n")
+		if strings.Contains(sc.Text(), `"type":"agent_end"`) {
+			break
+		}
+	}
+	_ = inW.Close()
+	go func() {
+		for sc.Scan() { // drain until the server exits
+		}
+	}()
+	if err := <-done; err != nil {
+		t.Fatalf("%v\n%s", err, errOut.String())
+	}
+	if !strings.Contains(out.String(), `"type":"extension_ui_request"`) {
+		t.Errorf("reading auth.json under a relative home did not ask:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), "sk-secret-7") {
+		t.Errorf("the stored key reached the model:\n%s", out.String())
+	}
+}
+
+func strconvQuote(s string) string { return strconv.Quote(s) }

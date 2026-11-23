@@ -165,9 +165,16 @@ func New(opts Options) (*Layer, error) {
 		l.dirs = append(l.dirs, filepath.Clean(d))
 	}
 	for _, p := range opts.Secrets {
-		if p != "" {
-			l.secrets = append(l.secrets, filepath.Clean(p))
+		if p == "" {
+			continue
 		}
+		// A relative path (LARP_HOME=.larp-dev, --home ./h) never matches the absolute paths of
+		// calls, so it is made absolute against the process's working directory, as the OS would.
+		abs, err := filepath.Abs(p)
+		if err != nil {
+			return nil, fmt.Errorf("permission: secret path %q: %w", p, err)
+		}
+		l.secrets = append(l.secrets, abs)
 	}
 	if l.log == nil {
 		l.log = slog.New(slog.NewTextHandler(io.Discard, nil))

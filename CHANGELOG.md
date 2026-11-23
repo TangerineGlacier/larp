@@ -53,7 +53,8 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 - **Providers and credentials** (D-086): `/login [provider]` stores an API key in `$LARP_HOME/auth.json` (pi's shape,
   0600), and `/logout <provider>` removes it. A stored key wins over the environment variable. `larp-rpc` reads the
   same file. `larp` without any key now opens the TUI with a hint instead of exiting. Reading `auth.json` always asks
-  (D-085, D-089).
+  (D-085, D-089), also when `LARP_HOME` or `--home` is a relative path (both binaries now make the home absolute).
+  Opening a second home in one process no longer falls back to the first home's stored keys.
 - **One approval engine** (D-089, merging `main` into Phase 3): the permission layer judges every tool call; the
   short-lived `core/approval` gate (D-087), its `risky` mode, `--approve`, `approvalMode` and `/approvals reset` are
   gone. The TUI's question shows what the call will do (the command, an edit as `-`/`+` lines, the start of a written

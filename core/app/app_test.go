@@ -280,3 +280,40 @@ func TestPermissionsJudgeEveryCall(t *testing.T) {
 		t.Errorf("allowed write: %q %v", data, err)
 	}
 }
+
+// TestRelativeHome: a relative home is made absolute, so its auth.json stays a credential path.
+func TestRelativeHome(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	rt := open(t, Config{Home: "larp-home", Provider: larptest.NewMockProvider(larptest.Turn().Text("hi").Build()), NoSession: true})
+	if want := filepath.Join(dir, "larp-home"); rt.Home() != want {
+		t.Errorf("home %q, want %q", rt.Home(), want)
+	}
+}
+
+// TestCredentialsDoNotStack: opening a second home must not fall back to the first home's keys.
+func TestCredentialsDoNotStack(t *testing.T) {
+	noKeys(t)
+	env := bifrostx.EnvVar("anthropic")
+	first := t.TempDir()
+	creds, err := UseCredentials(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := creds.SetKey("anthropic", "sk-first"); err != nil {
+		t.Fatal(err)
+	}
+	if got := bifrostx.Default().Config().Getenv(env); got != "sk-first" {
+		t.Fatalf("first home: %s = %q", env, got)
+	}
+	if _, err := UseCredentials(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if got := bifrostx.Default().Config().Getenv(env); got != "" {
+		t.Errorf("second home sees the first home's key: %s = %q", env, got)
+	}
+	t.Setenv(env, "sk-env")
+	if got := bifrostx.Default().Config().Getenv(env); got != "sk-env" {
+		t.Errorf("environment not read after the store: %s = %q", env, got)
+	}
+}

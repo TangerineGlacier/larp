@@ -29,3 +29,18 @@ func TestSecretsAreAskedAbout(t *testing.T) {
 		t.Errorf("a neighbour of the secret is sensitive: %v", other.Sensitive)
 	}
 }
+
+// TestRelativeSecret: a secret given as a relative path (LARP_HOME=.larp-dev, --home ./h) is
+// still asked about; it is made absolute against the process's working directory.
+func TestRelativeSecret(t *testing.T) {
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	l, err := New(Options{Config: Config{Mode: ModeAsk}, Home: t.TempDir(), Secrets: []string{"larp-home/auth.json"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := l.prepare(Call{ToolName: "read", Args: json.RawMessage(`{"path":"larp-home/auth.json"}`), CWD: cwd, Mode: ModeAsk}, l.scope(cwd, nil))
+	if want := filepath.Join(cwd, "larp-home", "auth.json"); len(got.Sensitive) != 1 || got.Sensitive[0] != want {
+		t.Errorf("sensitive %v, want %s", got.Sensitive, want)
+	}
+}
