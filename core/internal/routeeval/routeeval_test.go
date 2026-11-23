@@ -323,7 +323,10 @@ func TestRunAndReport(t *testing.T) {
 		&contract.MessageEnd{Message: &contract.AssistantMessage{Provider: "p", Model: "frontier"}},
 		&contract.ToolExecutionEnd{Result: contract.ToolResult{IsError: true}},
 		&contract.ProviderRetry{Attempt: 1},
-		&contract.AgentEnd{Reason: contract.EndCompleted, Turns: 2, Usage: contract.Usage{InputTokens: 100, OutputTokens: 10, Cost: &contract.Cost{Total: cost}}},
+		&contract.AgentEnd{
+			Reason: contract.EndCompleted, Turns: 2, Usage: contract.Usage{InputTokens: 100, OutputTokens: 10, Cost: &contract.Cost{Total: cost}},
+			FinalMessage: &contract.AssistantMessage{StopReason: contract.StopEndTurn, Content: contract.Blocks{&contract.TextBlock{Text: strings.Repeat("d", 600)}}},
+		},
 	}
 	var progress bytes.Buffer
 	results, err := Run(context.Background(), Setup{
@@ -337,7 +340,7 @@ func TestRunAndReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := results[0]
-	if !r.Passed || r.Turns != 2 || r.CostUSD != cost || r.Escalations != 1 || r.Routes != 1 || r.ModelTurns["p/frontier"] != 1 || r.Reason != "completed" || r.ToolErrors != 1 || r.Retries != 1 || r.DurationMs <= 0 ||
+	if !r.Passed || r.Turns != 2 || r.CostUSD != cost || r.Escalations != 1 || r.Routes != 1 || r.ModelTurns["p/frontier"] != 1 || r.Reason != "completed" || r.ToolErrors != 1 || r.Retries != 1 || r.DurationMs <= 0 || r.StopReason != "stop" || len(r.FinalText) != 500+len("…") ||
 		r.Decisions["route:route:small"] != 1 || r.Decisions["escalate:escalate"] != 1 {
 		t.Errorf("result %+v", r)
 	}

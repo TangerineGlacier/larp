@@ -62,6 +62,13 @@ func main() {
 	}
 }
 
+// stdoutIsTerminal reports whether stdout is a terminal, where the interactive UI draws. A
+// variable, so tests can say either; under go test stdout is a pipe on every system.
+var stdoutIsTerminal = func() bool {
+	fi, err := os.Stdout.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
 // stdinPiped reports whether stdin is a pipe or file rather than a terminal.
 func stdinPiped() bool {
 	fi, err := os.Stdin.Stat()
@@ -120,7 +127,7 @@ func newRootCmd(stdin io.Reader, piped bool, stdout, stderr io.Writer, code *int
 	fl.BoolVar(&f.noSession, "no-session", false, "do not save the session")
 	fl.StringVar(&f.home, "home", "", "L.A.R.P. home for sessions and settings (default $LARP_HOME or ~/.larp)")
 	fl.IntVar(&f.maxTurns, "max-turns", 0, "maximum turns per message (0 = default)")
-	fl.IntVar(&f.maxOutput, "max-output-tokens", 0, "cap each response's output tokens below the model's limit (0 = the model's limit); providers such as OpenRouter reserve credit for the whole limit")
+	fl.IntVar(&f.maxOutput, "max-output-tokens", 0, "cap each response's output tokens below the model's limit (0 = maxOutputTokens in settings.json, else the model's limit); providers such as OpenRouter reserve credit for the whole limit")
 	fl.StringVar(&f.compactor, "compactor", "digest", `context compaction: "digest" or "summary"`)
 	fl.StringVar(&f.mock, "mock", "", "replay a MockProvider script instead of a real model (testing)")
 	fl.BoolVar(&f.approveTTY, "approve-tty", false, "with -p, ask on the controlling terminal before a tool call that needs approval (without it, such calls are refused)")
@@ -231,6 +238,11 @@ func run(ctx context.Context, f flags, args []string, stdin io.Reader, piped boo
 	}
 	if f.listTiers {
 		return listTiers(f, stdout, stderr)
+	}
+	if !f.print && !stdoutIsTerminal() {
+		// Without this the UI would draw into a file or pipe; on Windows it would take over the
+		// console even when the output goes elsewhere.
+		return errors.New(`the interactive UI needs a terminal: run larp in one, or use print mode (larp -p "your task")`)
 	}
 	messages, err := readMessages(args, stdin, piped, f.print)
 	if err != nil {

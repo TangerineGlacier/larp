@@ -2723,7 +2723,7 @@ Updated at the end of each sprint: done, slipped, re-estimates, velocity.
 | 14 | 20 | 20 (CORE-089…094) | none | Committed `f0e5068` (2026-11-20). No separate review written. |
 | 15 | 19 | 16 (CORE-095, 096, 098, 099) + CORE-097 built | CORE-097's third criterion (run on 5 real sessions), to Sprint 16 | Checked against a real llama-server. No demo on a real session: none exist yet. See the Sprint 15 review. Committed `3620a28`. |
 | 16 | 21 | 13 committed (CORE-100, 101, 102); CORE-104 (2) written, not committed | CORE-124 (3): two runs; D-083 built from the first; D-084 chose d1 → stronger tier at a tier floor of 0.9, revised to 0.7 after the CORE-103 gate (`examples/autoperm/`). Not met: the question set isn't from replays. Hosted candidate measured 2026-11-22 (CORE-125, run 3). CORE-103 (3): gate passed 2026-11-22 (0 destructive false allows, 0% needless asks), 8 of 68 external calls allowed at first; D-085 (outside paths external, credentials ask, additional directories) brings it to 3. Shadow run on replays not done. CORE-097's real-session run still open | Bake-off ran 2026-11-21 (`decide/testdata/bakeoff/REPORT.md`). Uncommitted: a CORE-102 cache-key fix and the eval code (`make check` fails on gofumpt until `make fmt`). |
-| 17 | 21 | In progress, 18 of 21. CORE-108 (3) done 2026-11-24: routing eval run 1 (`core/internal/routeeval/REPORT.md`): frontier only 11/12 at $0.021, mid only 10/12 at $0.042, mid + escalation 10/12 at $0.041 (0 escalations in 77 checks), full router 11/12 at $0.037 (1 escalation, 2 requests to the small tier); a smoke test of the pipeline, not a measurement. CORE-097 (real sessions) still open. CORE-107 (5) done 2026-11-23: the `route` hook (D-092), shadow by default. CORE-106 (5) done 2026-11-23: the `escalate` hook (D-091, `docs/routing.md`), shadow by default. CORE-125 (3) done 2026-11-22: `type: "gemini"`, live test passing, bake-off run 3 (d1 → Gemini at 0.7: 90.0% tier accuracy, p95 627 ms, ≈ $0.009 per 1,000). CORE-105 (2) done 2026-11-23: `models.tiers`, `--list-tiers`, `--model tier:<name>` (D-090) | none so far | `main` (TUI, `/model`, `/login`) merged 2026-11-23 (D-089). |
+| 17 | 21 | 21 of 21 in code. CORE-109 (3) done 2026-11-24: bug bash (Linux CI job in a container passes; Windows compiles but has not run; the Windows UI hang fixed; `maxOutputTokens` setting; CORE-126 written). Before: CORE-108 (3) done 2026-11-24: routing eval run 1 (`core/internal/routeeval/REPORT.md`): frontier only 11/12 at $0.021, mid only 10/12 at $0.042, mid + escalation 10/12 at $0.041 (0 escalations in 77 checks), full router 11/12 at $0.037 (1 escalation, 2 requests to the small tier); a smoke test of the pipeline, not a measurement. CORE-097 (real sessions) still open. CORE-107 (5) done 2026-11-23: the `route` hook (D-092), shadow by default. CORE-106 (5) done 2026-11-23: the `escalate` hook (D-091, `docs/routing.md`), shadow by default. CORE-125 (3) done 2026-11-22: `type: "gemini"`, live test passing, bake-off run 3 (d1 → Gemini at 0.7: 90.0% tier accuracy, p95 627 ms, ≈ $0.009 per 1,000). CORE-105 (2) done 2026-11-23: `models.tiers`, `--list-tiers`, `--model tier:<name>` (D-090) | none so far | `main` (TUI, `/model`, `/login`) merged 2026-11-23 (D-089). |
 | 18 | 19 | | | |
 | 19 | 17 | | | |
 | 20 | 16 | | | |
@@ -3031,3 +3031,28 @@ The last three runs on `main` failed (2026-11-16 schedule, PR #3 and PR #4 merge
 | `TestManualCompact`: `TokensAfter >= TokensBefore`, then a nil-`Run` panic | Linux flake hunt | The cut compacted a single message, and the digest (488 tokens) was bigger than what it replaced (477). Compaction should not apply a result that does not shrink the context; the test's follow-up panic is collateral | test | The real cause: the second `Compact` call, meant to hit `ErrBusy`, can run after the first finishes and compact again (one message, so it grows), and the test read the *last* compaction entry. The test now waits for that run and checks the first entry. A product guard (skip a compaction that does not shrink) was tried and dropped: an overflow must compact even when the estimate says it will not shrink |
 | `TestSummaryFallbacks/empty` | Windows | The 50 ms summary timeout fired on a slow runner before the "empty" reply arrived | test timing | Only the `timeout` case keeps 50 ms; the others get 30 s |
 | `TestBashMillionLines` 8.4 s against a 5 s budget | Linux flake hunt | Shared runner under `-race -count=20` | test budget | 5 s without `-race`, 30 s with it (catches a hang); docs/perf.md's budget is unchanged |
+
+### Sprint 17 bug bash (CORE-109, 2026-11-24)
+
+Phase 3 has not run on CI: `phase-3-decisions` is local until its one PR. Checked locally instead:
+
+- **Linux**: the CI test job in a `golang:1.27.4` container (ripgrep and fd installed, `LARP_CI=1`, `-race`, coverage):
+  every package passes, coverage gates met (91.5% overall).
+- **macOS**: `make check`, `make test`, `make cover` pass. `govulncheck`: no called vulnerability. pi compatibility
+  (`-tags picompat`, pi at `ab74d4624`): passes.
+- **Windows**: every package and its tests compile and vet with `GOOS=windows` (the `eval` tag too); not run. The
+  permission and bash-analysis tests compare against Unix paths (`/etc/hosts`, `dir(/var/log)`, `/home/dev/.ssh`), which
+  have no drive letter on Windows; some of them are expected to fail there. Needs a Windows CI run before the PR.
+
+`main` itself is red since PR #3; the last run (PR #5, 2026-11-21) failed lint, macOS and Windows, passed Linux.
+
+| Bug | Where | Cause | Kind | Fixed (`phase-3-decisions`) |
+|---|---|---|---|---|
+| Windows test job hangs until cancelled; the log ends in terminal escape codes | `main` CI, PR #5 | `TestFlagErrors`'s "no -p" case expected `larp` without `-p` to fail because there is no terminal. On Linux and macOS the UI fails to start; on Windows Bubble Tea opens the console and waits | **product + test** | `larp` without `-p` refuses when stdout is not a terminal, with a hint to use `-p`, before opening anything (`TestInteractiveNeedsATerminal`). Also better for `larp > file` |
+| `TestTUIApprovals`: header lacks "approvals: ask" | `main` CI, PR #5, macOS | the mode came after the working directory in the header and was cut off by long temp paths | product | fixed in the merge (D-089): the mode comes before the directory |
+| `govulncheck` | `main` CI, lint | goldmark v1.7.8 | dependency | fixed 2026-11-22 (above) |
+| GLM-5.3 ended a run after 5 output tokens with no tool call (`bank`, routing eval run 1) | routing eval | not reproduced: 3 of 3 reruns passed (9 to 12 turns). Whether the reply was empty is unknown, so no engine change | provider, probably | the eval now records each run's final text and stop reason, so a repeat shows what came back |
+| Requests asked for the model's whole output limit | routing eval | found in CORE-108 | product | `--max-output-tokens` (CORE-108), and now `maxOutputTokens` in `settings.json` for the TUI and `larp-rpc` (the flag wins) |
+
+Found, not a bug: the escalate hook does not notice a run that is stuck (the mid model's failures in the routing eval
+were all out-of-turns runs). Written up as [CORE-126](tickets/CORE-126.md), backlog.

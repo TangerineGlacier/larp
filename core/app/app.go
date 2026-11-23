@@ -10,6 +10,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -58,8 +59,8 @@ type Config struct {
 	NoSession bool
 	// MaxTurns caps each run; 0 means the engine default.
 	MaxTurns int
-	// MaxOutputTokens caps each response's output tokens below the model's limit; 0 means the
-	// model's limit.
+	// MaxOutputTokens caps each response's output tokens below the model's limit; 0 means
+	// settings.json's maxOutputTokens, else the model's limit.
 	MaxOutputTokens int
 	// Compactor is "digest" (the default) or "summary".
 	Compactor string
@@ -273,7 +274,7 @@ func (r *Runtime) agentOptions(cfg Config) (agent.Options, error) {
 	cs := r.settings.CompactionSettings()
 	home := r.home
 	opts := agent.Options{
-		Tools: reg, Env: r.env, Files: execenv.NewTracker(), CWD: r.env.CWD(), MaxTurns: cfg.MaxTurns, MaxOutputTokens: cfg.MaxOutputTokens,
+		Tools: reg, Env: r.env, Files: execenv.NewTracker(), CWD: r.env.CWD(), MaxTurns: cfg.MaxTurns, MaxOutputTokens: cmp.Or(cfg.MaxOutputTokens, r.settings.MaxOutputTokens),
 		Logger: r.logger, Compaction: &cs,
 		SystemBuilder: func(ctx context.Context, pc contract.PromptContext) ([]contract.Section, error) {
 			pc.GlobalDir = home

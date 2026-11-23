@@ -46,6 +46,10 @@ type Settings struct {
 	Permissions *permission.Config `json:"permissions,omitempty"`
 	// Models names the model tiers the decision layer routes between (a larp extra pi ignores).
 	Models *Models `json:"models,omitempty"`
+	// MaxOutputTokens caps each response's output tokens below the model's limit; 0 means the
+	// model's limit (a larp extra pi ignores). OpenRouter reserves credit for the whole cap, so a
+	// small balance needs one. --max-output-tokens wins over it.
+	MaxOutputTokens int `json:"maxOutputTokens,omitempty"`
 }
 
 // Models is the "models" object of the settings file.
@@ -101,6 +105,9 @@ func Load(home string) (Settings, error) {
 				return Settings{}, fmt.Errorf("settings: %s: decide.backends.%s: %w", path, name, err)
 			}
 		}
+	}
+	if s.MaxOutputTokens < 0 {
+		return Settings{}, fmt.Errorf("settings: %s: maxOutputTokens must not be negative", path)
 	}
 	if s.Models != nil {
 		for _, name := range slices.Sorted(maps.Keys(s.Models.Tiers)) {

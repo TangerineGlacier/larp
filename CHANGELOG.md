@@ -5,6 +5,10 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **Bug bash** (Sprint 17, CORE-109): `larp` without `-p` now refuses to start the UI when stdout is not a terminal (it
+  drew into files and pipes, and on Windows took over the console, which hung CI). `maxOutputTokens` in `settings.json`
+  caps each response for the TUI and `larp-rpc` as `--max-output-tokens` does; the flag wins. CORE-126 (escalate a stuck
+  run) written up.
 - **Routing eval** (Sprint 17, CORE-108; D-093): `core/internal/routeeval` runs twelve small Go repository tasks (with
   protected tests and reference fixes) through `larp-rpc` over the RPC protocol under four setups (frontier only, mid
   only, mid with escalation, the full router) and reports pass rate, cost, tokens, turns, escalations and routed

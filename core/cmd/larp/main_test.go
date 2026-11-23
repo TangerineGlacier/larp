@@ -210,6 +210,28 @@ func TestFlagErrors(t *testing.T) {
 	}
 }
 
+// TestInteractiveNeedsATerminal: without -p and with stdout not a terminal, larp refuses before
+// starting the UI. Under go test stdout is a pipe, so the "no -p" case of TestFlagErrors used to
+// rely on the UI failing to start, which on Windows it does not: it took over the CI console and
+// hung the job (CORE-109).
+func TestInteractiveNeedsATerminal(t *testing.T) {
+	if stdoutIsTerminal() {
+		t.Skip("stdout is a terminal")
+	}
+	home := t.TempDir()
+	r := larp(t, home, "", "--mock", hello, "-C", t.TempDir(), "hi")
+	if r.err == nil || !strings.Contains(r.err.Error(), "needs a terminal") || !strings.Contains(r.err.Error(), "larp -p") {
+		t.Errorf("no terminal: %+v", r)
+	}
+	// Commands that only print still work when redirected.
+	if r := larp(t, home, "", "--show-policy", "-C", t.TempDir()); r.err != nil {
+		t.Errorf("--show-policy: %v", r.err)
+	}
+	if r := larp(t, home, "", "--list-tiers"); r.err != nil {
+		t.Errorf("--list-tiers: %v", r.err)
+	}
+}
+
 // With a key, a real model is chosen and opened; the run then fails at the request (no network
 // here: the base URL is unreachable), which is reported like any provider error.
 func TestRealModelIsResolved(t *testing.T) {

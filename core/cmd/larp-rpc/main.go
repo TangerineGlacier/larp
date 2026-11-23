@@ -11,6 +11,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -80,7 +81,7 @@ func newRootCmd(stdin io.Reader, stdout, stderr io.Writer) *cobra.Command {
 	fl.StringVar(&f.home, "home", "", "L.A.R.P. home for sessions (default $LARP_HOME or ~/.larp)")
 	fl.BoolVar(&f.memory, "memory", false, "keep sessions in memory instead of writing JSONL files")
 	fl.IntVar(&f.maxTurns, "max-turns", 0, "maximum turns per run (0 = default)")
-	fl.IntVar(&f.maxOutput, "max-output-tokens", 0, "cap each response's output tokens below the model's limit (0 = the model's limit); providers such as OpenRouter reserve credit for the whole limit")
+	fl.IntVar(&f.maxOutput, "max-output-tokens", 0, "cap each response's output tokens below the model's limit (0 = maxOutputTokens in settings.json, else the model's limit); providers such as OpenRouter reserve credit for the whole limit")
 	fl.StringVar(&f.permissionMode, "permission-mode", "", `which tool calls ask the client first: "ask" (all but reads, the default), "auto" (a classifier decides) or "off" (none; hard deny rules still apply). Default: permissions.mode in settings.json. Clients can change it with set_permission_mode`)
 	fl.DurationVar(&f.approvalTimeout, "approval-timeout", 0, "how long the client has to answer a question about a tool call before it is denied (0 = 5m, negative = no limit)")
 	fl.StringVar(&f.record, "record", "", "record the model's streamed replies to a script file replayable with --mock")
@@ -127,7 +128,7 @@ func serve(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writ
 		provider = rec
 	}
 	cs := st.CompactionSettings()
-	opts := rpc.Options{Provider: provider, CWD: f.cwd, MaxTurns: f.maxTurns, MaxOutputTokens: f.maxOutput, Logger: logger, Compaction: &cs, Thinking: thinking, ApprovalTimeout: f.approvalTimeout}
+	opts := rpc.Options{Provider: provider, CWD: f.cwd, MaxTurns: f.maxTurns, MaxOutputTokens: cmp.Or(f.maxOutput, st.MaxOutputTokens), Logger: logger, Compaction: &cs, Thinking: thinking, ApprovalTimeout: f.approvalTimeout}
 	opts.GlobalDir = home
 	cwd, err := filepath.Abs(f.cwd)
 	if err != nil {

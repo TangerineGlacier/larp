@@ -39,7 +39,7 @@ func TestLoad(t *testing.T) {
 	if got := (Settings{}).CompactionSettings(); got != compaction.DefaultSettings {
 		t.Errorf("defaults %+v", got)
 	}
-	for _, bad := range []string{`{`, `{"defaultThinkingLevel":"huge"}`, `{"compaction":{"reserveTokens":-1}}`} {
+	for _, bad := range []string{`{`, `{"defaultThinkingLevel":"huge"}`, `{"compaction":{"reserveTokens":-1}}`, `{"maxOutputTokens":-1}`} {
 		if _, err := Load(writeSettings(t, bad)); err == nil || !strings.Contains(err.Error(), FileName) {
 			t.Errorf("%s: %v", bad, err)
 		}

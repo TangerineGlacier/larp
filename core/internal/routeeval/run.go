@@ -96,6 +96,9 @@ type Result struct {
 	ToolErrors int   `json:"toolErrors"`
 	Retries    int   `json:"retries"`
 	DurationMs int64 `json:"durationMs"`
+	// FinalText is the start of the run's last assistant text, and StopReason why it stopped.
+	FinalText  string `json:"finalText,omitempty"`
+	StopReason string `json:"stopReason,omitempty"`
 	// CheckOutput is the end of the check's output, for a failed check.
 	CheckOutput string `json:"checkOutput,omitempty"`
 }
@@ -328,6 +331,12 @@ func observe(e contract.Event, r *Result) bool {
 		}
 	case *contract.AgentEnd:
 		r.Reason, r.Turns, r.Usage = string(e.Reason), e.Turns, e.Usage
+		if m := e.FinalMessage; m != nil {
+			r.StopReason = string(m.StopReason)
+			if r.FinalText = m.Content.Text(); len(r.FinalText) > 500 {
+				r.FinalText = r.FinalText[:500] + "…"
+			}
+		}
 		if e.Usage.Cost != nil {
 			r.CostUSD = e.Usage.Cost.Total
 		}

@@ -8,7 +8,20 @@ Time for bugs from the first real use of the decision layer and auto mode.
 
 ## Acceptance criteria
 
-- [ ] Every bug fixed has a regression test
+- [x] Every bug fixed has a regression test
+
+## Results (2026-11-24)
+
+Logged in `docs/SPRINT_PLAN.md`, "Sprint 17 bug bash". Fixed with tests:
+
+- `larp` without `-p` started the UI with no terminal, which on Windows took over the console and hung CI: it now
+  refuses with a hint (`cmd/larp` `TestInteractiveNeedsATerminal`)
+- `maxOutputTokens` in `settings.json`, for the TUI and `larp-rpc` (`app` `TestMaxOutputTokens`, `settings` `TestLoad`)
+- The routing eval records each run's final text and stop reason (`routeeval` `TestRunAndReport`), after a GLM run that
+  stopped after 5 tokens could not be explained or reproduced
+
+Open: Phase 3 has not run on Windows; the permission and bash-analysis tests use Unix paths and need a Windows CI run.
+Written up: CORE-126 (escalate a stuck run).
 
 ## Details
 

@@ -397,16 +397,25 @@ func TestModelFlagNamesATier(t *testing.T) {
 	}
 }
 
-// TestMaxOutputTokens: Config.MaxOutputTokens (larp --max-output-tokens) is sent with every request.
+// TestMaxOutputTokens: Config.MaxOutputTokens (larp --max-output-tokens), else settings.json's
+// maxOutputTokens, is sent with every request.
 func TestMaxOutputTokens(t *testing.T) {
-	p := larptest.NewMockProvider(larptest.Turn().Text("hi").Build())
-	rt := open(t, Config{Provider: p, NoSession: true, MaxOutputTokens: 2048})
-	r, err := rt.Agent().PromptText(context.Background(), "go")
-	if err != nil {
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, settings.FileName), []byte(`{"maxOutputTokens":1024}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	r.Wait()
-	if reqs := p.Requests(); len(reqs) != 1 || reqs[0].MaxOutputTokens != 2048 {
-		t.Errorf("requests %+v", reqs)
+	for _, c := range []struct {
+		flag, want int
+	}{{2048, 2048}, {0, 1024}} {
+		p := larptest.NewMockProvider(larptest.Turn().Text("hi").Build())
+		rt := open(t, Config{Home: home, Provider: p, NoSession: true, MaxOutputTokens: c.flag})
+		r, err := rt.Agent().PromptText(context.Background(), "go")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Wait()
+		if reqs := p.Requests(); len(reqs) != 1 || reqs[0].MaxOutputTokens != c.want {
+			t.Errorf("flag %d: requests %+v, want %d", c.flag, reqs, c.want)
+		}
 	}
 }
