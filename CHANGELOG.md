@@ -21,16 +21,16 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
   - Also fixed: when the completion menu opened or the editor grew, one frame was drawn taller than the window, and
     a long status line could wrap onto an extra row.
 
-- **Prompt editor** (CORE-096):
+- **Prompt editor** (TUI-008):
   - Multi-line editing: shift+enter, or ctrl+j where the terminal cannot tell shift+enter apart. The editor grows
     to 8 rows.
   - ↑/↓ walk the session's prompts.
   - While the agent works, alt+enter queues a follow-up; the queue is shown above the editor.
   - Typing `/` opens a completion menu of the commands and skills; tab or enter accepts.
-- **Sessions in the TUI** (CORE-097): `/resume [id]` (a filterable list of this directory's sessions), `/new`,
+- **Sessions in the TUI** (TUI-009): `/resume [id]` (a filterable list of this directory's sessions), `/new`,
   `/fork` (branch before an earlier message, which comes back in the editor) and `/name <text>`. `app.Runtime`
   switches the agent, keeping the model, the approval gate and increasing `seq`.
-- **Footer and `/thinking`** (CORE-098):
+- **Footer and `/thinking`** (TUI-010):
   - A line under the status bar shows context use against the window, session cost, cache reads, tokens and the
     thinking level.
   - `/thinking [level]` sets the level, and ctrl+t cycles it.

@@ -13,7 +13,7 @@ import (
 )
 
 // footer renders the line under the status bar: context use, cost, cache reads and the thinking
-// level (CORE-098).
+// level (TUI-010).
 func (m *tuiModel) footer() string {
 	var parts []string
 	if cu := m.ctxUsage; cu.ContextWindow > 0 {

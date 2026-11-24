@@ -17,7 +17,7 @@ const editorMaxRows = 8
 const completionRows = 6
 
 // editor is the prompt editor: a multi-line text area with prompt history and slash-command
-// completion (CORE-096).
+// completion (TUI-008).
 type editor struct {
 	ta textarea.Model
 
