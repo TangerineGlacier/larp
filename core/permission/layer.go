@@ -193,6 +193,10 @@ func (*Layer) Name() string { return "permission" }
 // Mode is the current permission mode.
 func (l *Layer) Mode() Mode { return l.mode.Load().(Mode) }
 
+// AutoReady reports whether auto mode has a classifier to decide with. Without one it asks about
+// every call no rule settles, as ask mode does.
+func (l *Layer) AutoReady() bool { return l.auto != nil }
+
 // SetMode changes the mode for every agent the layer serves, from the next tool call on.
 func (l *Layer) SetMode(m Mode) error {
 	if !m.Valid() {

@@ -472,6 +472,19 @@ func TestModes(t *testing.T) {
 	}
 }
 
+// AutoReady says whether auto mode has a classifier; without one it asks, as TestModes shows.
+func TestAutoReady(t *testing.T) {
+	if newHarness(t, withMode(permission.ModeAuto)).layer.AutoReady() {
+		t.Error("ready with no decider")
+	}
+	auto := permission.AutoFunc(func(context.Context, permission.Call) (permission.Verdict, error) {
+		return permission.Verdict{}, nil
+	})
+	if !newHarness(t, permission.Options{Config: permission.Config{Mode: permission.ModeAuto}, Auto: auto}).layer.AutoReady() {
+		t.Error("not ready with a decider")
+	}
+}
+
 func TestSetModeChangesEveryAgent(t *testing.T) {
 	h := newHarness(t, withMode(permission.ModeAsk))
 	other := &fakeAPI{cwd: h.cwd}

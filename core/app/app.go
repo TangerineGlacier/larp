@@ -247,6 +247,10 @@ func (r *Runtime) Tiers() route.Set { return r.tiers }
 // PermissionMode returns the current permission mode.
 func (r *Runtime) PermissionMode() permission.Mode { return r.perms.Mode() }
 
+// AutoModeReady reports whether auto mode has a classifier: the permission hook is on in
+// hooks.json with a backend. Without one, auto mode asks as ask mode does.
+func (r *Runtime) AutoModeReady() bool { return r.perms.AutoReady() }
+
 // SetPermissionMode changes the permission mode for this session; it applies from the next tool
 // call.
 func (r *Runtime) SetPermissionMode(m permission.Mode) error { return r.perms.SetMode(m) }

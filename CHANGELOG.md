@@ -5,6 +5,10 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **TUI fixes after the TUI-track merge:** a paste goes to the open input (the `/login` key prompt, a picker's filter)
+  instead of the editor behind it, and nowhere while an approval question is open; switching to `auto` without a
+  classifier set up says that it asks like `ask` mode.
+
 - **Context eval** (Sprint 18, CORE-112; `core/internal/routeeval/README.md`): the routing eval's harness runs long
   sessions: a task may have several `prompts`, sent one after another to the same `larp-rpc`, and `hidden` acceptance
   tests kept out of the workspace until the check. Five such tasks (`testdata/longtasks`), five setups (baseline,

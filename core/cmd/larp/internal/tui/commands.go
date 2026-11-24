@@ -172,7 +172,7 @@ func (m *tuiModel) cmdPermissions(args string) tea.Cmd {
 		m.status = err.Error()
 		return nil
 	}
-	m.status = permissionStatus(mode)
+	m.status = permissionStatus(mode, m.rt.AutoModeReady())
 	return nil
 }
 
@@ -192,11 +192,15 @@ func (m *tuiModel) cyclePermissionMode() {
 		m.status = err.Error()
 		return
 	}
-	m.status = permissionStatus(next)
+	m.status = permissionStatus(next, m.rt.AutoModeReady())
 }
 
-// permissionStatus says what a mode does, for the status bar.
-func permissionStatus(mode permission.Mode) string {
+// permissionStatus says what a mode does, for the status bar. Auto mode with no classifier set up
+// says so: it asks like ask mode, which would otherwise look like auto mode not working.
+func permissionStatus(mode permission.Mode, autoReady bool) string {
+	if mode == permission.ModeAuto && !autoReady {
+		return "permissions: auto, but no classifier is set up, so it asks like ask mode (see docs/permissions.md)"
+	}
 	what := map[permission.Mode]string{
 		permission.ModeAsk:  "ask before every call but reads",
 		permission.ModeAuto: "a classifier decides, risky calls ask",

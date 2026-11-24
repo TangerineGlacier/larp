@@ -148,7 +148,8 @@ func TestTUIApprovals(t *testing.T) {
 
 	// ⇧tab cycles ask → auto → off; off does not ask.
 	m.Update(press("shift+tab"))
-	if rt.PermissionMode() != permission.ModeAuto || !strings.Contains(m.status, "classifier") {
+	// No permission hook in hooks.json: auto mode has no classifier, and the status says it asks.
+	if rt.PermissionMode() != permission.ModeAuto || !strings.Contains(m.status, "no classifier is set up") {
 		t.Fatalf("shift+tab: mode %s, status %q", rt.PermissionMode(), m.status)
 	}
 	m.Update(press("shift+tab"))
@@ -265,6 +266,42 @@ func TestTUIPermissionCommands(t *testing.T) {
 	}
 }
 
+// TestTUIPasteGoesToTheOpenInput: a paste lands where typing would: a picker's filter, and
+// nowhere while a question is open. It never reaches the editor behind them.
+func TestTUIPasteGoesToTheOpenInput(t *testing.T) {
+	defer verifyNoLeaks(t)
+	noKeys(t)
+	rt := newRuntime(t, larptest.NewMockProvider(), "")
+	m := newTUIModel(context.Background(), rt, nil)
+	defer m.close()
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+
+	submit(m, "/model")
+	m.Update(tea.PasteMsg{Content: "opus-5-5"})
+	if m.picker == nil || m.picker.filter.Value() != "opus-5-5" || m.editor.value() != "" {
+		t.Fatalf("paste in the picker: filter %q, editor %q", m.picker.filter.Value(), m.editor.value())
+	}
+	if !strings.Contains(plain(m.View().Content), "claude-opus-5-5") {
+		t.Errorf("the pasted filter did not narrow the list:\n%s", plain(m.View().Content))
+	}
+	m.Update(press("esc"))
+
+	m.Update(teabridge.ApprovalRequestMsg{
+		Request: contract.ApprovalRequest{ToolCallID: "c1", ToolName: "bash", Args: []byte(`{"command":"ls"}`)},
+		Reply:   func(contract.ApprovalResponse) {},
+	})
+	m.Update(tea.PasteMsg{Content: "rm -rf /"})
+	if m.editor.value() != "" {
+		t.Errorf("a paste during a question reached the editor: %q", m.editor.value())
+	}
+
+	m.dialogs = nil
+	m.Update(tea.PasteMsg{Content: "hello"})
+	if m.editor.value() != "hello" {
+		t.Errorf("with nothing open a paste goes to the editor: %q", m.editor.value())
+	}
+}
+
 func TestTUIModelPickerAndLogin(t *testing.T) {
 	defer verifyNoLeaks(t)
 	noKeys(t)
@@ -292,7 +329,10 @@ func TestTUIModelPickerAndLogin(t *testing.T) {
 	if !strings.Contains(view, "API key for anthropic") || !strings.Contains(view, "auth.json") {
 		t.Errorf("key prompt:\n%s", view)
 	}
-	m.keyEntry.input.SetValue("sk-secret")
+	m.Update(tea.PasteMsg{Content: "sk-secret"}) // keys are pasted, not typed
+	if m.keyEntry.input.Value() != "sk-secret" || m.editor.value() != "" {
+		t.Fatalf("paste: key prompt %q, editor %q", m.keyEntry.input.Value(), m.editor.value())
+	}
 	if strings.Contains(plain(m.View().Content), "sk-secret") {
 		t.Error("the key is shown in clear")
 	}

@@ -324,6 +324,19 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = "aborting..."
 		}
 		return m, nil
+	case tea.PasteMsg:
+		// A paste goes where typing would: an open question takes none, and the key prompt and a
+		// picker's filter come before the editor (a key pasted into /login must not land in it).
+		switch {
+		case len(m.dialogs) > 0:
+			return m, nil
+		case m.keyEntry != nil:
+			var cmd tea.Cmd
+			m.keyEntry.input, cmd = m.keyEntry.input.Update(msg)
+			return m, cmd
+		case m.picker != nil:
+			return m, m.pickerInput(msg)
+		}
 	}
 
 	// Anything else (a paste, the cursor's blink) is the editor's.
