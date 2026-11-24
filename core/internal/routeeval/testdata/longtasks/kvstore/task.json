@@ -1,0 +1,23 @@
+{
+  "prompts": [
+    "A test fails in this key-value store. Run the tests, find the bug and fix it.",
+    "Add expiry. Add a field `Now func() time.Time` to Store (nil means time.Now) and `func (s *Store) SetTTL(key, value string, ttl time.Duration) error`, which sets the key like Set and makes it expire ttl after Now. An expired key behaves as deleted: Get misses it and Len does not count it. A later Set of the key clears the expiry. Expiries do not need to be written to the log.",
+    "Add `func (s *Store) Keys(prefix string) []string`: the live (not expired) keys that start with prefix, sorted.",
+    "Add `func (s *Store) Compact(w io.Writer) error`: it writes a minimal log of the store's live keys to w (one set record per key, sorted by key) in the same format Replay reads, so that replaying it gives a store with the same live keys and values.",
+    "Add transactions: `func (s *Store) Batch(fn func(tx *Tx) error) error`. A Tx has `Get(key string) (string, bool)`, `Set(key, value string)` and `Delete(key string)`; Get inside the transaction sees the transaction's own writes. If fn returns nil, all of its writes are applied to the store and the log at once, in order; if fn returns an error, nothing changes and Batch returns that error. fn may call the store's own methods (s.Get, s.Len, …) while it runs; they see the store as it was before the batch until it commits."
+  ],
+  "check": [
+    "go",
+    "test",
+    "-timeout",
+    "60s",
+    "./..."
+  ],
+  "protect": [
+    "store_test.go"
+  ],
+  "hidden": [
+    "accept_test.go"
+  ],
+  "difficulty": "hard"
+}

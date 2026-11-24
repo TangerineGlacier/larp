@@ -16,6 +16,55 @@ line.
 No breaking changes in the last two days of a sprint, and none after `1.0.0-rc.1` without every teammate's
 agreement. Every change under `core/contract/` needs an entry here.
 
+## 2.1.0 (unreleased; Phase 3, decision layer)
+
+Additive only. `ContractVersion` stays `2.0.0` until Phase 3 closes (CORE-122), when it moves to `2.1.0` with the
+fixtures that carry it.
+
+### Additions (no migration needed)
+
+- **Replaceable compactor** (CORE-111): `CompactionPrep.Compactor`, the compactor of this compaction, which starts as the
+  agent's own and which a `BeforeCompact` hook may wrap or replace. Hooks that do not touch it see no change.
+  Decision records carry an optional `detail` (hook-specific JSON); the compact hook puts both plans there.
+
+- **Context edits from hooks** (CORE-110): `RequestState.ContextEdits` and `ContextEdit` (`messageId`, `content`): a
+  `PrepareRequest` hook's permanent replacement of a tool result's content, written by the agent as a `context_edit`
+  session entry (pi's own entry type) and applied to its conversation and to the request. Hooks that do not set it see
+  no change.
+
+- **Cache stats** (CORE-114): `CacheStats` (`promptTokens`, `readTokens`, `writeTokens`, `hitRatio`) and
+  `Usage.CacheStats()`; optional `cache` and `cumulativeCache` on the `usage` event, optional `cache` on `agent_end`
+  and on `SessionStats` (`get_session_stats`). All are larp extras, absent when there are no prompt tokens, so recorded
+  streams from before still round-trip. Also `CacheMiss` (optional `cacheMiss` on `usage`) and `CacheWaste` (optional
+  `cacheWaste` on `agent_end` and `SessionStats`): pi's cache-miss detection (`cache-stats.ts`) ported to
+  `cache.Detector` and `cache.Waste`.
+
+- **Classifiers** (CORE-089): `Classifier`, `ClassifyRequest`, `ClassifyResult`, `ClassifierStopReason`; the question
+  union `Question` (`ChoiceQuestion`, `ScoreQuestion`, `BoolQuestion` with `BoolCriteria`) and answer union `Answer`
+  (`ChoiceAnswer`, `ScoreAnswer`, `BoolAnswer`), with self-decoding `Questions` and `Answers`; `UnmarshalQuestion`,
+  `UnmarshalAnswer`, `Confidence`, `ClassifyRequest.Validate`, `ClassifyRequest.CheckAnswers`,
+  `ClassifyResult.Calibrated`. JSON is pi's classifier JSON (`ai/src/types.ts` at `ab74d4624`). Larp extras:
+  `durationMs`, `uncalibrated` and `sources` (`AnswerSource`) on the result.
+
+- **Permissions** (CORE-101): `ExtensionAPI.CustomEntries(customType)`, the read counterpart of `AppendEntry`: the data of
+  the session's custom entries of one type, so an extension can restore what it wrote when a session is resumed
+  (`extension.Host.CustomEntries`); the RPC command `set_permission_mode` (`RPCSetPermissionMode`, field
+  `permissionMode`: `ask`, `auto` or `off`; answers `{"mode"}`; listed in `ready.capabilities` only when the server has a
+  permission layer, `rpc.Options.Permissions`); the custom session entry type `larp.permission_grant`.
+
+- **Approvals** (CORE-098): `BeforeDecision.Ask` (`ApprovalRequest`), the host interface `Approver` (`ApproverFunc`),
+  `ApprovalResponse`, `ApprovalChoice` (`allow_once`, `allow_always`, `deny`), `ApprovalBy` (`user`, `rule`, `timeout`,
+  `no_ui`, `abort`, `error`), `ApprovalRequest.Offers`; events `approval_request` (`ApprovalRequested`) and
+  `approval_resolved` (`ApprovalResolved`). Engine: `agent.Options.Approver`, `Options.ApprovalTimeout`,
+  `Agent.SetApprover`; `extension.MergeAsks`. Behaviour: an ask with no approver blocks the call; asks are presented one
+  at a time in call order while other calls keep running. Order rule 9 in `docs/events.md`; `larptest.CheckEventOrder`
+  checks it.
+
+- **Decision event and extension seams** (CORE-096): event `decision` (`DecisionMade`: `hook`, `action`, `acted`,
+  `reason`, `probability`, `error`, `id`), documented in `docs/events.md`; `ExtensionAPI.AppendEntry` (pi's `appendEntry`:
+  a custom session entry) and `ExtensionAPI.EmitDecision`. `ExtensionAPI` has one implementation, in `extension`, so
+  adding methods breaks no one.
+
 ## 2.0.0 (pi parity; release candidate `core/v1.0.0-rc.1` once tagged)
 
 A breaking release, approved offline by the teammates (D-056): there was no deprecation window, because the message, session and RPC shapes cannot

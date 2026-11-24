@@ -1,0 +1,1 @@
+{"prompt": "<|im_start|>system\nYou answer one question about the state.<|im_end|>\n<|im_start|>user\nState:\n{}<|im_end|>\n<|im_start|>assistant\n"}

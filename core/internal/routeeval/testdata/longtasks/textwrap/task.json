@@ -1,0 +1,13 @@
+{
+  "prompts": [
+    "The tests of this text-wrapping package fail. Find out why and fix the bug.",
+    "Wrap measures width in bytes, so lines with accented letters or other non-ASCII text come out too short. Make every width in the package count runes (characters) instead of bytes.",
+    "A word longer than the width is currently put on a line of its own that overflows. Instead, split such a word into pieces of exactly width runes (the last piece may be shorter), each piece on its own line; the text after it continues on the line of the last piece if it fits.",
+    "Add `func Justify(text string, width int) []string`: wrap like Wrap, then pad every line except the last of each paragraph to exactly width runes by widening the gaps between words. Extra spaces go to the leftmost gaps first. A line with a single word is not padded. The last line of each paragraph stays as Wrap left it.",
+    "Add `func Bullets(items []string, width int) []string`: each item wrapped to width, its first line prefixed with \"- \" and its other lines with two spaces, so the text of an item lines up; the prefix counts toward width. Items follow each other with no blank line between them."
+  ],
+  "check": ["go", "test", "-timeout", "60s", "./..."],
+  "protect": ["wrap_test.go"],
+  "hidden": ["accept_test.go"],
+  "difficulty": "medium"
+}

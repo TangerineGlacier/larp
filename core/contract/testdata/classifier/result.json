@@ -1,0 +1,21 @@
+{
+  "api": "typesafe-system-one",
+  "provider": "typesafe",
+  "model": "jev-1",
+  "answers": {
+    "category": {
+      "type": "choice",
+      "choice": "success",
+      "probabilities": { "success": 0.9, "failure": 0.1 },
+      "confidence": 0.8
+    },
+    "satisfaction": { "type": "score", "score": 2, "confidence": 0.7 },
+    "approved": { "type": "bool", "probability": 0.95 }
+  },
+  "usage": {
+    "input": 308, "output": 23, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 331,
+    "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0 }
+  },
+  "stopReason": "stop",
+  "timestamp": 1763600000000
+}

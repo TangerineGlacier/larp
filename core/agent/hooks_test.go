@@ -655,6 +655,51 @@ func TestBeforeCompactAdjustsAndSkips(t *testing.T) {
 	}
 }
 
+// CORE-111: the hook starts with the agent's compactor in prep.Compactor and may replace it for this
+// compaction only; a nil one leaves the agent's in place.
+func TestBeforeCompactCanReplaceTheCompactor(t *testing.T) {
+	agents, mine := &spyCompactor{}, &spyCompactor{}
+	var started string
+	mode := "replace"
+	a := hookAgent(t, larptest.NewMockProvider(larptest.Turn().Text("a").Build()), func(o *Options) { o.Compactor = agents }, nil, oneExt(func(api contract.ExtensionAPI) {
+		api.BeforeCompact(func(_ context.Context, prep *contract.CompactionPrep) error {
+			started = prep.Compactor.Name()
+			switch mode {
+			case "replace":
+				prep.Compactor = namedSpy{mine}
+			case "nil":
+				prep.Compactor = nil
+			}
+			return nil
+		})
+	}))
+	run(t, a, "hello")
+	compact := func() {
+		r, err := a.Compact(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		collectWithTimeout(t, r, 10*time.Second)
+	}
+	compact()
+	if started != "spy" || len(mine.in) != 1 || len(agents.in) != 0 {
+		t.Errorf("hook started with %q; replacement ran %d times, the agent's %d", started, len(mine.in), len(agents.in))
+	}
+	mode = "nil"
+	compact()
+	if len(agents.in) != 1 || len(mine.in) != 1 {
+		t.Errorf("after a nil compactor: the agent's ran %d times, the replacement %d", len(agents.in), len(mine.in))
+	}
+	mode = "keep"
+	compact()
+	if len(agents.in) != 2 || len(mine.in) != 1 {
+		t.Errorf("untouched: the agent's ran %d times, the replacement %d", len(agents.in), len(mine.in))
+	}
+}
+
+// namedSpy is a compactor that delegates to a spy, so two spies are told apart by pointer, not name.
+type namedSpy struct{ *spyCompactor }
+
 func TestBeforeCompactFailureIsSafe(t *testing.T) {
 	spy := &spyCompactor{}
 	a := hookAgent(t, larptest.NewMockProvider(larptest.Turn().Text("a").Build()), func(o *Options) { o.Compactor = spy }, nil, oneExt(func(api contract.ExtensionAPI) {

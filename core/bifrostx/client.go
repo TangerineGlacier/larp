@@ -107,6 +107,10 @@ func New(cfg Config) *Client {
 	return &Client{cfg: cfg}
 }
 
+// Config returns the configuration the client was made with, defaults filled in, so a caller can
+// make a client that differs in one field (app.UseCredentials adds the credential store).
+func (c *Client) Config() Config { return c.cfg }
+
 // Close stops Bifrost if it was started. Providers opened from the client must not be used after.
 func (c *Client) Close() {
 	c.mu.Lock()
@@ -264,20 +268,26 @@ func (p *chatProvider) AbortRetry() {
 	p.waiting = nil
 }
 
-// backoff waits d, or until ctx ends or AbortRetry is called; it reports whether to retry.
-func (p *chatProvider) backoff(ctx context.Context, d time.Duration) bool {
-	abort := make(chan struct{})
+// retryWait registers a retry about to be waited for, so that AbortRetry ends it. It must be
+// called before the StreamRetry event is sent: a caller that answers the event with AbortRetry
+// at once must find the wait registered. release unregisters it.
+func (p *chatProvider) retryWait() (abort chan struct{}, release func()) {
+	abort = make(chan struct{})
 	p.mu.Lock()
 	if p.waiting == nil {
 		p.waiting = map[chan struct{}]bool{}
 	}
 	p.waiting[abort] = true
 	p.mu.Unlock()
-	defer func() {
+	return abort, func() {
 		p.mu.Lock()
 		delete(p.waiting, abort)
 		p.mu.Unlock()
-	}()
+	}
+}
+
+// backoff waits d, or until ctx ends or abort is closed (AbortRetry); it reports whether to retry.
+func backoff(ctx context.Context, d time.Duration, abort <-chan struct{}) bool {
 	t := time.NewTimer(d)
 	defer t.Stop()
 	select {
@@ -356,12 +366,16 @@ func (p *chatProvider) Stream(ctx context.Context, req *contract.Request) <-chan
 				return
 			}
 			delay := p.client.retryDelay(attempt)
+			abort, release := p.retryWait()
 			select {
 			case out <- &contract.StreamRetry{Attempt: attempt + 1, DelayMs: delay.Milliseconds(), Error: pe}:
 			case <-ctx.Done():
+				release()
 				return
 			}
-			if !p.backoff(ctx, delay) {
+			retry := backoff(ctx, delay, abort)
+			release()
+			if !retry {
 				if ctx.Err() == nil {
 					fail(pe) // AbortRetry: give up with the error that would have been retried
 				}

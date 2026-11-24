@@ -174,6 +174,9 @@ func (m *tuiModel) switched(prefill string) tea.Cmd {
 	m.sub.Close()
 	m.gen++
 	m.agent = m.rt.Agent()
+	if m.approver != nil {
+		m.agent.SetApprover(m.approver) // the new agent asks here too, or every question is denied
+	}
 	m.sub = teabridge.Subscribe(m.agent, teabridge.Coalesce(16*time.Millisecond))
 
 	m.blocks, m.codeBlocks = nil, nil

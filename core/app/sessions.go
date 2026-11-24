@@ -186,8 +186,9 @@ func (r *Runtime) idle() error {
 }
 
 // switchTo replaces the agent with one on s. A new session keeps the current model and thinking
-// level; a resumed one uses its own model when it can be opened. The approval gate, its mode and
-// the tools allowed for the session carry over, and event sequence numbers keep increasing.
+// level; a resumed one uses its own model when it can be opened. The permission and decision layers
+// and the permission mode carry over; grants are each session's own (D-089), restored from its
+// entries. Event sequence numbers keep increasing.
 func (r *Runtime) switchTo(ctx context.Context, s contract.Session, resumed bool) error {
 	old := r.Agent()
 	opts := r.opts

@@ -33,6 +33,8 @@ type abortCase struct {
 	transform func(abortNow func()) contract.TransformContextHook
 	// exts, when set, are the agent's extensions.
 	exts func(abortNow func()) []contract.Extension
+	// approver, when set, is Options.Approver.
+	approver func(abortNow func()) contract.Approver
 	// preCancel aborts through the caller's context before the run starts.
 	preCancel bool
 	// check runs extra assertions after the abort.
@@ -138,6 +140,43 @@ func abortMatrix() []abortCase {
 			},
 		},
 		{
+			// Every call asks and the approver aborts the run on the first request, then waits.
+			name: "while waiting for approval", first: calls,
+			exts: func(func()) []contract.Extension {
+				return []contract.Extension{asker("gate", []string{"echo"}, func(contract.ToolCallInfo) *contract.ApprovalRequest {
+					return &contract.ApprovalRequest{Title: "t"}
+				})}
+			},
+			approver: func(abortNow func()) contract.Approver {
+				var fired atomic.Bool
+				return contract.ApproverFunc(func(ctx context.Context, _ contract.ApprovalRequest) (contract.ApprovalResponse, error) {
+					if fired.CompareAndSwap(false, true) {
+						abortNow()
+					}
+					<-ctx.Done()
+					return contract.ApprovalResponse{}, ctx.Err()
+				})
+			},
+			check: func(t *testing.T, _ *Agent, events []contract.Event) {
+				ends := ofType[*contract.ToolExecutionEnd](events)
+				if len(ends) != 2 {
+					t.Fatalf("%d tool results, want one per call", len(ends))
+				}
+				for _, e := range ends {
+					if !strings.Contains(e.Result.Content.Text(), "Aborted by user before this tool call ran.") {
+						t.Errorf("call ran or was answered otherwise after the abort: %q", e.Result.Content.Text())
+					}
+				}
+				resolved := ofType[*contract.ApprovalResolved](events)
+				if len(resolved) != 1 || resolved[0].By != contract.ByAbort || resolved[0].Choice != contract.Deny {
+					t.Errorf("approval_resolved %+v: the waiting request must resolve by abort, and the second call must never be asked", resolved)
+				}
+				if errs := hookErrors(events); len(errs) != 0 {
+					t.Errorf("abort reported as hook failure: %+v", errs)
+				}
+			},
+		},
+		{
 			name: "during AfterToolCall", first: calls,
 			exts: func(abortNow func()) []contract.Extension {
 				var fired atomic.Bool
@@ -215,6 +254,9 @@ func runAbortCase(t *testing.T, tc abortCase, env contract.ExecEnv, files contra
 	}
 	if tc.exts != nil {
 		opts.Extensions = tc.exts(abortNow)
+	}
+	if tc.approver != nil {
+		opts.Approver = tc.approver(abortNow)
 	}
 	a, err = New(opts)
 	if err != nil {

@@ -283,6 +283,12 @@ func (m *tuiModel) pickerKey(msg tea.KeyPressMsg) tea.Cmd {
 		m.refresh()
 		return cmd
 	}
+	return m.pickerInput(msg)
+}
+
+// pickerInput gives the filter a key press or a paste, and filters the list again if it changed.
+func (m *tuiModel) pickerInput(msg tea.Msg) tea.Cmd {
+	p := m.picker
 	var cmd tea.Cmd
 	before := p.filter.Value()
 	p.filter, cmd = p.filter.Update(msg)

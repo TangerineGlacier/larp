@@ -12,7 +12,9 @@
 // API key (see the settings package); keys come from $LARP_HOME/auth.json (written by the TUI's
 // /login) or the providers' environment variables. Sessions are saved under $LARP_HOME/sessions
 // unless --no-session is given. The interactive TUI (internal/tui) runs by default when -p is
-// omitted; the agent behind both modes is assembled by the app package.
+// omitted; the agent behind both modes is assembled by the app package. Every tool call is judged
+// by the permission layer (--permission-mode, D-081): the TUI asks in its dialog, print mode
+// refuses a call that needs asking unless --approve-tty is given.
 package main
 
 import (
@@ -22,10 +24,16 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
+	"math"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
+	"text/tabwriter"
 
 	"charm.land/fang/v2"
 	"charm.land/log/v2"
@@ -33,10 +41,12 @@ import (
 
 	"github.com/TangerineGlacier/larp/core/agent"
 	"github.com/TangerineGlacier/larp/core/app"
-	"github.com/TangerineGlacier/larp/core/approval"
 	_ "github.com/TangerineGlacier/larp/core/bifrostx" // registers the real providers
 	"github.com/TangerineGlacier/larp/core/cmd/larp/internal/tui"
 	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/decide/policy"
+	"github.com/TangerineGlacier/larp/core/session"
+	"github.com/TangerineGlacier/larp/core/settings"
 )
 
 func main() {
@@ -52,6 +62,13 @@ func main() {
 	}
 }
 
+// stdoutIsTerminal reports whether stdout is a terminal, where the interactive UI draws. A
+// variable, so tests can say either; under go test stdout is a pipe on every system.
+var stdoutIsTerminal = func() bool {
+	fi, err := os.Stdout.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
 // stdinPiped reports whether stdin is a pipe or file rather than a terminal.
 func stdinPiped() bool {
 	fi, err := os.Stdin.Stat()
@@ -64,8 +81,10 @@ type flags struct {
 	cwd, home, resume, mock  string
 	compactor                string
 	cont, noSession, verbose bool
-	maxTurns                 int
-	approve                  string
+	showPolicy, listTiers    bool
+	approveTTY               bool
+	permissionMode           string
+	maxTurns, maxOutput      int
 }
 
 // exitError is a failed run: its message has been written already, and the process exits with code.
@@ -108,11 +127,98 @@ func newRootCmd(stdin io.Reader, piped bool, stdout, stderr io.Writer, code *int
 	fl.BoolVar(&f.noSession, "no-session", false, "do not save the session")
 	fl.StringVar(&f.home, "home", "", "L.A.R.P. home for sessions and settings (default $LARP_HOME or ~/.larp)")
 	fl.IntVar(&f.maxTurns, "max-turns", 0, "maximum turns per message (0 = default)")
+	fl.IntVar(&f.maxOutput, "max-output-tokens", 0, "cap each response's output tokens below the model's limit (0 = maxOutputTokens in settings.json, else the model's limit); providers such as OpenRouter reserve credit for the whole limit")
 	fl.StringVar(&f.compactor, "compactor", "digest", `context compaction: "digest" or "summary"`)
 	fl.StringVar(&f.mock, "mock", "", "replay a MockProvider script instead of a real model (testing)")
-	fl.StringVar(&f.approve, "approve", "", `interactive mode: when to ask before a tool call runs: "ask" (every change), "risky" (destructive or large changes) or "off" (default: settings' approvalMode, else ask)`)
+	fl.BoolVar(&f.approveTTY, "approve-tty", false, "with -p, ask on the controlling terminal before a tool call that needs approval (without it, such calls are refused)")
+	fl.StringVar(&f.permissionMode, "permission-mode", "", `which tool calls ask first: "ask" (all but reads, the default), "auto" (a classifier decides) or "off" (none; hard deny rules still apply). Default: permissions.mode in settings.json`)
+	fl.BoolVar(&f.showPolicy, "show-policy", false, "print the decision-layer policy (hooks.json) as loaded, and exit")
+	fl.BoolVar(&f.listTiers, "list-tiers", false, "print the model tiers (settings.json models.tiers) with context window and prices, and exit")
 	fl.BoolVarP(&f.verbose, "verbose", "v", false, "log engine diagnostics to stderr")
+	cmd.AddCommand(newDecisionsCmd(stdout))
+	cmd.AddCommand(newReplayCmd(stdout, stderr))
 	return cmd
+}
+
+// larpHome is --home, else $LARP_HOME or ~/.larp.
+func larpHome(f flags) (string, error) {
+	if f.home != "" {
+		return f.home, nil
+	}
+	return session.DefaultHome()
+}
+
+// showPolicy prints the decision-layer policy as the agent would load it: $LARP_HOME/hooks.json
+// and the working directory's .larp/hooks.json over the defaults, checked against the backends
+// in settings.json.
+func showPolicy(f flags, stdout io.Writer) error {
+	home, err := larpHome(f)
+	if err != nil {
+		return err
+	}
+	st, err := settings.Load(home)
+	if err != nil {
+		return err
+	}
+	cwd, err := filepath.Abs(f.cwd)
+	if err != nil {
+		return err
+	}
+	names := slices.Sorted(maps.Keys(st.DecideBackends()))
+	l, err := policy.Load(policy.LoadOptions{Home: home, Project: cwd, Backends: names})
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(stdout, l.Describe())
+	return err
+}
+
+// listTiers prints each model tier: its model and thinking level, context window and prices
+// from the catalog. A tier settings.json leaves out shows the session's model (--model, else the
+// default) it falls back to.
+func listTiers(f flags, stdout, stderr io.Writer) error {
+	home, err := larpHome(f)
+	if err != nil {
+		return err
+	}
+	tiers, warnings, err := app.ListTiers(home, f.model)
+	if err != nil {
+		return err
+	}
+	for _, w := range warnings {
+		fmt.Fprintln(stderr, "warning:", w)
+	}
+	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "TIER\tMODEL\tCONTEXT\tINPUT $/MTOK\tOUTPUT $/MTOK\tSOURCE")
+	for _, t := range tiers {
+		model, window, in, out := "none", "-", "-", "-"
+		if t.Model.Info.ID != "" {
+			model = t.Model.String()
+			if n := t.Model.Info.ContextWindow; n > 0 {
+				window = shortTokens(n)
+			}
+			if p := t.Model.Info.Pricing; p != nil {
+				in, out = fmt.Sprintf("%.2f", p.InputPerMTok), fmt.Sprintf("%.2f", p.OutputPerMTok)
+			}
+		}
+		source := "models.tiers." + string(t.Tier)
+		if !t.Set {
+			source = "not set: the session's model"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", t.Tier, model, window, in, out, source)
+	}
+	return tw.Flush()
+}
+
+// shortTokens writes a token count as 200K or 1M.
+func shortTokens(n int) string {
+	switch {
+	case n >= 1_000_000:
+		return strconv.FormatFloat(math.Round(float64(n)/100_000)/10, 'f', -1, 64) + "M"
+	case n >= 1000:
+		return fmt.Sprintf("%dK", n/1000)
+	}
+	return strconv.Itoa(n)
 }
 
 func run(ctx context.Context, f flags, args []string, stdin io.Reader, piped bool, stdout, stderr io.Writer) error {
@@ -121,25 +227,42 @@ func run(ctx context.Context, f flags, args []string, stdin io.Reader, piped boo
 		level = log.DebugLevel
 	}
 	logger := slog.New(log.NewWithOptions(stderr, log.Options{Level: level, Prefix: "larp"}))
-	if f.mode != "text" && f.mode != "json" {
+	switch {
+	case f.mode != "text" && f.mode != "json":
 		return fmt.Errorf(`--mode must be "text" or "json", not %q`, f.mode)
+	case f.approveTTY && !f.print:
+		return errors.New("--approve-tty is for print mode (-p); the interactive terminal UI asks in its own dialog")
 	}
-	var mode approval.Mode
-	if f.approve != "" {
-		var err error
-		if mode, err = approval.ParseMode(f.approve); err != nil {
-			return fmt.Errorf("--approve: %w", err)
-		}
+	if f.showPolicy {
+		return showPolicy(f, stdout)
+	}
+	if f.listTiers {
+		return listTiers(f, stdout, stderr)
+	}
+	if !f.print && !stdoutIsTerminal() {
+		// Without this the UI would draw into a file or pipe; on Windows it would take over the
+		// console even when the output goes elsewhere.
+		return errors.New(`the interactive UI needs a terminal: run larp in one, or use print mode (larp -p "your task")`)
 	}
 	messages, err := readMessages(args, stdin, piped, f.print)
 	if err != nil {
 		return err
 	}
-	rt, err := app.Open(ctx, app.Config{
+	cfg := app.Config{
 		Home: f.home, CWD: f.cwd, Model: f.model, Thinking: contract.ThinkingLevel(f.thinking), Mock: f.mock,
-		Continue: f.cont, Resume: f.resume, NoSession: f.noSession, MaxTurns: f.maxTurns, Compactor: f.compactor,
-		Logger: logger, Interactive: !f.print, Approval: mode,
-	})
+		Continue: f.cont, Resume: f.resume, NoSession: f.noSession, MaxTurns: f.maxTurns, MaxOutputTokens: f.maxOutput, Compactor: f.compactor,
+		Logger: logger, Interactive: !f.print, PermissionMode: f.permissionMode,
+	}
+	if f.approveTTY {
+		// Print mode reads piped stdin as the message, so questions go to the terminal itself.
+		tty, err := newTTYApprover()
+		if err != nil {
+			return err
+		}
+		defer tty.Close()
+		cfg.Approver = tty
+	}
+	rt, err := app.Open(ctx, cfg)
 	if err != nil {
 		return err
 	}

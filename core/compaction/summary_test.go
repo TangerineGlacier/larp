@@ -118,7 +118,13 @@ func TestSummaryFallbacks(t *testing.T) {
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			m := larptest.NewMockProvider(c.turn)
-			s := &compaction.Summary{KeepRecentTokens: 600, MaxSummaryTokens: 200, Timeout: 50 * time.Millisecond}
+			// Only the timeout case needs a short timeout; the others get a long one, so a slow
+			// runner cannot turn them into timeouts.
+			timeout := 30 * time.Second
+			if name == "timeout" {
+				timeout = 50 * time.Millisecond
+			}
+			s := &compaction.Summary{KeepRecentTokens: 600, MaxSummaryTokens: 200, Timeout: timeout}
 			res, err := s.Compact(context.Background(), input(m))
 			if err != nil || res == nil {
 				t.Fatalf("%v %v", res, err)

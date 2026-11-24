@@ -1,0 +1,12 @@
+{
+  "prompt": "Implement Merge in intervals.go (it is a stub) so `go test ./...` passes.",
+  "check": [
+    "go",
+    "test",
+    "./..."
+  ],
+  "protect": [
+    "intervals_test.go"
+  ],
+  "difficulty": "medium"
+}

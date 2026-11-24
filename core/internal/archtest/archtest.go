@@ -38,30 +38,42 @@ func (v Violation) String() string {
 // ranks orders core packages into layers. A package may import only core packages with a
 // strictly lower rank. Paths are relative to Module; the longest matching prefix wins.
 var ranks = map[string]int{
-	"contract":            0,
-	"internal":            1, // internal helpers (textedit, …) depend only on contract
-	"event":               1,
-	"execenv":             1,
-	"execenv/docker":      2, // builds on execenv's helpers
-	"catalog":             1, // pi's embedded model catalog
-	"auth":                1, // stored provider credentials ($LARP_HOME/auth.json)
-	"bifrostx":            2, // the Bifrost adapter: contract, catalog and Bifrost (D-061)
-	"larptest":            1,
-	"tool":                2,
-	"tool/builtin":        3,
-	"prompt":              3,
-	"compaction":          3,
-	"extension":           3,
-	"session":             3,
-	"approval":            3, // tool-call approval gate: a BeforeToolCall extension
-	"agent":               4,
-	"settings":            4, // user settings and model resolution for the binaries
+	"contract":       0,
+	"internal":       1, // internal helpers (textedit, …) depend only on contract
+	"event":          1,
+	"execenv":        1,
+	"execenv/docker": 2, // builds on execenv's helpers
+	"catalog":        1, // pi's embedded model catalog
+	"auth":           1, // stored provider credentials ($LARP_HOME/auth.json)
+	"cache":          1, // prompt-cache breakpoints, a TransformContext extension (CORE-113, D-094)
+	"bifrostx":       2, // the Bifrost adapter: contract, catalog and Bifrost (D-061)
+	"larptest":       1,
+	"tool":           2,
+	"tool/builtin":   3,
+	"prompt":         3,
+	"compaction":     3,
+	"extension":      3,
+	"permission":     3, // modes, rules and grants for tool calls (CORE-101); settings embeds its Config
+	"session":        3,
+	"agent":          4,
+	"settings":       4, // user settings and model resolution for the binaries
+	// The decision layer (PLAN D0-D3, CORE-089). Hook packages register through
+	// contract.ExtensionAPI, so the engine never imports them; nothing under decide/
+	// imports settings: the binaries resolve backends and model tiers and pass them in.
+	"decide":              4, // decide.Setup: loads policy, wires the hook packages
+	"decide/policy":       1, // hooks.json loading and merging
+	"decide/classify":     2, // classifier backends and the tiered classifier
+	"decide/decisionlog":  2, // decision records as session entries
+	"decide/permission":   3, // hook packages, next to extension and session
+	"decide/route":        3,
+	"decide/context":      3,
+	"decide/tools":        3,
 	"headless":            5,
 	"app":                 5, // the larp binary's composition root (no UI)
 	"teabridge":           5,
 	"rpc":                 6,
 	"cmd":                 7,
-	"cmd/larp/internal":   6, // larp's front ends (the TUI), imported by its main (D-074)
+	"cmd/larp/internal":   6, // larp's front ends (the TUI), imported by its main (D-088)
 	"examples":            7,
 	"examples/extensions": 6, // example extension libraries, used by the demo binaries
 	"internal/archtest":   7, // test-only tooling, may look at everything

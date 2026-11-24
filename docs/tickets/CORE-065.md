@@ -9,8 +9,8 @@ Prove the pi-shaped goal (D-053): pi can open larp sessions and larp can load pi
 ## Acceptance criteria
 
 - [x] Session fixtures from pi's test suite load and project in larp to the same messages
-- [ ] Sessions written by larp open in pi through a small Node script using pi's session manager, run in a CI job against the pinned pi commit
-- [ ] larp-only fields and entry types are ignored by pi without errors
+- [x] Sessions written by larp open in pi through a small Node script using pi's session manager, run in a CI job against the pinned pi commit
+- [x] larp-only fields and entry types are ignored by pi without errors
 - [x] Known gaps listed in `docs/contracts.md` (for example, pi may not rebuild a decision-compacted view)
 
 ## Status (2026-11-12, uncommitted)

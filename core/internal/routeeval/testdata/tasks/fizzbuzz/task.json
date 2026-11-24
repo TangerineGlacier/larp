@@ -1,0 +1,12 @@
+{
+  "prompt": "FizzBuzz in fizzbuzz.go gives wrong answers. Fix it so `go test ./...` passes.",
+  "check": [
+    "go",
+    "test",
+    "./..."
+  ],
+  "protect": [
+    "fizzbuzz_test.go"
+  ],
+  "difficulty": "easy"
+}

@@ -189,7 +189,9 @@ func TestEmptySessionsAreDiscarded(t *testing.T) {
 		t.Fatalf("after Close: %+v %v", list, err)
 	}
 
-	// A named session is kept even without messages.
+	// A named session is kept even without messages. Session times have millisecond resolution:
+	// the pause makes it newer than the kept one, so --continue below has one right answer.
+	time.Sleep(2 * time.Millisecond)
 	rt = open(t, Config{Home: home, CWD: cwd, Provider: p})
 	if err := rt.SetSessionName(ctx, "plans"); err != nil {
 		t.Fatal(err)

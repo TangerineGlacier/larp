@@ -1,0 +1,12 @@
+{
+  "prompt": "Rename the function ParseConfig to LoadConfig everywhere in this package (the tests already use the new name), so `go test ./...` passes.",
+  "check": [
+    "go",
+    "test",
+    "./..."
+  ],
+  "protect": [
+    "config_test.go"
+  ],
+  "difficulty": "medium"
+}

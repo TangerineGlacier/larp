@@ -9,6 +9,7 @@ import (
 
 	"github.com/TangerineGlacier/larp/core/compaction"
 	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/permission"
 )
 
 func writeSettings(t *testing.T, body string) string {
@@ -38,7 +39,7 @@ func TestLoad(t *testing.T) {
 	if got := (Settings{}).CompactionSettings(); got != compaction.DefaultSettings {
 		t.Errorf("defaults %+v", got)
 	}
-	for _, bad := range []string{`{`, `{"defaultThinkingLevel":"huge"}`, `{"compaction":{"reserveTokens":-1}}`} {
+	for _, bad := range []string{`{`, `{"defaultThinkingLevel":"huge"}`, `{"compaction":{"reserveTokens":-1}}`, `{"maxOutputTokens":-1}`, `{"promptCache":{"ttl":"2h"}}`, `{"eviction":{"everyTurns":-1}}`} {
 		if _, err := Load(writeSettings(t, bad)); err == nil || !strings.Contains(err.Error(), FileName) {
 			t.Errorf("%s: %v", bad, err)
 		}
@@ -196,43 +197,143 @@ func TestPick(t *testing.T) {
 	}
 }
 
+func TestLoadDecideBackends(t *testing.T) {
+	home := writeSettings(t, `{"decide":{"backends":{
+		"jev":{"type":"system-one","url":"https://api.typesafe.ai/v1/","apiKeyEnv":"TYPESAFE_API_KEY","model":"jev-latest"},
+		"local":{"type":"chat","provider":"ollama","model":"qwen3.5"},
+		"gemini":{"type":"gemini","apiKeyEnv":"GEMINI_API_KEY"}}}}`)
+	s, err := Load(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := s.DecideBackends()
+	if len(b) != 3 || b["gemini"].Type != "gemini" || b["jev"].APIKeyEnv != "TYPESAFE_API_KEY" || b["local"].Provider != "ollama" {
+		t.Errorf("%+v", b)
+	}
+	if (Settings{}).DecideBackends() != nil {
+		t.Error("backends without settings")
+	}
+
+	_, err = Load(writeSettings(t, `{"decide":{"backends":{"broken":{"type":"system-one","model":"m"}}}}`))
+	if err == nil || !strings.Contains(err.Error(), "decide.backends.broken") || !strings.Contains(err.Error(), FileName) {
+		t.Errorf("invalid backend: %v", err)
+	}
+	_, err = Load(writeSettings(t, `{"decide":{"backends":{"g":{"type":"gemini"}}}}`))
+	if err == nil || !strings.Contains(err.Error(), "decide.backends.g") || !strings.Contains(err.Error(), "apiKey") {
+		t.Errorf("gemini without a key: %v", err)
+	}
+}
+
+func TestPermissionsSettings(t *testing.T) {
+	home := t.TempDir()
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(home, FileName), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s, err := Load(home); err != nil || s.Permissions != nil || s.PermissionConfig().Mode != "" {
+		t.Errorf("no settings: %+v %v", s, err)
+	}
+	write(`{"permissions":{"mode":"auto","allow":["bash(go test)","edit"],"deny":["bash(curl)"],"allowWritesOutsideCWD":true}}`)
+	s, err := Load(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := s.PermissionConfig()
+	if c.Mode != "auto" || len(c.Allow) != 2 || c.Deny[0] != "bash(curl)" || !c.AllowWritesOutsideCWD {
+		t.Errorf("%+v", c)
+	}
+	for _, bad := range []string{
+		`{"permissions":{"mode":"yolo"}}`, `{"permissions":{"allow":["bash(x"]}}`, `{"permissions":{"deny":["write(x)"]}}`,
+	} {
+		write(bad)
+		if _, err := Load(home); err == nil || !strings.Contains(err.Error(), "permissions") {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+}
+
 func TestSaveKeepsOtherFields(t *testing.T) {
 	home := t.TempDir()
 	path := filepath.Join(home, FileName)
-	if err := os.WriteFile(path, []byte(`{"theme":"dark","defaultModel":"old","compaction":{"enabled":false}}`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"theme":"dark","defaultModel":"old","compaction":{"enabled":false},
+		"permissions":{"allow":["bash(go test)"],"mode":"ask"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := SaveDefaultModel(home, "google", "gemini-3.5-flash"); err != nil {
 		t.Fatal(err)
 	}
-	if err := SaveApprovalMode(home, "risky"); err != nil {
+	if err := SavePermissionMode(home, permission.ModeAuto); err != nil {
 		t.Fatal(err)
 	}
 	s, err := Load(home)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.DefaultProvider != "google" || s.DefaultModel != "gemini-3.5-flash" || s.ApprovalMode != "risky" ||
-		s.Compaction == nil || *s.Compaction.Enabled {
-		t.Errorf("settings after save: %+v", s)
+	c := s.PermissionConfig()
+	if s.DefaultProvider != "google" || s.DefaultModel != "gemini-3.5-flash" || c.Mode != permission.ModeAuto ||
+		len(c.Allow) != 1 || c.Allow[0] != "bash(go test)" || s.Compaction == nil || *s.Compaction.Enabled {
+		t.Errorf("settings after save: %+v, permissions %+v", s, c)
 	}
 	data, _ := os.ReadFile(path)
 	if !strings.Contains(string(data), `"theme": "dark"`) {
 		t.Errorf("unknown field dropped:\n%s", data)
 	}
+	if err := SavePermissionMode(home, "yolo"); err == nil {
+		t.Error("an unknown mode was saved")
+	}
 
 	// A new home is created; a broken file is not overwritten.
 	fresh := filepath.Join(t.TempDir(), "new")
-	if err := SaveApprovalMode(fresh, "off"); err != nil {
+	if err := SavePermissionMode(fresh, permission.ModeOff); err != nil {
 		t.Fatal(err)
 	}
-	if s, _ := Load(fresh); s.ApprovalMode != "off" {
+	if s, _ := Load(fresh); s.PermissionConfig().Mode != permission.ModeOff {
 		t.Error("not saved in a new home")
 	}
 	if err := os.WriteFile(path, []byte("{broken"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := SaveApprovalMode(home, "ask"); err == nil {
+	if err := SavePermissionMode(home, permission.ModeAsk); err == nil {
 		t.Error("broken settings file overwritten")
+	}
+}
+
+// CORE-113: breakpoints are on by default, with the provider's own TTL and the newest message marked;
+// the promptCache setting turns them off or changes them.
+func TestPromptCacheSettings(t *testing.T) {
+	if b := (Settings{}).CacheBreakpoints(); b == nil || b.TTL != "" || !b.Messages {
+		t.Errorf("default %+v", b)
+	}
+	s, err := Load(writeSettings(t, `{"promptCache":{"ttl":"1h","messages":false}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := s.CacheBreakpoints(); b == nil || b.TTL != "1h" || b.Messages {
+		t.Errorf("configured %+v", b)
+	}
+	s, err = Load(writeSettings(t, `{"promptCache":{"enabled":false}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := s.CacheBreakpoints(); b != nil {
+		t.Errorf("disabled but got %+v", b)
+	}
+}
+
+// CORE-110: eviction settings keep the defaults for what the file leaves out.
+func TestEvictionSettings(t *testing.T) {
+	if got := (Settings{}).EvictionSettings(); got != (compaction.EvictionSettings{}).Resolved() || got.KeepRecentTurns != compaction.DefaultEvictKeepRecentTurns {
+		t.Errorf("default %+v", got)
+	}
+	s, err := Load(writeSettings(t, `{"eviction":{"keepRecentTurns":3,"maxItems":4}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := s.EvictionSettings()
+	if got.KeepRecentTurns != 3 || got.MaxItems != 4 || got.EveryTurns != compaction.DefaultEvictEveryTurns ||
+		got.MinItemTokens != compaction.DefaultEvictMinItemTokens || got.MinSavedTokens != compaction.DefaultEvictMinSavedTokens {
+		t.Errorf("configured %+v", got)
 	}
 }

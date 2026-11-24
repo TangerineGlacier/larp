@@ -37,17 +37,58 @@ larp -c -p "now update the docs"                     # continue the latest sessi
 
 Without `-p`, `larp` opens the interactive TUI. `/model` picks a model, and `/login <provider>` stores an API key in
 `$LARP_HOME/auth.json`, which takes precedence over the environment variable. Before a tool call changes anything, the
-TUI asks: **y** allows it, **a** always allows that tool, and **n** denies it. ⇧tab or `/approvals ask|risky|off`
-changes when it asks: before every change, only before destructive or large changes, or never. `/resume`, `/new`,
-`/fork` and `/name` manage sessions, and `/thinking` (or ctrl+t) sets the thinking level. shift+enter adds a line,
-↑/↓ recall earlier prompts, and `/` opens a completion menu. `/help` lists the rest.
+permission layer decides whether to ask ([`docs/permissions.md`](docs/permissions.md)); when it does, the TUI shows the call (the command, an
+edit's `-`/`+` lines) and you answer **y** (allow once), **a** (allow always: the rule shown, such as `bash(npm test)`)
+or **n** (deny, with an optional note to the model). ⇧tab or `/permissions ask|auto|off` changes the mode for the
+session, and `/permissions save` makes it the default. `/resume`, `/new`, `/fork` and `/name` manage sessions
+(grants stay with the session they were given in), and `/thinking` (or ctrl+t) sets the thinking level. shift+enter
+adds a line, ↑/↓ recall earlier prompts, and `/` opens a completion menu. `/help` lists the rest.
 
 Skills (the Agent Skills format) are found in `$LARP_HOME/skills` and `.agents/skills` from the repository root down
 to the working directory; the model sees their names and descriptions and reads a skill with `read` when it needs it,
 and `larp -p "/skill:<name> …"` sends one directly.
 
+The decision layer (Phase 3, under construction) is configured in two files. `$LARP_HOME/settings.json` names the
+classifier backends under `decide.backends` (a System One server or a chat model, with its URL and key), and
+`$LARP_HOME/hooks.json` says, per hook, its mode (`off`, `shadow`, `on`), which backends to try and the confidence
+floors; a project's `.larp/hooks.json` can only make that stricter. `larp --show-policy` prints the policy as loaded,
+and `larp decisions <session>` exports a session's decision records as JSON lines. `larp replay <session> --policy
+hooks.json` runs the hooks in shadow mode over a recorded session, with the recorded replies as the model and the
+recorded tool results as the tools, and writes the decisions as JSON lines for `scripts/plot-decisions.py`. A backend can
+also be a running `llama-server` (`"type": "llama-server"`). The first hook that acts is `permission` (auto mode,
+below); the others arrive in Sprints 17 to 19 (`docs/SPRINT_PLAN.md`, D-072 to D-082).
+
+A hook can ask the user before a tool call runs. The interactive TUI shows a dialog (allow once, allow always, deny with
+a note), `larp-rpc` sends pi's `extension_ui_request` (see `docs/rpc.md`), `larp -p --approve-tty` asks on the
+terminal, and with none of those the call is refused and the model is told it needs approval.
+
+Which calls ask is the permission mode (`--permission-mode ask|auto|off`, or `permissions.mode` in `settings.json`; RPC
+`set_permission_mode`). The default, `ask`, runs reads inside the working directory and read-only shell commands
+(`ls`, `git status`, `grep`, ...) without asking and asks about everything else, so **`larp -p` refuses a command that
+changes things unless you pass `--approve-tty` or `--permission-mode off`**. `permissions.allow` and `permissions.deny`
+list rules by tool and, for bash, command prefix (`"bash(go test)"`, `"edit"`, `"bash(curl)"`); "allow always" in the
+dialog adds a rule for the rest of the session. Some commands are refused in every mode, `off` included: recursive removal
+of the root, home or working directory, force pushes, `git reset --hard`, disk formatting, shutdown, and writes outside
+the working directory (`permissions.allowWritesOutsideCWD` lifts the last). A project's `.larp/settings.json` can add
+deny rules and nothing else (D-081).
+
+**Auto mode.** With `--permission-mode auto` and `"permission": {"mode": "on", "tiers": ["local"]}` in `hooks.json`, a
+tool call that no rule settles is classified instead of asked: its risk tier (`read`, `edit`, `exec`, `external`,
+`destructive`) and whether it is what you asked for. `read`, `edit` and `exec` run; `external` and `destructive` ask, as
+does anything that does not look like what you asked for; a classifier that is down asks too. The policy changes the
+defaults (`actions.auto.<tier>`, `thresholds.intent_mismatch`, `floors`), and the hook's `shadow` mode only logs what auto
+mode would have done while `ask` acts. The classifier sees the call, the command's analysis and your last few messages,
+never tool output or the model's own text (D-082).
+
 The model is `--model` (`provider/id`, a bare id or part of one, with an optional `:thinking-level`), else the resumed
-session's, else `$LARP_HOME/settings.json`, else pi's default for the first provider with a key. Using the engine from
+session's, else `$LARP_HOME/settings.json`, else pi's default for the first provider with a key. Each response may use
+the model's whole output limit unless `--max-output-tokens` or `maxOutputTokens` in `settings.json` caps it; OpenRouter
+reserves credit for the whole limit, so a small balance needs a cap. `models.tiers` in `settings.json`
+names the models the routing hooks choose between (`{"small": "…", "mid": "…", "frontier": "…"}`, each a `--model`
+reference); `larp --list-tiers` shows them with context window and prices, and `--model tier:mid` starts on one. The
+`escalate` hook moves a session from the small or mid tier to the frontier tier when a check of its work finds a problem
+and the `route` hook picks a tier for each
+request by how hard the step looks (`docs/routing.md`), and evicts old tool output nobody needs any more (`docs/context.md`). Using the engine from
 Go takes a provider and a prompt:
 
 ```go
@@ -70,9 +111,9 @@ Each workstream builds against the `contract` package and the documents below. E
 
 | Workstream | Start here | You implement or use |
 |---|---|---|
-| **TUI** (Bubble Tea) | [`docs/events.md`](docs/events.md), `core/cmd/larp/internal/tui` | `app.Open` assembles the agent, and the TUI works only through the `app.Runtime` it returns: the model (`SwitchModel`, `Models`), keys (`SetAPIKey`, `Providers`) and approvals (`Approvals()`, a channel of questions from the `approval` gate; `SetApprovalMode`). Events come through `teabridge.Subscribe(rt.Agent())`: return `sub.Next()` from `Init` and after every `teabridge.EventMsg`. Drive the agent with `Prompt`, `Steer`, `Abort`, `Compact`. |
+| **TUI** (Bubble Tea) | [`docs/events.md`](docs/events.md), `core/cmd/larp/internal/tui` | `app.Open` assembles the agent, and the TUI works only through the `app.Runtime` it returns: the model (`SwitchModel`, `Models`), keys (`SetAPIKey`, `Providers`) and the permission mode (`PermissionMode`, `SetPermissionMode`, `SavePermissionMode`). Questions come as `teabridge.ApprovalRequestMsg` once `rt.Agent().SetApprover(teabridge.NewApprover(program))` is set; answer with the message's `Reply`. Events come through `teabridge.Subscribe(rt.Agent())`: return `sub.Next()` from `Init` and after every `teabridge.EventMsg`. Drive the agent with `Prompt`, `Steer`, `Abort`, `Compact`. |
 | **Model provider** | [`docs/contracts.md`](docs/contracts.md) ("Provider"), `core/bifrostx` | Real providers already ship in `core/bifrostx` (Bifrost: Anthropic, OpenAI, Google and six more; D-061), with models from `core/catalog`. Routing builds on the `PrepareRequest` and `FinishTurn` hooks (D-062, D-065). A new provider is a `contract.Provider` that streams `Stream*` events, maps errors to `ProviderError` codes (`context_overflow` makes the engine compact and retry), and registers with `contract.RegisterProvider`; test it against scripted requests from `larptest`. |
-| **Prompt caching** | [`docs/extensions.md`](docs/extensions.md) | An `Extension` with a `TransformContext` hook that sets `CacheHint`s; `core/examples/extensions/cachebreak` is a starting point. Hints reach the provider, never the session. |
+| **Prompt caching** | [`docs/extensions.md`](docs/extensions.md) | On by default: `core/cache` is an `Extension` with a `TransformContext` hook that sets `CacheHint`s, and `bifrostx` sends them to Anthropic as `cache_control`. `promptCache` in `settings.json` turns it off or sets the TTL. Hints reach the provider, never the session. |
 | **Benchmarking** | [`docs/contracts.md`](docs/contracts.md) ("Headless API"), [`docs/perf.md`](docs/perf.md) | `headless.RunTask` runs one task and returns events, usage, tool-call count, duration and end reason; it never returns an error. |
 | **Web UI** | [`docs/rpc.md`](docs/rpc.md) | Run `larp-rpc` and speak JSON lines; `core/rpc/testdata/conformance` is a language-neutral test suite for your client. |
 

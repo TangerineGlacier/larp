@@ -11,11 +11,18 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
+	"github.com/TangerineGlacier/larp/core/cache"
 	"github.com/TangerineGlacier/larp/core/compaction"
 	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/decide/classify"
+	"github.com/TangerineGlacier/larp/core/decide/route"
+	"github.com/TangerineGlacier/larp/core/permission"
 )
 
 // FileName is the settings file inside the L.A.R.P. home directory.
@@ -34,9 +41,48 @@ type Settings struct {
 	DefaultThinkingLevel contract.ThinkingLevel `json:"defaultThinkingLevel,omitempty"`
 	// Compaction overrides the engine's compaction settings; unset fields keep the defaults.
 	Compaction *Compaction `json:"compaction,omitempty"`
-	// ApprovalMode is when the interactive TUI asks before a tool call runs: "ask", "risky" or
-	// "off" (a larp extra; see the approval package). "" means "ask".
-	ApprovalMode string `json:"approvalMode,omitempty"`
+	// Decide configures the decision layer (a larp extra pi ignores).
+	Decide *Decide `json:"decide,omitempty"`
+	// Permissions sets the permission mode and rules (a larp extra pi ignores).
+	Permissions *permission.Config `json:"permissions,omitempty"`
+	// Models names the model tiers the decision layer routes between (a larp extra pi ignores).
+	Models *Models `json:"models,omitempty"`
+	// MaxOutputTokens caps each response's output tokens below the model's limit; 0 means the
+	// model's limit (a larp extra pi ignores). OpenRouter reserves credit for the whole cap, so a
+	// small balance needs one. --max-output-tokens wins over it.
+	MaxOutputTokens int `json:"maxOutputTokens,omitempty"`
+	// Eviction tunes the evict decision hook (a larp extra pi ignores); unset fields keep the
+	// defaults.
+	Eviction *compaction.EvictionSettings `json:"eviction,omitempty"`
+	// PromptCache configures prompt-cache breakpoints (a larp extra pi ignores).
+	PromptCache *PromptCache `json:"promptCache,omitempty"`
+}
+
+// PromptCache is the "promptCache" object of the settings file. Breakpoints are on by default:
+// a provider that does not cache ignores them.
+type PromptCache struct {
+	// Enabled turns breakpoints off when false.
+	Enabled *bool `json:"enabled,omitempty"`
+	// TTL is how long the provider keeps the prefix: "5m" (the default) or "1h". A longer one
+	// costs more to write.
+	TTL string `json:"ttl,omitempty"`
+	// Messages marks the newest message too, so the conversation so far is reused (default true).
+	Messages *bool `json:"messages,omitempty"`
+}
+
+// Models is the "models" object of the settings file.
+type Models struct {
+	// Tiers maps a tier (small, mid, frontier) to a model reference ("provider/id:level"),
+	// resolved like --model. A tier left out falls back to the session's model.
+	Tiers map[string]string `json:"tiers,omitempty"`
+}
+
+// Decide is the "decide" object of the settings file. It says what classifier backends exist
+// and how to reach them (secrets live here); the policy file (hooks.json) says how each
+// decision hook uses them, by backend name.
+type Decide struct {
+	// Backends maps a backend name to its configuration. See classify.BackendConfig.
+	Backends map[string]classify.BackendConfig `json:"backends,omitempty"`
 }
 
 // Compaction is the "compaction" object of the settings file.
@@ -71,7 +117,99 @@ func Load(home string) (Settings, error) {
 			}
 		}
 	}
+	if s.Decide != nil {
+		for _, name := range slices.Sorted(maps.Keys(s.Decide.Backends)) {
+			if err := s.Decide.Backends[name].Validate(); err != nil {
+				return Settings{}, fmt.Errorf("settings: %s: decide.backends.%s: %w", path, name, err)
+			}
+		}
+	}
+	if s.MaxOutputTokens < 0 {
+		return Settings{}, fmt.Errorf("settings: %s: maxOutputTokens must not be negative", path)
+	}
+	if e := s.Eviction; e != nil {
+		for name, v := range map[string]int{
+			"keepRecentTurns": e.KeepRecentTurns, "everyTurns": e.EveryTurns, "minItemTokens": e.MinItemTokens,
+			"minSavedTokens": e.MinSavedTokens, "maxItems": e.MaxItems,
+		} {
+			if v < 0 {
+				return Settings{}, fmt.Errorf("settings: %s: eviction.%s must not be negative", path, name)
+			}
+		}
+	}
+	if c := s.PromptCache; c != nil && c.TTL != "5m" && c.TTL != "1h" && c.TTL != "" {
+		return Settings{}, fmt.Errorf("settings: %s: promptCache.ttl %q is not 5m or 1h", path, c.TTL)
+	}
+	if s.Models != nil {
+		for _, name := range slices.Sorted(maps.Keys(s.Models.Tiers)) {
+			if _, err := route.ParseTier(name); err != nil {
+				return Settings{}, fmt.Errorf("settings: %s: models.tiers: %w", path, err)
+			}
+			if strings.TrimSpace(s.Models.Tiers[name]) == "" {
+				return Settings{}, fmt.Errorf("settings: %s: models.tiers.%s is empty", path, name)
+			}
+		}
+	}
+	if s.Permissions != nil {
+		if err := s.Permissions.Validate(); err != nil {
+			return Settings{}, fmt.Errorf("settings: %s: %w", path, err)
+		}
+	}
 	return s, nil
+}
+
+// EvictionSettings returns the eviction settings with the defaults filled in.
+func (s Settings) EvictionSettings() compaction.EvictionSettings {
+	if s.Eviction == nil {
+		return compaction.EvictionSettings{}.Resolved()
+	}
+	return s.Eviction.Resolved()
+}
+
+// CacheBreakpoints returns the extension that places prompt-cache breakpoints, or nil when the
+// settings turn them off. Register it after every extension that edits the request.
+func (s Settings) CacheBreakpoints() *cache.Breakpoints {
+	b := &cache.Breakpoints{Messages: true}
+	if c := s.PromptCache; c != nil {
+		if c.Enabled != nil && !*c.Enabled {
+			return nil
+		}
+		b.TTL = c.TTL
+		if c.Messages != nil {
+			b.Messages = *c.Messages
+		}
+	}
+	return b
+}
+
+// DecideBackends returns the classifier backends the settings define, by name. It is nil
+// when there are none.
+func (s Settings) DecideBackends() map[string]classify.BackendConfig {
+	if s.Decide == nil {
+		return nil
+	}
+	return s.Decide.Backends
+}
+
+// PermissionConfig returns the permissions settings; the zero Config (mode ask, no rules)
+// when there are none.
+func (s Settings) PermissionConfig() permission.Config {
+	if s.Permissions == nil {
+		return permission.Config{}
+	}
+	return *s.Permissions
+}
+
+// TierRefs returns the model reference of each tier the settings name; nil when there are none.
+func (s Settings) TierRefs() map[route.Tier]string {
+	if s.Models == nil || len(s.Models.Tiers) == 0 {
+		return nil
+	}
+	out := make(map[route.Tier]string, len(s.Models.Tiers))
+	for name, ref := range s.Models.Tiers {
+		out[route.Tier(name)] = ref // Load checked the names
+	}
+	return out
 }
 
 // CompactionSettings returns the engine's compaction settings with the user's overrides applied.
@@ -97,13 +235,48 @@ func SaveDefaultModel(home, provider, model string) error {
 	return update(home, map[string]any{"defaultProvider": provider, "defaultModel": model})
 }
 
-// SaveApprovalMode records the approval mode in home's settings file, keeping every other field.
-func SaveApprovalMode(home, mode string) error {
-	return update(home, map[string]any{"approvalMode": mode})
+// SavePermissionMode records mode as permissions.mode in home's settings file, the default for
+// new sessions. The other permission settings and every other field are kept.
+func SavePermissionMode(home string, mode permission.Mode) error {
+	if _, err := permission.ParseMode(string(mode)); err != nil {
+		return fmt.Errorf("settings: %w", err)
+	}
+	return edit(home, func(raw map[string]json.RawMessage) error {
+		perms := map[string]json.RawMessage{}
+		if p, ok := raw["permissions"]; ok && len(bytes.TrimSpace(p)) > 0 && string(bytes.TrimSpace(p)) != "null" {
+			if err := json.Unmarshal(p, &perms); err != nil {
+				return fmt.Errorf("settings: permissions: %w", err)
+			}
+		}
+		b, err := json.Marshal(mode)
+		if err != nil {
+			return err
+		}
+		perms["mode"] = b
+		if raw["permissions"], err = json.Marshal(perms); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 // update sets top-level fields of the settings file and writes it atomically.
 func update(home string, fields map[string]any) error {
+	return edit(home, func(raw map[string]json.RawMessage) error {
+		for k, v := range fields {
+			b, err := json.Marshal(v)
+			if err != nil {
+				return err
+			}
+			raw[k] = b
+		}
+		return nil
+	})
+}
+
+// edit reads home's settings file as raw top-level fields, lets change modify them, and writes
+// the file back atomically. Fields larp does not read are kept as they are.
+func edit(home string, change func(raw map[string]json.RawMessage) error) error {
 	path := filepath.Join(home, FileName)
 	raw := map[string]json.RawMessage{}
 	data, err := os.ReadFile(path)
@@ -116,12 +289,8 @@ func update(home string, fields map[string]any) error {
 			return fmt.Errorf("settings: %s: %w", path, err)
 		}
 	}
-	for k, v := range fields {
-		b, err := json.Marshal(v)
-		if err != nil {
-			return err
-		}
-		raw[k] = b
+	if err := change(raw); err != nil {
+		return err
 	}
 	out, err := json.MarshalIndent(raw, "", "  ")
 	if err != nil {

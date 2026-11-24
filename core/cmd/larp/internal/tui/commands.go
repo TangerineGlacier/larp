@@ -11,7 +11,7 @@ import (
 
 	"github.com/TangerineGlacier/larp/core/agent"
 	"github.com/TangerineGlacier/larp/core/app"
-	"github.com/TangerineGlacier/larp/core/approval"
+	"github.com/TangerineGlacier/larp/core/permission"
 )
 
 // command is one slash command.
@@ -30,7 +30,8 @@ func init() {
 		{"model", "[provider/id[:level]]", "pick a model, or switch to one directly", (*tuiModel).cmdModel},
 		{"login", "[provider]", "store an API key for a provider in $LARP_HOME/auth.json", (*tuiModel).cmdLogin},
 		{"logout", "<provider>", "remove a provider's stored API key", (*tuiModel).cmdLogout},
-		{"approvals", "[ask|risky|off|save|reset]", "when to ask before a tool call runs (⇧tab cycles)", (*tuiModel).cmdApprovals},
+		{"permissions", "[ask|auto|off|save]", "which tool calls ask first (⇧tab cycles; save makes it the default)", (*tuiModel).cmdPermissions},
+		{"approvals", "", "", (*tuiModel).cmdPermissions},
 		{"thinking", "[level]", "set the thinking level: off, minimal, low, medium, high (ctrl+t cycles)", (*tuiModel).cmdThinking},
 		{"resume", "[session-id]", "pick a session of this directory to continue", (*tuiModel).cmdResume},
 		{"new", "", "start a new session", (*tuiModel).cmdNew},
@@ -83,7 +84,7 @@ func (m *tuiModel) cmdHelp(string) tea.Cmd {
 	}
 	b.WriteString("\n  /skill:<name> [args]                       send a skill's instructions")
 	b.WriteString("\nKeys: enter send (steer while working) · ⇧enter or ^j new line · ⌥enter queue a follow-up · ↑↓ history ·" +
-		" tab complete · esc abort · ⇧tab approval mode · ^t thinking · ^y copy code · pgup/pgdn scroll")
+		" tab complete · esc abort · ⇧tab permission mode · ^t thinking · ^y copy code · pgup/pgdn scroll")
 	m.appendInfo(b.String())
 	return nil
 }
@@ -150,45 +151,62 @@ func (m *tuiModel) cmdLogout(args string) tea.Cmd {
 	return nil
 }
 
-func (m *tuiModel) cmdApprovals(args string) tea.Cmd {
-	if m.approvals == nil {
-		m.status = "approvals are not available in this session"
-		return nil
-	}
+func (m *tuiModel) cmdPermissions(args string) tea.Cmd {
 	switch args {
 	case "":
-		m.cycleApprovalMode()
+		m.cyclePermissionMode()
 		return nil
 	case "save":
-		if err := m.rt.SaveApprovalMode(); err != nil {
-			m.appendError("approvals", err.Error())
+		if err := m.rt.SavePermissionMode(); err != nil {
+			m.appendError("permissions", err.Error())
 			return nil
 		}
-		m.appendInfo(fmt.Sprintf("Approval mode %q is now the default for new sessions.", m.rt.ApprovalMode()))
-		return nil
-	case "reset":
-		m.rt.ResetApprovals()
-		m.appendInfo("Forgot the tools allowed for this session; they will ask again.")
+		m.appendInfo(fmt.Sprintf("Permission mode %q is now the default for new sessions.", m.rt.PermissionMode()))
 		return nil
 	}
-	mode, err := approval.ParseMode(args)
+	mode, err := permission.ParseMode(args)
+	if err == nil {
+		err = m.rt.SetPermissionMode(mode)
+	}
 	if err != nil {
 		m.status = err.Error()
 		return nil
 	}
-	m.rt.SetApprovalMode(mode)
-	m.status = fmt.Sprintf("approvals: %s, %s", mode, mode.Describe())
+	m.status = permissionStatus(mode, m.rt.AutoModeReady())
 	return nil
 }
 
-// cycleApprovalMode moves to the next approval mode.
-func (m *tuiModel) cycleApprovalMode() {
-	if m.approvals == nil {
+// permissionModes is the order ⇧tab cycles through.
+var permissionModes = []permission.Mode{permission.ModeAsk, permission.ModeAuto, permission.ModeOff}
+
+// cyclePermissionMode moves to the next permission mode, for this session.
+func (m *tuiModel) cyclePermissionMode() {
+	cur := m.rt.PermissionMode()
+	next := permissionModes[0]
+	for i, mode := range permissionModes {
+		if mode == cur {
+			next = permissionModes[(i+1)%len(permissionModes)]
+		}
+	}
+	if err := m.rt.SetPermissionMode(next); err != nil {
+		m.status = err.Error()
 		return
 	}
-	mode := m.rt.ApprovalMode().Next()
-	m.rt.SetApprovalMode(mode)
-	m.status = fmt.Sprintf("approvals: %s, %s", mode, mode.Describe())
+	m.status = permissionStatus(next, m.rt.AutoModeReady())
+}
+
+// permissionStatus says what a mode does, for the status bar. Auto mode with no classifier set up
+// says so: it asks like ask mode, which would otherwise look like auto mode not working.
+func permissionStatus(mode permission.Mode, autoReady bool) string {
+	if mode == permission.ModeAuto && !autoReady {
+		return "permissions: auto, but no classifier is set up, so it asks like ask mode (see docs/permissions.md)"
+	}
+	what := map[permission.Mode]string{
+		permission.ModeAsk:  "ask before every call but reads",
+		permission.ModeAuto: "a classifier decides, risky calls ask",
+		permission.ModeOff:  "never ask; hard deny rules still apply",
+	}[mode]
+	return fmt.Sprintf("permissions: %s, %s", mode, what)
 }
 
 func (m *tuiModel) cmdCopy(args string) tea.Cmd {

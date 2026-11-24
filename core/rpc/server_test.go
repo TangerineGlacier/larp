@@ -706,3 +706,14 @@ func TestExpandSkillPassThrough(t *testing.T) {
 		t.Errorf("the broken skill was not reported: %s", logs.String())
 	}
 }
+
+// TestMaxOutputTokensReachesRequests: Options.MaxOutputTokens is sent with every request.
+func TestMaxOutputTokensReachesRequests(t *testing.T) {
+	p := larptest.NewMockProvider(larptest.Turn().Text("hi").Build())
+	c := startServer(t, Options{Provider: p, MaxOutputTokens: 4096})
+	c.response(c.send(map[string]any{"type": "prompt", "message": "go"}))
+	c.until(contract.EventAgentEnd)
+	if reqs := p.Requests(); len(reqs) != 1 || reqs[0].MaxOutputTokens != 4096 {
+		t.Errorf("requests %+v", reqs)
+	}
+}

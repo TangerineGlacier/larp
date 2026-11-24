@@ -24,10 +24,10 @@ import (
 	"charm.land/log/v2"
 
 	"github.com/TangerineGlacier/larp/core/agent"
+	"github.com/TangerineGlacier/larp/core/cache"
 	"github.com/TangerineGlacier/larp/core/compaction"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/examples/extensions/bashguard"
-	"github.com/TangerineGlacier/larp/core/examples/extensions/cachebreak"
 	"github.com/TangerineGlacier/larp/core/execenv"
 	"github.com/TangerineGlacier/larp/core/larptest"
 	"github.com/TangerineGlacier/larp/core/prompt"
@@ -228,7 +228,7 @@ func init() {
 		},
 	}
 	scenarios["extensions"] = scenario{
-		about:  "compiled-in extensions: bashguard blocks a destructive command, cachebreak marks cache breakpoints",
+		about:  "compiled-in extensions: bashguard blocks a destructive command, cache marks cache breakpoints",
 		prompt: "Clean up the workspace, then confirm it is fine.",
 		setup: func(string) (contract.Provider, []contract.Tool, error) {
 			p := larptest.NewMockProvider(
@@ -240,7 +240,7 @@ func init() {
 		},
 		configure: func(_ string, o *agent.Options) error {
 			o.System = []contract.Section{{Name: "base", Text: prompt.Base}}
-			o.Extensions = []contract.Extension{bashguard.New(), &cachebreak.Breakpoints{TTL: "1h"}}
+			o.Extensions = []contract.Extension{bashguard.New(), &cache.Breakpoints{TTL: "1h"}}
 			return nil
 		},
 		report: func(w io.Writer, _ *agent.Agent, p contract.Provider) error {

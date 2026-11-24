@@ -242,3 +242,75 @@ func TestCheckEventOrderEmptyAndMultiRun(t *testing.T) {
 		t.Errorf("two runs: %v", err)
 	}
 }
+
+// approvalStream returns the parallel_tools fixture with approval events for its first call
+// inserted by build, which gets the call ID.
+func approvalStream(t *testing.T, build func(id string) []contract.Event) []contract.Event {
+	t.Helper()
+	events := FixtureStream("parallel_tools")
+	var id string
+	for _, e := range events {
+		if s, ok := e.(*contract.ToolExecutionStart); ok {
+			id = s.ToolCallID
+			break
+		}
+	}
+	return renumber(slices.Insert(events, indexOf(events, contract.EventToolExecutionStart, 0), build(id)...))
+}
+
+func TestCheckEventOrderApprovals(t *testing.T) {
+	req := func(id string) contract.Event { return &contract.ApprovalRequested{ToolCallID: id, ToolName: "x"} }
+	res := func(id string) contract.Event {
+		return &contract.ApprovalResolved{ToolCallID: id, ToolName: "x", Choice: contract.AllowOnce, By: contract.ByUser}
+	}
+
+	good := approvalStream(t, func(id string) []contract.Event { return []contract.Event{req(id), res(id)} })
+	runID := good[0].Meta().RunID
+	fix := func(events []contract.Event) []contract.Event {
+		for _, e := range events {
+			m := e.Meta()
+			m.RunID = runID
+			e.SetMeta(m)
+		}
+		return renumber(events)
+	}
+	if err := CheckEventOrder(fix(good)); err != nil {
+		t.Fatalf("a request answered before the call starts is valid: %v", err)
+	}
+	alone := approvalStream(t, func(id string) []contract.Event { return []contract.Event{res(id)} })
+	if err := CheckEventOrder(fix(alone)); err != nil {
+		t.Fatalf("a lone approval_resolved (no_ui) is valid: %v", err)
+	}
+
+	for name, c := range map[string]struct {
+		build func(id string) []contract.Event
+		want  string
+	}{
+		"unresolved":      {func(id string) []contract.Event { return []contract.Event{req(id)} }, "unresolved"},
+		"twice":           {func(id string) []contract.Event { return []contract.Event{req(id), req(id), res(id)} }, "twice"},
+		"unknown call":    {func(string) []contract.Event { return []contract.Event{req("nope"), res("nope")} }, "unknown call"},
+		"resolved at end": {nil, "after its tool_execution_start"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var events []contract.Event
+			if c.build == nil {
+				events = FixtureStream("parallel_tools")
+				var id string
+				for _, e := range events {
+					if s, ok := e.(*contract.ToolExecutionStart); ok {
+						id = s.ToolCallID
+						break
+					}
+				}
+				at := indexOf(events, contract.EventToolExecutionStart, 0) + 1
+				events = slices.Insert(events, at, req(id), res(id))
+			} else {
+				events = approvalStream(t, c.build)
+			}
+			err := CheckEventOrder(fix(events))
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("error %v, want %q", err, c.want)
+			}
+		})
+	}
+}
