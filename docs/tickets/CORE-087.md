@@ -8,7 +8,13 @@ Use `larp -p` with a real model to fix a small real bug.
 
 ## Acceptance criteria
 
-- [ ] Run documented in the Sprint 13 review: model, cost, turns, what went wrong
+- [x] Run documented in the Sprint 13 review: model, cost, turns, what went wrong
+
+## Status (2026-11-24)
+
+Done. `larp -p` with DeepSeek V4.1 Flash (OpenRouter) fixed a real larp bug, the evict hook's `maxItems` and
+`minSavedTokens` order (fixed in `110f53e`), from a symptom-only report: 12 turns, $0.0061, the same fix, and a
+regression test of its own; `110f53e`'s test passes against it. Written up in the Sprint 13 review (SPRINT_PLAN §8).
 
 ## Details
 

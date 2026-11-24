@@ -1329,7 +1329,7 @@ Reshape `contract/message.go` to pi's types (`packages/ai/src/types.ts`, `pi` at
 
 **Acceptance criteria**
 
-- [ ] Roles `user`, `assistant`, `toolResult`, `system` (system shape lands in CORE-060)
+- [x] Roles `user`, `assistant`, `toolResult`, `system` (system shape lands in CORE-060)
 - [ ] Blocks: `text{text, textSignature?}`, `thinking{thinking, thinkingSignature?, redacted?}`, `image{data, mimeType}`, `toolCall{id, name, arguments, argumentsError?, thoughtSignature?, namespace?}`
 - [ ] User `content` decodes from a string or a block list; encoding follows pi
 - [ ] `StopReason` is pi's set (`stop`, `length`, `toolUse`, `error`, `aborted`, plus `pending`/`deferred` decoded)
@@ -1478,8 +1478,8 @@ Prove the pi-shaped goal (D-053): pi can open larp sessions and larp can load pi
 **Acceptance criteria**
 
 - [ ] Session fixtures from pi's test suite load and project in larp to the same messages
-- [ ] Sessions written by larp open in pi through a small Node script using pi's session manager, run in a CI job against the pinned pi commit
-- [ ] larp-only fields and entry types are ignored by pi without errors
+- [x] Sessions written by larp open in pi through a small Node script using pi's session manager, run in a CI job against the pinned pi commit
+- [x] larp-only fields and entry types are ignored by pi without errors
 - [ ] Known gaps listed in `docs/contracts.md` (for example, pi may not rebuild a decision-compacted view)
 
 ##### CORE-066: RPC: pi's command and response shape
@@ -1948,7 +1948,7 @@ Use `larp -p` with a real model to fix a small real bug.
 
 **Acceptance criteria**
 
-- [ ] Run documented in the Sprint 13 review: model, cost, turns, what went wrong
+- [x] Run documented in the Sprint 13 review: model, cost, turns, what went wrong
 
 ##### CORE-088: Bug-bash buffer
 
@@ -1958,7 +1958,7 @@ Time for integration bugs from teammates moving to contract 2.0 and from real-mo
 
 **Acceptance criteria**
 
-- [ ] Every bug fixed has a regression test
+- [x] Every bug fixed has a regression test
 
 #### Teammate touchpoints
 
@@ -2714,12 +2714,12 @@ Updated at the end of each sprint: done, slipped, re-estimates, velocity.
 | 5 | 21 | 21 (CORE-036…040) | none | Demo: `larp-rpc --mock`, conformance suite. |
 | 6 | 20 | 20 (CORE-041…046) | none (CORE-041 tokenizer check closed 2026-10-24, below) | Demo green (`long-session`, `extensions`). |
 | 7 | 19 (+6 stretch) | 25 (CORE-047…055, stretch included) | RC tag and teammate sign-offs (external, below) | Demo green from a clean clone (`make check`, `make cover`, `make vulncheck`, `-scenario fix-bug`). |
-| 8 | 20 | 20 (CORE-057…061), code | CORE-057: "two consecutive green runs" not met (see the CI note below) | Merged 2026-11-15 (PR #1). CORE-058's open box (system role) was delivered by CORE-060 and only needs ticking. |
-| 9 | 19 | 19 (CORE-062…066) | none in code | CORE-065's boxes are unticked, but the `pi compatibility` CI job that checks them passes. |
+| 8 | 20 | 20 (CORE-057…061), code | CORE-057: "two consecutive green runs" not met (see the CI note below) | Merged 2026-11-15 (PR #1). CORE-058's system-role box, delivered by CORE-060, ticked 2026-11-24. |
+| 9 | 19 | 19 (CORE-062…066) | none in code | CORE-065's boxes ticked 2026-11-24: the `pi compatibility` job (`TestPiOpensLarpSessions`, build tag `picompat`) passes against the pinned pi, larp-only entries (context edits, decision records, branches) included. |
 | 10 | 23 | 23 (CORE-067…072) | CORE-072: CI green on three OSes, teammate confirmations | Tag `core/v1.0.0-rc.1` exists (on `74a81fd`, 2026-11-15). |
 | 11 | 19 | 19 (CORE-073…077) | none | |
 | 12 | 17 | 12 of 17 in code (CORE-079, 080, 082 complete; 078, 081 code done) | Needs an Anthropic key: CORE-078's real-API run, CORE-081's recorded-stream tests, CORE-083 (2, should-have) | Ollama provider added in CORE-088 as the keyless real-model path. |
-| 13 | 20 | 18 (CORE-084, 085, 086, 088) | CORE-087 (2): the PLAN M4 run on a real task is not done | CORE-088's box ("every bug fixed has a regression test") still needs a check. TUI landed separately (PRs #3, #4; D-071). |
+| 13 | 20 | 20 (CORE-084…088) | none | CORE-087 (2) done 2026-11-24 (Sprint 13 review below): `larp -p` with DeepSeek V4.1 Flash fixed a real larp bug in 12 turns for $0.0061. CORE-088's box checked: each bug in its list has its named regression test. TUI landed separately (PRs #3, #4; D-071). |
 | 14 | 20 | 20 (CORE-089…094) | none | Committed `f0e5068` (2026-11-20). No separate review written. |
 | 15 | 19 | 16 (CORE-095, 096, 098, 099) + CORE-097 built | CORE-097's third criterion (run on 5 real sessions), to Sprint 16 | Checked against a real llama-server. No demo on a real session: none exist yet. See the Sprint 15 review. Committed `3620a28`. |
 | 16 | 21 | 13 committed (CORE-100, 101, 102); CORE-104 (2) written, not committed | CORE-124 (3): two runs; D-083 built from the first; D-084 chose d1 → stronger tier at a tier floor of 0.9, revised to 0.7 after the CORE-103 gate (`examples/autoperm/`). Not met: the question set isn't from replays. Hosted candidate measured 2026-11-22 (CORE-125, run 3). CORE-103 (3): gate passed 2026-11-22 (0 destructive false allows, 0% needless asks), 8 of 68 external calls allowed at first; D-085 (outside paths external, credentials ask, additional directories) brings it to 3. Shadow run on replays not done. CORE-097's real-session run still open | Bake-off ran 2026-11-21 (`decide/testdata/bakeoff/REPORT.md`). Uncommitted: a CORE-102 cache-key fix and the eval code (`make check` fails on gofumpt until `make fmt`). |
@@ -2961,6 +2961,26 @@ teammate can pass extensions to `RunTask`.
   Coverage of `kill()` at 0% exposed one that never had.
 - **What hurt:** no remote, so no CI signal for Windows. That is the first thing to fix once the module path is
   confirmed. (The remote arrived within days, and the first Windows run found real bugs: see the Sprint 7 update.)
+
+### Sprint 13 review: CORE-087, a real task (2026-11-24)
+
+CORE-087, the PLAN M4 check, run late, once an OpenRouter key was available.
+
+- **The bug:** a real one from larp's own history, fixed in `110f53e`. The evict hook checked `minSavedTokens`
+  against every old tool result and only then cut the batch to `maxItems`, so it could ask the classifier about a
+  batch too small to pass. The run worked in a worktree at `518804a`, the commit before the fix.
+- **The prompt** gave the symptom as a user would report it ("the evict decision hook sometimes calls the classifier
+  for a batch that can never reach minSavedTokens … with many small old tool results and maxItems set low"), asked for
+  a fix and a regression test, and said to run `go test ./decide`. It did not name the cause.
+- **The run:** `larp -p --mode json --model openrouter/deepseek/deepseek-v4.1-flash --permission-mode off
+  --max-output-tokens 16384`, from the `core` directory. 12 turns, 15 tool calls (bash 9, read 4, edit 2), no tool
+  errors, 80 seconds, $0.0061 (larp's estimate: 23.7K input, 163.5K cached, 10.3K output tokens; 87% cache hit).
+- **The result:** it read `evict.go` and its tests, found the cause, and made the same fix as `110f53e` (cut to
+  `maxItems` before the check), with a regression test. It checked on its own that the test fails without the fix,
+  then ran gofmt and `go test ./decide`. `110f53e`'s regression test, which it never saw, passes against its fix.
+- **What went wrong:** little. Its test's comment says "four old results" where the conversation it builds has three
+  (the two most recent turns are never candidates); the test itself is right. The prompt pointed at the conditions
+  that trigger the bug, which narrows the search; a vaguer report would test the harness harder.
 
 ### Sprint 15 review (2026-11-21)
 

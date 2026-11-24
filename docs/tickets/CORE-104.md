@@ -8,9 +8,9 @@ Document the permission system for users and teammates.
 
 ## Acceptance criteria
 
-- [ ] `docs/permissions.md`: modes, rule syntax, tiers, the no-UI rule, what auto mode does and does not protect against (it is not a sandbox; link `execenv/docker`)
-- [ ] `docs/extensions.md`: writing a custom gate with the Ask verdict; `examples/extensions/permissiongate` mirrors pi's `permission-gate.ts`
-- [ ] ARCHITECTURE.md and PLAN.md updated
+- [x] `docs/permissions.md`: modes, rule syntax, tiers, the no-UI rule, what auto mode does and does not protect against (it is not a sandbox; link `execenv/docker`)
+- [x] `docs/extensions.md`: writing a custom gate with the Ask verdict; `examples/extensions/permissiongate` mirrors pi's `permission-gate.ts`
+- [x] ARCHITECTURE.md and PLAN.md updated
 
 ## Details
 
