@@ -85,7 +85,10 @@ type Runtime struct {
 	logger   *slog.Logger
 	notice   string
 
-	mu       sync.Mutex
+	store contract.SessionStore
+	opts  agent.Options // the agent options of the first session, reused by later ones
+
+	mu       sync.Mutex             // guards agent, sess and thinking
 	thinking contract.ThinkingLevel // the level asked for, re-applied (and clamped) on every model switch
 }
 
@@ -128,11 +131,11 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 	if r.env, err = execenv.NewLocal(cwd); err != nil {
 		return nil, err
 	}
-	sess, resumed, err := openSession(ctx, cfg, r.home, cwd)
+	store, sess, resumed, err := openSession(ctx, cfg, r.home, cwd)
 	if err != nil {
 		return nil, err
 	}
-	r.sess = sess
+	r.store, r.sess = store, sess
 
 	opts, err := r.agentOptions(cfg)
 	if err != nil {
@@ -158,6 +161,7 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 		r.gate = approval.New(approval.Options{Mode: approval.ModeOff})
 	}
 	opts.Extensions = append(opts.Extensions, r.gate)
+	r.opts = opts // the template for the agents of later sessions (see sessions.go)
 
 	if resumed {
 		r.agent, err = agent.FromSession(ctx, sess, opts)
@@ -172,14 +176,27 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 	return r, nil
 }
 
-// Close ends the agent's session.
-func (r *Runtime) Close() { r.agent.Close() }
+// Close ends the agent's session, removing its file when nothing was said in it.
+func (r *Runtime) Close() {
+	r.Agent().Close()
+	discardIfEmpty(r.Session(), r.logger)
+}
 
 // Agent returns the agent. Front ends drive it directly (Prompt, Steer, Abort, …).
-func (r *Runtime) Agent() *agent.Agent { return r.agent }
+// It changes when the session does (NewSession, ResumeSession, Fork): front ends read it again
+// after a switch.
+func (r *Runtime) Agent() *agent.Agent {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.agent
+}
 
 // Session returns the session the agent writes to.
-func (r *Runtime) Session() contract.Session { return r.sess }
+func (r *Runtime) Session() contract.Session {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.sess
+}
 
 // Env returns the working directory's execution environment.
 func (r *Runtime) Env() contract.ExecEnv { return r.env }
@@ -223,32 +240,39 @@ func (r *Runtime) SaveApprovalMode() error {
 // ResetApprovals forgets the tools allowed for the rest of the session.
 func (r *Runtime) ResetApprovals() { r.gate.ResetAllowed() }
 
-func openSession(ctx context.Context, cfg Config, home, cwd string) (contract.Session, bool, error) {
+// openSession returns the session store and the session to write to: a resumed one (resumed=true),
+// a new one in home, or a new in-memory one with NoSession.
+func openSession(ctx context.Context, cfg Config, home, cwd string) (store contract.SessionStore, s contract.Session, resumed bool, err error) {
 	if cfg.NoSession {
-		s, err := session.NewMemory(session.Options{}).Create(ctx, contract.CreateOptions{CWD: cwd})
-		return s, false, err
+		mem := session.NewMemory(session.Options{})
+		s, err = mem.Create(ctx, contract.CreateOptions{CWD: cwd})
+		return mem, s, false, err
 	}
-	store := session.NewJSONL(home, session.Options{})
+	jsonl := session.NewJSONL(home, session.Options{})
 	switch {
 	case cfg.Resume != "" && strings.HasSuffix(cfg.Resume, ".jsonl"):
-		s, err := store.OpenFile(ctx, cfg.Resume)
-		return s, true, err
+		s, err = jsonl.OpenFile(ctx, cfg.Resume)
+		return jsonl, s, true, err
 	case cfg.Resume != "":
-		s, err := store.Open(ctx, cfg.Resume)
-		return s, true, err
+		s, err = jsonl.Open(ctx, cfg.Resume)
+		return jsonl, s, true, err
 	case cfg.Continue:
-		list, err := store.List(ctx, contract.ListFilter{CWD: cwd, Limit: 1})
+		list, err := jsonl.List(ctx, contract.ListFilter{CWD: cwd})
 		if err != nil {
-			return nil, false, err
+			return nil, nil, false, err
 		}
-		if len(list) == 0 {
-			return nil, false, fmt.Errorf("no session to continue in %s", cwd)
+		// The newest session with something in it: one opened and left without a word is no
+		// conversation to continue.
+		for _, sum := range list {
+			if !emptySummary(sum) {
+				s, err = jsonl.Open(ctx, sum.ID)
+				return jsonl, s, true, err
+			}
 		}
-		s, err := store.Open(ctx, list[0].ID)
-		return s, true, err
+		return nil, nil, false, fmt.Errorf("no session to continue in %s", cwd)
 	}
-	s, err := store.Create(ctx, contract.CreateOptions{CWD: cwd})
-	return s, false, err
+	s, err = jsonl.Create(ctx, contract.CreateOptions{CWD: cwd})
+	return jsonl, s, false, err
 }
 
 func (r *Runtime) agentOptions(cfg Config) (agent.Options, error) {

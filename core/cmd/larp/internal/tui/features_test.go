@@ -76,7 +76,7 @@ func (f *feeder) pump(t *testing.T, m *tuiModel, answer func(m *tuiModel)) {
 	}
 }
 
-func key(s string) tea.KeyPressMsg {
+func press(s string) tea.KeyPressMsg {
 	switch s {
 	case "enter":
 		return tea.KeyPressMsg{Code: tea.KeyEnter}
@@ -92,8 +92,8 @@ func key(s string) tea.KeyPressMsg {
 }
 
 func submit(m *tuiModel, text string) tea.Cmd {
-	m.input.SetValue(text)
-	_, cmd := m.Update(key("enter"))
+	m.editor.setValue(text)
+	_, cmd := m.Update(press("enter"))
 	return cmd
 }
 
@@ -119,7 +119,7 @@ func TestTUIApprovals(t *testing.T) {
 	submit(m, "write yes")
 	f.pump(t, m, func(m *tuiModel) {
 		shown = plain(m.View().Content)
-		m.Update(key("y"))
+		m.Update(press("y"))
 	})
 	for _, want := range []string{"Allow write?", "write yes.txt (1 line)", "hello", "always allow write", "APPROVE?", "approvals: ask"} {
 		if !strings.Contains(shown, want) {
@@ -132,7 +132,7 @@ func TestTUIApprovals(t *testing.T) {
 
 	// Denied: nothing is written and the model is told.
 	submit(m, "write no")
-	f.pump(t, m, func(m *tuiModel) { m.Update(key("n")) })
+	f.pump(t, m, func(m *tuiModel) { m.Update(press("n")) })
 	if _, err := os.Stat(filepath.Join(cwd, "no.txt")); err == nil {
 		t.Error("denied write ran")
 	}
@@ -141,12 +141,12 @@ func TestTUIApprovals(t *testing.T) {
 	}
 
 	// Risky mode: a new small file is not asked about.
-	m.Update(key("shift+tab"))
+	m.Update(press("shift+tab"))
 	if rt.ApprovalMode() != approval.ModeRisky || !strings.Contains(m.status, "destructive") {
 		t.Fatalf("shift+tab: mode %s, status %q", rt.ApprovalMode(), m.status)
 	}
 	submit(m, "write risky")
-	f.pump(t, m, func(m *tuiModel) { t.Error("risky mode asked about a new file"); m.Update(key("y")) })
+	f.pump(t, m, func(m *tuiModel) { t.Error("risky mode asked about a new file"); m.Update(press("y")) })
 	if _, err := os.Stat(filepath.Join(cwd, "risky.txt")); err != nil {
 		t.Errorf("write did not run in risky mode: %v", err)
 	}
@@ -174,12 +174,12 @@ func TestTUIApprovalAlwaysAndModeSwitch(t *testing.T) {
 	f.pump(t, m, func(m *tuiModel) {
 		asked = append(asked, m.pending.Call.ToolName)
 		if m.pending.Call.ToolName == "bash" {
-			m.Update(key("a")) // always allow bash
+			m.Update(press("a")) // always allow bash
 			return
 		}
 		// Switching to a mode that does not ask about this call lets it run: risky does not ask
 		// about a small new file.
-		m.Update(key("shift+tab"))
+		m.Update(press("shift+tab"))
 	})
 	if strings.Join(asked, ",") != "bash,write" {
 		t.Errorf("asked about %v, want bash once, then write", asked)
@@ -231,13 +231,13 @@ func TestTUIModelPickerAndLogin(t *testing.T) {
 		t.Fatal("/model did not open the picker")
 	}
 	for _, r := range "anthropic opus-5-5" {
-		m.Update(key(string(r)))
+		m.Update(press(string(r)))
 	}
 	view := plain(m.View().Content)
 	if !strings.Contains(view, "anthropic/claude-opus-5-5") || !strings.Contains(view, "needs key") || !strings.Contains(view, "Switch model") {
 		t.Fatalf("picker view:\n%s", view)
 	}
-	m.Update(key("enter"))
+	m.Update(press("enter"))
 	if m.picker != nil || m.keyEntry == nil || m.keyEntry.provider != "anthropic" {
 		t.Fatalf("choosing a model without a key: picker %v, key entry %+v", m.picker != nil, m.keyEntry)
 	}
@@ -249,7 +249,7 @@ func TestTUIModelPickerAndLogin(t *testing.T) {
 	if strings.Contains(plain(m.View().Content), "sk-secret") {
 		t.Error("the key is shown in clear")
 	}
-	m.Update(key("enter"))
+	m.Update(press("enter"))
 	if m.keyEntry != nil {
 		t.Fatal("key prompt still open")
 	}
@@ -275,14 +275,14 @@ func TestTUIModelPickerAndLogin(t *testing.T) {
 	if m.picker == nil || m.picker.kind != pickProvider || !strings.Contains(plain(m.picker.view()), "key stored in auth.json") {
 		t.Fatalf("/login picker")
 	}
-	m.Update(key("down"))
-	m.Update(key("esc"))
+	m.Update(press("down"))
+	m.Update(press("esc"))
 	submit(m, "/login openai")
 	if m.keyEntry == nil || m.keyEntry.provider != "openai" {
 		t.Fatal("/login openai")
 	}
-	m.Update(key("enter")) // empty: stays open
-	m.Update(key("esc"))
+	m.Update(press("enter")) // empty: stays open
+	m.Update(press("esc"))
 	if m.keyEntry != nil || m.status != "no key stored" {
 		t.Errorf("esc in the key prompt: %q", m.status)
 	}
@@ -310,7 +310,7 @@ func TestTUIModelPickerTyped(t *testing.T) {
 	if len(m.picker.shown) != 0 || !strings.Contains(plain(m.picker.view()), "enter uses") {
 		t.Fatalf("typed model hint:\n%s", plain(m.picker.view()))
 	}
-	m.Update(key("enter"))
+	m.Update(press("enter"))
 	if info := rt.Agent().Provider().Info(); info.Provider != "ollama" || info.ID != "qwen3.5" {
 		t.Errorf("typed model: %s/%s", info.Provider, info.ID)
 	}
