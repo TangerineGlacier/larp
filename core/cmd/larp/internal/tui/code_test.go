@@ -110,7 +110,7 @@ func TestTUICopyCodeBlockToClipboard(t *testing.T) {
 	}
 
 	// /copy 1 copies block #1.
-	m.input.SetValue("/copy 1")
+	m.editor.setValue("/copy 1")
 	_, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if batch, ok := cmd().(tea.BatchMsg); ok {
 		for _, sub := range batch {

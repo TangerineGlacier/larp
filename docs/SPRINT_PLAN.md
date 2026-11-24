@@ -1,6 +1,6 @@
 # L.A.R.P. core engine: sprint plan
 
-Owner: core engine (`core/`) · Sprint length: 1 week · Team: one developer + Claude · Status: **Sprints 0–13 done (merged to `main` 2026-11-15); Phase 3 (Sprints 14–20) in progress on branch `phase-3-decisions` (Sprints 14–15 done, Sprint 16 partly done, as of 2026-11-21; see §8)**
+Owner: core engine (`core/`) · Sprint length: 1 week · Team: one developer + Claude · Status: **Sprints 0–13 done (merged to `main` 2026-11-15); Phase 3 (Sprints 14–20) on branch `phase-3-decisions`: Sprints 14–18 done, 19–20 planned; TUI track: Sprint T1 done 2026-11-21, T2–T3 in progress (see §8)**
 
 Companion docs: [`ARCHITECTURE.md`](ARCHITECTURE.md) · tickets in [`tickets/`](tickets/) (one GitHub-issue-ready file per ticket).
 
@@ -61,6 +61,18 @@ terminal), permission modes (`ask`, `auto`, `off`) with hard deny and allow rule
 | 18 | Context management (PLAN D2) | Relevance eviction and the decision-model compactor; cache breakpoints sent | 19 | 16 / 3 / 0 |
 | 19 | Caching and tool selection (PLAN D2, D3) | Deferred tools with search and a decision-made shortlist | 17 | 8 / 6 / 3 |
 | 20 | MCP and Phase 3 close (PLAN D3) | MCP tools through the same permission gate; Phase 3 release | 16 | 16 / 0 / 0 |
+
+### TUI track: the interactive TUI (planned 2026-11-21)
+
+PLAN M7, built in `core/cmd/larp/internal/tui` on `core/app` (D-071, D-088). Sprint T1 is done; T2 and T3 are planned.
+OAuth subscription logins (PLAN L1) are not planned: Anthropic does not allow third-party tools to use Claude
+subscription credentials, so Anthropic stays on API keys (see the Sprint T1 review).
+
+| Sprint | Name | Goal (short) | Points | Must / Should / Nice |
+|---|---|---|---|---|
+| T1 | TUI on app.Runtime: models, keys and approvals | TUI decoupled; /model, /login, approvals | 17 | 17 / 0 / 0 |
+| T2 | TUI as a daily driver | A full day in the TUI: editor, sessions, footer, transcript | 19 | 19 / 0 / 0 |
+| T3 | TUI controls and reach | Approvals over RPC, approval rules, custom providers, speed | 16 | 5 / 9 / 2 |
 
 ## 2. Sprints
 
@@ -2208,6 +2220,320 @@ go run ./core/cmd/larp --permission-mode auto -p "use the github MCP server to l
 
 ---
 
+### Sprint T1: TUI on app.Runtime: models, keys and approvals
+
+**Sprint goal:** The TUI no longer builds the agent; it can switch models, store API keys and ask before tool calls change anything.
+
+**Committed points:** 17
+
+| ID | Title | Pts | Priority | Depends on |
+|---|---|---|---|---|
+| [TUI-001](tickets/TUI-001.md) | core/app composition root; the TUI in its own package | 5 | Must-have | CORE-084, CORE-085 |
+| [TUI-002](tickets/TUI-002.md) | Credential store and /login, /logout | 3 | Must-have | TUI-001 |
+| [TUI-003](tickets/TUI-003.md) | /model: model picker and switching | 3 | Must-have | TUI-001, TUI-002 |
+| [TUI-004](tickets/TUI-004.md) | Tool-call approvals: gate, dialog and modes | 5 | Must-have | TUI-001 |
+| [TUI-005](tickets/TUI-005.md) | Live check of the TUI on a real model | 1 | Must-have | TUI-002, TUI-003, TUI-004 |
+
+#### Tickets
+
+##### TUI-001: core/app composition root; the TUI in its own package
+
+**Sprint:** T1 · **Points:** 5 · **Priority:** Must-have · **Area:** `app` · **Depends on:** CORE-084, CORE-085
+
+Move the agent setup out of `cmd/larp/main.go` into `core/app` (no UI), and the TUI out of `package main` into `cmd/larp/internal/tui`, which uses only `app.Runtime` (D-088).
+
+**Acceptance criteria**
+
+- [x] `app.Open(ctx, app.Config)` builds settings, credentials, session (new, `-c`, `-r`, `--no-session`), tools, prompt cache, compaction, skills and the model
+- [x] `cmd/larp` keeps only flags, print and JSON modes, and `tui.Run`; print mode behaves as before
+- [x] The TUI imports `app`, `approval`, `teabridge` and `contract` only; archtest ranks `app` 5 and `cmd/larp/internal` 6
+- [x] An interactive runtime without a usable model starts with a hint instead of exiting; a session saved without a model picks one when resumed
+
+##### TUI-002: Credential store and /login, /logout
+
+**Sprint:** T1 · **Points:** 3 · **Priority:** Must-have · **Area:** `auth` · **Depends on:** TUI-001
+
+Store provider API keys in `$LARP_HOME/auth.json` in pi's shape, used ahead of environment variables by both binaries (D-086).
+
+**Acceptance criteria**
+
+- [x] `{"<provider>": {"type": "api_key", "key": "…"}}`, 0600, atomic replace, re-read before every write; other entry types (pi's `oauth`) kept verbatim
+- [x] A stored key wins over the environment variable and is used from the next request (no restart)
+- [x] `/login [provider]` (provider list, masked key prompt), `/logout <provider>`; `larp-rpc` reads the same file
+- [x] Provider status (stored, env, local, none) shown in `/login` and the model picker
+
+##### TUI-003: /model: model picker and switching
+
+**Sprint:** T1 · **Points:** 3 · **Priority:** Must-have · **Area:** `tui` · **Depends on:** TUI-001, TUI-002
+
+Pick and switch models from the TUI, as pi's model selector does.
+
+**Acceptance criteria**
+
+- [x] `/model` opens a filterable list of every provider's catalog models, providers with a key first, the current one marked, with context window, price and thinking support
+- [x] Choosing a model whose provider has no key asks for the key, then switches
+- [x] `/model provider/id[:level]` switches directly; a reference the catalog lacks (`ollama/<model>`) can be typed
+- [x] The choice is saved as `defaultProvider`/`defaultModel` (other settings fields kept); the thinking level is re-applied and clamped; refused while a run is active
+
+##### TUI-004: Tool-call approvals: gate, dialog and modes
+
+**Sprint:** T1 · **Points:** 5 · **Priority:** Must-have · **Area:** `approval` · **Depends on:** TUI-001
+
+Ask before a tool call changes something, with a per-session mode (D-087).
+
+**Acceptance criteria**
+
+- [x] `core/approval`: a `BeforeToolCall` extension; `Classify` rates calls read-only, change, large (≥ 200 lines) or destructive (rm, git reset --hard, force push, `>` redirects, overwriting a file, …)
+- [x] Modes `ask` (every change), `risky` (destructive or large only) and `off`; changeable during a run (⇧tab, `/approvals`), `--approve`, `approvalMode` in settings, `/approvals save`
+- [x] The dialog shows the call, the reason and a preview (edit as `-`/`+` lines); y allows, a allows the tool for the session, n denies and the model is told to wait
+- [x] An abort while a question is open blocks the call quietly; print mode, `larp-rpc` and `RunTask` never ask
+
+##### TUI-005: Live check of the TUI on a real model
+
+**Sprint:** T1 · **Points:** 1 · **Priority:** Must-have · **Area:** `testing` · **Depends on:** TUI-002, TUI-003, TUI-004
+
+Drive the real TUI model against a real provider: login, model switch, deny and allow an edit.
+
+**Acceptance criteria**
+
+- [x] Start with no model; `/login` stores a key; `/model` switches; the approval dialog shows the real diff; a denied edit leaves the file unchanged; an allowed one applies
+
+#### Teammate touchpoints
+
+| Teammate | This sprint |
+|---|---|
+| Web UI | Approvals exist only in the TUI; RPC follows in TUI-012. `larp-rpc` reads `auth.json`. |
+| Routing | Model switching goes through `app.Runtime.SwitchModel`; the decision layer can reuse `app`. |
+
+#### Definition of done
+
+- [ ] All committed tickets meet their acceptance criteria
+- [ ] `make check` and `make test` (`-race`) green on Linux, macOS, Windows
+- [x] Live run on a real model documented (TUI-005)
+- [ ] `SPRINT_PLAN.md` §8 updated (done / slipped / re-estimates)
+
+#### Risks
+
+| Risk | Mitigation |
+|---|---|
+| Moving the TUI breaks its tests | Tests ported first; new `features_test.go` drives approvals and pickers |
+| Approval prompts get in the way | Three modes, ⇧tab at any time, "always" per tool |
+
+#### Demo
+
+```bash
+go run ./core/cmd/larp              # no key: a hint; /login openrouter, then /model
+go run ./core/cmd/larp --approve risky
+```
+
+---
+
+### Sprint T2: TUI as a daily driver
+
+**Sprint goal:** A full day of real work in the TUI instead of print mode (PLAN M7's done-when): a real editor, sessions, a useful footer and a readable transcript.
+
+**Committed points:** 19
+
+| ID | Title | Pts | Priority | Depends on |
+|---|---|---|---|---|
+| [TUI-007](tickets/TUI-007.md) | Keep logs off the screen while the TUI runs | 1 | Must-have | TUI-001 |
+| [TUI-008](tickets/TUI-008.md) | Prompt editor: multi-line, history, follow-up | 5 | Must-have | TUI-001 |
+| [TUI-009](tickets/TUI-009.md) | Sessions: /resume, /new, /fork, names | 5 | Must-have | TUI-001 |
+| [TUI-010](tickets/TUI-010.md) | Footer: context, cost, cache and thinking; /thinking | 3 | Must-have | TUI-001 |
+| [TUI-011](tickets/TUI-011.md) | Transcript: thinking, diffs and collapsible tool output | 5 | Must-have | TUI-008 |
+
+#### Tickets
+
+##### TUI-007: Keep logs off the screen while the TUI runs
+
+**Sprint:** T2 · **Points:** 1 · **Priority:** Must-have · **Area:** `tui` · **Depends on:** TUI-001
+
+In interactive mode the logger writes warnings to stderr, the same terminal Bubble Tea draws on, which garbles the view.
+
+**Acceptance criteria**
+
+- [ ] While the TUI runs, logs go to `$LARP_HOME/logs/larp.log` (rotated) and warnings also show once in the status bar
+- [ ] `-v` still logs debug output to the file; print mode keeps logging to stderr
+
+##### TUI-008: Prompt editor: multi-line, history, follow-up
+
+**Sprint:** T2 · **Points:** 5 · **Priority:** Must-have · **Area:** `tui` · **Depends on:** TUI-001
+
+Replace the one-line input with `bubbles/textarea` (PLAN M7: prompt editor).
+
+**Acceptance criteria**
+
+- [x] shift+enter (and alt+enter) inserts a newline; the editor grows to a limit, then scrolls; pasted text keeps its lines
+- [x] up/down at the first/last line walk through the prompts of this session
+- [x] While the agent works, enter steers and alt+enter queues a follow-up; the queue (`QueueUpdate`) is shown above the editor
+- [x] Slash commands complete with tab from a popup listing `/help`'s commands and `/skill:<name>`
+
+##### TUI-009: Sessions: /resume, /new, /fork, names
+
+**Sprint:** T2 · **Points:** 5 · **Priority:** Must-have · **Area:** `tui` · **Depends on:** TUI-001
+
+PLAN M7's session picker, and resume without restarting larp.
+
+**Acceptance criteria**
+
+- [x] `app.Runtime` can switch to another session (new, open, fork at an entry) and rebuild the agent; the TUI resubscribes with `SeqStart` so `seq` keeps increasing
+- [x] `/resume` lists this directory's sessions (name, first prompt, age, model) with a filter; `/new` starts a fresh one; `/fork` picks a user message to branch from
+- [x] `/name <text>` names the session (`session_info`), shown in the header and the picker
+
+##### TUI-010: Footer: context, cost, cache and thinking; /thinking
+
+**Sprint:** T2 · **Points:** 3 · **Priority:** Must-have · **Area:** `tui` · **Depends on:** TUI-001
+
+PLAN M7's status footer.
+
+**Acceptance criteria**
+
+- [x] The footer shows the context in use against the window (`Agent.ContextUsage`), the session cost, cache-read tokens and the thinking level
+- [x] `/thinking [level]` sets the level (clamped to the model; ctrl+t cycles)
+- [x] Retries (`ProviderRetry`) and compaction show as states with their reason
+
+##### TUI-011: Transcript: thinking, diffs and collapsible tool output
+
+**Sprint:** T2 · **Points:** 5 · **Priority:** Must-have · **Area:** `tui` · **Depends on:** TUI-008
+
+Show what the agent did, compactly (PLAN M7: thinking, tool calls, bash output, diffs).
+
+**Acceptance criteria**
+
+- [ ] Thinking appears as a dim, collapsed block while streaming and after
+- [ ] edit and write results render their `Details` diff with added and removed lines coloured
+- [ ] bash output shows the last lines while running and collapses to a summary; ctrl+o expands the latest tool output, `/expand` all
+- [ ] Resuming a session renders the same as the live run did (seedHistory uses the same renderers)
+
+#### Teammate touchpoints
+
+| Teammate | This sprint |
+|---|---|
+| Web UI | Can mirror the session picker over RPC (`list_sessions`, `switch_session`, `fork`). |
+| Core | `app.Runtime` gains session switching; no contract change expected. |
+
+#### Definition of done
+
+- [ ] All committed tickets meet their acceptance criteria
+- [ ] `make check` and `make test` (`-race`) green on Linux, macOS, Windows
+- [ ] One full working day in the TUI, notes in the Sprint T2 review
+- [ ] `SPRINT_PLAN.md` §8 updated (done / slipped / re-estimates)
+
+#### Risks
+
+| Risk | Mitigation |
+|---|---|
+| Switching sessions under a live subscription | Rebuild the agent behind `app`, resubscribe with `SeqStart`; test with goleak |
+| Textarea key conflicts (enter vs newline) | Follow pi's bindings; document them in `/help` |
+
+#### Demo
+
+```bash
+go run ./core/cmd/larp -c           # /resume, /thinking high, multi-line prompts, collapsible tool output
+```
+
+---
+
+### Sprint T3: TUI controls and reach
+
+**Sprint goal:** The web UI shares the approval gate, approvals get finer-grained, custom providers can be added, and long sessions stay fast.
+
+**Committed points:** 16
+
+| ID | Title | Pts | Priority | Depends on |
+|---|---|---|---|---|
+| [TUI-012](tickets/TUI-012.md) | Approvals over RPC, and larp-rpc on app | 5 | Must-have | TUI-004 |
+| [TUI-013](tickets/TUI-013.md) | Approval rules: always allow a command or a path | 3 | Should-have | TUI-004 |
+| [TUI-014](tickets/TUI-014.md) | Custom OpenAI-compatible providers | 3 | Should-have | TUI-002 |
+| [TUI-015](tickets/TUI-015.md) | Long transcripts stay fast | 3 | Should-have | TUI-011 |
+| [TUI-016](tickets/TUI-016.md) | Light terminals | 2 | Nice-to-have | none |
+
+#### Tickets
+
+##### TUI-012: Approvals over RPC, and larp-rpc on app
+
+**Sprint:** T3 · **Points:** 5 · **Priority:** Must-have · **Area:** `rpc` · **Depends on:** TUI-004
+
+Let the web UI answer the same approval questions (PLAN D3's `extension_ui_request`), and stop duplicating the agent setup in `larp-rpc`.
+
+**Acceptance criteria**
+
+- [ ] `rpc.Options` takes an approval mode; a question is sent as pi's `extension_ui_request` and answered by `extension_ui_response`; a client that never answers can abort
+- [ ] `larp-rpc` builds agents through `app` (or a shared builder), keeping its flags and behaviour
+- [ ] `docs/rpc.md` and the conformance suite cover the question and answer lines
+
+##### TUI-013: Approval rules: always allow a command or a path
+
+**Sprint:** T3 · **Points:** 3 · **Priority:** Should-have · **Area:** `approval` · **Depends on:** TUI-004
+
+Answering "always" for all of `bash` is too broad; let people allow one command prefix or one directory.
+
+**Acceptance criteria**
+
+- [ ] The dialog offers "always allow `go test …`" for bash (the command's prefix) and "always allow edits in <dir>" for files
+- [ ] Rules can be saved to `settings.json` (global) or `.larp/settings.json` (project); destructive calls still ask unless the mode is `off`
+- [ ] `/approvals` lists the active rules and can remove one
+
+##### TUI-014: Custom OpenAI-compatible providers
+
+**Sprint:** T3 · **Points:** 3 · **Priority:** Should-have · **Area:** `bifrostx` · **Depends on:** TUI-002
+
+Add a provider by URL (a proxy, vLLM, LM Studio, a company gateway) without code changes.
+
+**Acceptance criteria**
+
+- [ ] `settings.json` `providers: {name: {baseUrl, api: "openai", models: […]}}`; keys through `/login <name>`
+- [ ] The provider appears in `/model` and `/login`, and resolves like a built-in one
+- [ ] Tested against a fake OpenAI-compatible server
+
+##### TUI-015: Long transcripts stay fast
+
+**Sprint:** T3 · **Points:** 3 · **Priority:** Should-have · **Area:** `tui` · **Depends on:** TUI-011
+
+PLAN M7's note: re-render only the streaming message, on a ~50 ms tick, and cache finished ones.
+
+**Acceptance criteria**
+
+- [ ] Finished messages are rendered once per width; the streaming one at most every 50 ms
+- [ ] A 2,000-message session scrolls and streams without visible lag; a benchmark records render time per frame in `docs/perf.md`
+
+##### TUI-016: Light terminals
+
+**Sprint:** T3 · **Points:** 2 · **Priority:** Nice-to-have · **Area:** `tui` · **Depends on:** none
+
+The palette and glamour's style assume a dark background.
+
+**Acceptance criteria**
+
+- [ ] The background is detected (`tea.BackgroundColorMsg`) and the palette, glamour style and code style follow it; `LARP_THEME=light|dark` overrides
+
+#### Teammate touchpoints
+
+| Teammate | This sprint |
+|---|---|
+| Web UI | **Needs to implement** the `extension_ui_request`/`response` dialog (TUI-012). |
+| Model provider | Reviews the custom-provider settings shape (TUI-014). |
+
+#### Definition of done
+
+- [ ] All committed tickets meet their acceptance criteria
+- [ ] `make check` and `make test` (`-race`) green on Linux, macOS, Windows
+- [ ] `SPRINT_PLAN.md` §8 updated (done / slipped / re-estimates)
+
+#### Risks
+
+| Risk | Mitigation |
+|---|---|
+| RPC change breaks clients | Additive lines only; conformance suite updated with them |
+
+#### Demo
+
+```bash
+go run ./core/cmd/larp-rpc --approve ask < commands.jsonl   # extension_ui_request lines
+```
+
+---
+
 ## 3. Ticket dependency graph
 
 Solid arrows mean "must finish first". Nodes are grouped by sprint.
@@ -2581,6 +2907,40 @@ flowchart LR
   classDef should stroke-dasharray: 5 5
 ```
 
+### TUI track (Sprints T1–T3)
+
+```mermaid
+flowchart LR
+  subgraph T1["Sprint T1: TUI on app.Runtime"]
+    TUI001["TUI-001<br/>core/app + tui package"]
+    TUI002["TUI-002<br/>auth.json, /login"]
+    TUI003["TUI-003<br/>/model picker"]
+    TUI004["TUI-004<br/>Approvals"]
+    TUI005["TUI-005<br/>Live check"]
+  end
+  subgraph T2["Sprint T2: TUI as a daily driver"]
+    TUI007["TUI-007<br/>Logs off screen"]
+    TUI008["TUI-008<br/>Editor"]
+    TUI009["TUI-009<br/>Sessions"]
+    TUI010["TUI-010<br/>Footer, /thinking"]
+    TUI011["TUI-011<br/>Transcript"]
+  end
+  subgraph T3["Sprint T3: TUI controls and reach"]
+    TUI012["TUI-012<br/>Approvals over RPC"]
+    TUI013["TUI-013<br/>Approval rules"]
+    TUI014["TUI-014<br/>Custom providers"]
+    TUI015["TUI-015<br/>Fast transcripts"]
+    TUI016["TUI-016<br/>Light terminals"]
+  end
+  TUI001 --> TUI002 --> TUI003
+  TUI001 --> TUI004
+  TUI002 & TUI003 & TUI004 --> TUI005
+  TUI001 --> TUI007 & TUI008 & TUI009 & TUI010
+  TUI008 --> TUI011 --> TUI015
+  TUI004 --> TUI012 & TUI013
+  TUI002 --> TUI014
+```
+
 ## 4. Contract-change policy
 
 The teammate-facing contracts are everything exported from the `contract` package, plus the event semantics in
@@ -2714,12 +3074,12 @@ Updated at the end of each sprint: done, slipped, re-estimates, velocity.
 | 5 | 21 | 21 (CORE-036…040) | none | Demo: `larp-rpc --mock`, conformance suite. |
 | 6 | 20 | 20 (CORE-041…046) | none (CORE-041 tokenizer check closed 2026-10-24, below) | Demo green (`long-session`, `extensions`). |
 | 7 | 19 (+6 stretch) | 25 (CORE-047…055, stretch included) | RC tag and teammate sign-offs (external, below) | Demo green from a clean clone (`make check`, `make cover`, `make vulncheck`, `-scenario fix-bug`). |
-| 8 | 20 | 20 (CORE-057…061), code | CORE-057: "two consecutive green runs" not met (see the CI note below) | Merged 2026-11-15 (PR #1). CORE-058's system-role box, delivered by CORE-060, ticked 2026-11-24. |
+| 8 | 20 | 20 (CORE-057…061), code | CORE-057: "two consecutive green runs" not met (see the CI note below) | Merged 2026-11-15 (PR #1); CI green on three OSes after the merge (`74cecd9`). CORE-058's system-role box, delivered by CORE-060, ticked 2026-11-24. |
 | 9 | 19 | 19 (CORE-062…066) | none in code | CORE-065's boxes ticked 2026-11-24: the `pi compatibility` job (`TestPiOpensLarpSessions`, build tag `picompat`) passes against the pinned pi, larp-only entries (context edits, decision records, branches) included. |
 | 10 | 23 | 23 (CORE-067…072) | CORE-072: CI green on three OSes, teammate confirmations | Tag `core/v1.0.0-rc.1` exists (on `74a81fd`, 2026-11-15). |
-| 11 | 19 | 19 (CORE-073…077) | none | |
+| 11 | 19 | 19 (CORE-073…077) | none | `make cover` misses the `tool/builtin` gate only on machines without `fd` (CI installs it). |
 | 12 | 17 | 12 of 17 in code (CORE-079, 080, 082 complete; 078, 081 code done) | Needs an Anthropic key: CORE-078's real-API run, CORE-081's recorded-stream tests, CORE-083 (2, should-have) | Ollama provider added in CORE-088 as the keyless real-model path. |
-| 13 | 20 | 20 (CORE-084…088) | none | CORE-087 (2) done 2026-11-24 (Sprint 13 review below): `larp -p` with DeepSeek V4.1 Flash fixed a real larp bug in 12 turns for $0.0061. CORE-088's box checked: each bug in its list has its named regression test. TUI landed separately (PRs #3, #4; D-071). |
+| 13 | 20 | 20 (CORE-084…088) | none | CORE-087 (2): first run 2026-11-21 on OpenRouter's free router with a planted bug (Sprints 8–13 review below); done 2026-11-24 on a real bug (Sprint 13 review below): `larp -p` with DeepSeek V4.1 Flash fixed a real larp bug in 12 turns for $0.0061. CORE-088's box checked: each bug in its list has its named regression test. TUI landed separately (PRs #3, #4; D-071). |
 | 14 | 20 | 20 (CORE-089…094) | none | Committed `f0e5068` (2026-11-20). No separate review written. |
 | 15 | 19 | 16 (CORE-095, 096, 098, 099) + CORE-097 built | CORE-097's third criterion (run on 5 real sessions), to Sprint 16 | Checked against a real llama-server. No demo on a real session: none exist yet. See the Sprint 15 review. Committed `3620a28`. |
 | 16 | 21 | 13 committed (CORE-100, 101, 102); CORE-104 (2) written, not committed | CORE-124 (3): two runs; D-083 built from the first; D-084 chose d1 → stronger tier at a tier floor of 0.9, revised to 0.7 after the CORE-103 gate (`examples/autoperm/`). Not met: the question set isn't from replays. Hosted candidate measured 2026-11-22 (CORE-125, run 3). CORE-103 (3): gate passed 2026-11-22 (0 destructive false allows, 0% needless asks), 8 of 68 external calls allowed at first; D-085 (outside paths external, credentials ask, additional directories) brings it to 3. Shadow run on replays not done. CORE-097's real-session run still open | Bake-off ran 2026-11-21 (`decide/testdata/bakeoff/REPORT.md`). Uncommitted: a CORE-102 cache-key fix and the eval code (`make check` fails on gofumpt until `make fmt`). |
@@ -2727,6 +3087,9 @@ Updated at the end of each sprint: done, slipped, re-estimates, velocity.
 | 18 | 19 | 19 of 19. CORE-112 (3) done 2026-11-24: context eval run 1 (`core/internal/routeeval/CONTEXT_REPORT.md`), DeepSeek V4.1 Flash, 5 long tasks × 5 setups at a 12K limit: baseline 5/5 at $0.046, eviction 5/5 at $0.047, decision compaction 4/5 at $0.046 (the failure a duplicate import, not context), both 5/5 at $0.055, eager eviction 5/5 at $0.068 (3 evictions); Haiku 5.5 subset baseline 2/2 at $0.030, both 2/2 at $0.043. Neither hook changed pass rate, context size or cost; both stay shadow (D-099); a first look, not a measurement. Review fixes (D-098): eviction count reset after compaction, compaction abort recorded, mid-run eviction on a steer; eviction checks `minSavedTokens` after `maxItems`; routed cache misses priced from the catalog. CORE-110 (5), CORE-111 (5), CORE-113 (3), CORE-114 (3) done 2026-11-24 | none | The demo (`larp-rpc < long-session.jsonl`) was not run as written; the eval shows the same context size per call. Open, not ticketed: the `compact` hook asks its classifier inside the compaction, so shadow mode adds latency; decision compaction should aim at the recent tail's size (D-099); a measurement needs longer sessions with larger tool output. The eval's session files are kept outside the repo (local paths inside). |
 | 19 | 17 | | | |
 | 20 | 16 | | | |
+| T1 | 17 | 17 (TUI-001…005) | none | TUI on `core/app`; /model, /login, approvals (D-086 to D-088). |
+| T2 | 19 | 13 so far (TUI-008…010) | in progress: TUI-007, TUI-011 | Editor, sessions and footer done 2026-11-21 (below). TUI-006 dropped: the Gemini hang was an API key problem. |
+| T3 | 16 | | | |
 
 ### Sprint 0 review (2026-10-22)
 
@@ -2961,6 +3324,54 @@ teammate can pass extensions to `RunTask`.
   Coverage of `kill()` at 0% exposed one that never had.
 - **What hurt:** no remote, so no CI signal for Windows. That is the first thing to fix once the module path is
   confirmed. (The remote arrived within days, and the first Windows run found real bugs: see the Sprint 7 update.)
+
+### Sprints 8–13 review (recorded 2026-11-21)
+
+These sprints shipped in PR #1 (`592940a`), with CI fixed in `74cecd9` and the RC tagged as `core/v1.0.0-rc.1`
+(`10731da` has its changelog). The rows above come from the tickets' status sections. The open items all need
+something this checkout cannot provide: pi itself (CORE-065), recorded real streams (CORE-083, the second halves of
+CORE-078 and CORE-081), and the teammates' sign-off on the RC. Since then, the TUI's first cut landed (PR #3 and #4,
+D-071), and the Ollama provider and a `-p` argument fix landed (`0f8bf0e`).
+
+**CORE-087, the real task (2026-11-21).** The model was `openrouter/openrouter/free` (OpenRouter's free router), at
+$0. The bug was a planted one: `add` returning `a - b`.
+- `larp -p` found the bug in one run, with one `read` call.
+- In the TUI, a denied edit took 3 turns (8.4k in / 423 out) and the model stopped to ask. The allowed edit took 3
+  turns (5.7k in / 332 out) and fixed the file.
+
+**What went wrong:** a `google/gemini-3.5-flash` run printed nothing for 120 s. It turned out to be a problem with
+the API key, not with larp, so it has no ticket. A bug in a real repository
+is still to be tried.
+
+### Sprint T1 review (2026-11-21)
+
+**Done:** TUI-001 to TUI-005, 17 points.
+- `core/app` assembles the agent for print mode and the TUI.
+- The TUI is `core/cmd/larp/internal/tui`, and it depends only on `app`, `approval`, `teabridge` and `contract`.
+- New: `/model`, `/login`, `/logout`, `/approvals`, `/help`, ⇧tab, and the approval dialog.
+- `make check` is clean and `go test -race ./...` passes. Coverage: approval 97.9%, settings 95.7%, tui 86.8%,
+  auth 85.2%, app 83.9%, cmd/larp 83.7%, all with new gates in `coverage.json`.
+
+**Decided against:** OAuth logins for Anthropic. Its Claude Code legal page says Free, Pro and Max OAuth is for
+Claude Code and Anthropic's own apps, and that third-party developers may not offer Claude.ai login or route requests
+through those credentials. Anthropic therefore stays on API keys. `auth.json` keeps `oauth` entries verbatim, so a
+provider that officially supports third-party OAuth can be added later. OpenRouter documents a PKCE flow that
+returns an API key.
+
+**Found:** engine warnings are written to stderr while the TUI draws on the same terminal (TUI-007). A Gemini run
+that hung was an API key problem, not a larp bug.
+
+**Next:** Sprint T2.
+
+### Sprint T2 progress (2026-11-21)
+
+**Done:** TUI-008 (editor: multi-line, history, follow-ups, slash-command completion), TUI-009 (`/resume`, `/new`,
+`/fork`, `/name`, with session switching in `app.Runtime`) and TUI-010 (footer: context, cost, cache, thinking;
+`/thinking`, ctrl+t; retry and compaction states). 13 of 19 points.
+
+**Dropped:** TUI-006. The Gemini run that hung on 2026-11-21 was an API key problem, not a larp bug.
+
+**Open:** TUI-007 (logs off the screen) and TUI-011 (transcript), then the full working day in the TUI.
 
 ### Sprint 13 review: CORE-087, a real task (2026-11-24)
 

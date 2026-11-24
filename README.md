@@ -40,7 +40,9 @@ Without `-p`, `larp` opens the interactive TUI. `/model` picks a model, and `/lo
 permission layer decides whether to ask ([`docs/permissions.md`](docs/permissions.md)); when it does, the TUI shows the call (the command, an
 edit's `-`/`+` lines) and you answer **y** (allow once), **a** (allow always: the rule shown, such as `bash(npm test)`)
 or **n** (deny, with an optional note to the model). ⇧tab or `/permissions ask|auto|off` changes the mode for the
-session, and `/permissions save` makes it the default. `/help` lists the rest.
+session, and `/permissions save` makes it the default. `/resume`, `/new`, `/fork` and `/name` manage sessions
+(grants stay with the session they were given in), and `/thinking` (or ctrl+t) sets the thinking level. shift+enter
+adds a line, ↑/↓ recall earlier prompts, and `/` opens a completion menu. `/help` lists the rest.
 
 Skills (the Agent Skills format) are found in `$LARP_HOME/skills` and `.agents/skills` from the repository root down
 to the working directory; the model sees their names and descriptions and reads a skill with `read` when it needs it,

@@ -72,7 +72,7 @@ func TestTUIApprovalAnswers(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			m, got := dialogModel(t, bashAsk)
 			for _, k := range c.keys {
-				m.Update(key(k))
+				m.Update(press(k))
 			}
 			select {
 			case r := <-got:
@@ -101,13 +101,13 @@ func TestTUIApprovalWithoutRuleDoesNotOfferAlways(t *testing.T) {
 	if view := plain(m.View().Content); strings.Contains(view, "Allow always") {
 		t.Errorf("allow always offered without a rule:\n%s", view)
 	}
-	m.Update(key("a")) // not offered: nothing happens
+	m.Update(press("a")) // not offered: nothing happens
 	select {
 	case r := <-got:
 		t.Fatalf("answered %+v with a key that is not offered", r)
 	default:
 	}
-	m.Update(key("y"))
+	m.Update(press("y"))
 	if r := <-got; r.Choice != contract.AllowOnce {
 		t.Errorf("answered %+v", r)
 	}
@@ -116,10 +116,10 @@ func TestTUIApprovalWithoutRuleDoesNotOfferAlways(t *testing.T) {
 func TestTUIApprovalSwallowsTypingAndQueuesAskHeldBehindIt(t *testing.T) {
 	t.Cleanup(func() { verifyNoLeaks(t) })
 	m, got := dialogModel(t, bashAsk)
-	m.Update(key("x"))
-	m.Update(key("q"))
-	if m.input.Value() != "" {
-		t.Errorf("typing reached the input: %q", m.input.Value())
+	m.Update(press("x"))
+	m.Update(press("q"))
+	if m.editor.value() != "" {
+		t.Errorf("typing reached the editor: %q", m.editor.value())
 	}
 	second := bashAsk
 	second.ToolCallID, second.ToolName = "call_2", "write"
@@ -129,12 +129,12 @@ func TestTUIApprovalSwallowsTypingAndQueuesAskHeldBehindIt(t *testing.T) {
 	if view := plain(m.View().Content); !strings.Contains(view, "bash") || answered2 {
 		t.Errorf("the first dialog must stay in front:\n%s", view)
 	}
-	m.Update(key("y"))
+	m.Update(press("y"))
 	<-got
 	if view := plain(m.View().Content); len(m.dialogs) != 1 || !strings.Contains(view, "write") {
 		t.Errorf("the second dialog did not come up:\n%s", view)
 	}
-	m.Update(key("n"))
+	m.Update(press("n"))
 	if !answered2 || got2.Choice != contract.Deny {
 		t.Errorf("second answer %+v (%v)", got2, answered2)
 	}
@@ -238,7 +238,7 @@ func TestTUIAnswersAnAskFromARealRun(t *testing.T) {
 				!strings.Contains(view, "write x.txt") {
 				t.Errorf("dialog missing:\n%s", view)
 			}
-			m.Update(key("y"))
+			m.Update(press("y"))
 		}
 	})
 	view := plain(m.View().Content)

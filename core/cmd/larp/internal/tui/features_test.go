@@ -40,6 +40,13 @@ func newFeeder(t *testing.T, m *tuiModel) *feeder {
 	f := &feeder{msgs: make(chan tea.Msg, 64), timeout: 10 * time.Second}
 	m.agent.SetApprover(teabridge.NewApprover(f))
 	t.Cleanup(func() { m.agent.SetApprover(nil) })
+	f.follow(m)
+	return f
+}
+
+// follow delivers the events of m's current subscription, until it is closed (a session switch
+// starts a new one).
+func (f *feeder) follow(m *tuiModel) {
 	next := m.sub.Next()
 	go func() {
 		for {
@@ -50,7 +57,6 @@ func newFeeder(t *testing.T, m *tuiModel) *feeder {
 			f.msgs <- msg
 		}
 	}()
-	return f
 }
 
 // Send implements teabridge.Sender.
@@ -74,7 +80,7 @@ func (f *feeder) pump(t *testing.T, m *tuiModel, answer func(m *tuiModel)) {
 	}
 }
 
-func key(s string) tea.KeyPressMsg {
+func press(s string) tea.KeyPressMsg {
 	switch s {
 	case "enter":
 		return tea.KeyPressMsg{Code: tea.KeyEnter}
@@ -92,8 +98,8 @@ func key(s string) tea.KeyPressMsg {
 }
 
 func submit(m *tuiModel, text string) tea.Cmd {
-	m.input.SetValue(text)
-	_, cmd := m.Update(key("enter"))
+	m.editor.setValue(text)
+	_, cmd := m.Update(press("enter"))
 	return cmd
 }
 
@@ -119,7 +125,7 @@ func TestTUIApprovals(t *testing.T) {
 	submit(m, "write yes")
 	f.pump(t, m, func(m *tuiModel) {
 		shown = plain(m.View().Content)
-		m.Update(key("y"))
+		m.Update(press("y"))
 	})
 	for _, want := range []string{"Allow the write tool?", "write yes.txt", "hello", "Allow always", "APPROVE?", "permissions: ask"} {
 		if !strings.Contains(shown, want) {
@@ -132,7 +138,7 @@ func TestTUIApprovals(t *testing.T) {
 
 	// Denied: nothing is written and the model is told.
 	submit(m, "write no")
-	f.pump(t, m, func(m *tuiModel) { m.Update(key("n")) })
+	f.pump(t, m, func(m *tuiModel) { m.Update(press("n")) })
 	if _, err := os.Stat(filepath.Join(cwd, "no.txt")); err == nil {
 		t.Error("denied write ran")
 	}
@@ -141,21 +147,55 @@ func TestTUIApprovals(t *testing.T) {
 	}
 
 	// ⇧tab cycles ask → auto → off; off does not ask.
-	m.Update(key("shift+tab"))
+	m.Update(press("shift+tab"))
 	if rt.PermissionMode() != permission.ModeAuto || !strings.Contains(m.status, "classifier") {
 		t.Fatalf("shift+tab: mode %s, status %q", rt.PermissionMode(), m.status)
 	}
-	m.Update(key("shift+tab"))
+	m.Update(press("shift+tab"))
 	if rt.PermissionMode() != permission.ModeOff {
 		t.Fatalf("shift+tab twice: mode %s", rt.PermissionMode())
 	}
 	submit(m, "write off")
-	f.pump(t, m, func(m *tuiModel) { t.Error("off mode asked"); m.Update(key("y")) })
+	f.pump(t, m, func(m *tuiModel) { t.Error("off mode asked"); m.Update(press("y")) })
 	if _, err := os.Stat(filepath.Join(cwd, "off.txt")); err != nil {
 		t.Errorf("write did not run in off mode: %v", err)
 	}
 	if !strings.Contains(plain(m.header()), "permissions: off") {
 		t.Errorf("header %q", plain(m.header()))
+	}
+}
+
+// TestTUIAsksAfterNewSession: the agent of a session switched to (/new, /resume, /fork) asks the
+// person too. Without the program's approver it has no one to ask, and every question is denied.
+func TestTUIAsksAfterNewSession(t *testing.T) {
+	defer verifyNoLeaks(t)
+	p := larptest.NewMockProvider(
+		larptest.Turn().ToolCall("write", `{"path":"after.txt","content":"hello\n"}`).Build(),
+		larptest.Turn().Text("done").Build(),
+	)
+	rt := newRuntime(t, p, permission.ModeAsk)
+	m := newTUIModel(context.Background(), rt, nil)
+	defer m.close()
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	f := &feeder{msgs: make(chan tea.Msg, 64), timeout: 10 * time.Second}
+	m.approver = teabridge.NewApprover(f) // as Run sets it
+	m.agent.SetApprover(m.approver)
+	t.Cleanup(func() { m.rt.Agent().SetApprover(nil) })
+
+	first := m.agent
+	submit(m, "/new")
+	if m.agent == first {
+		t.Fatal("/new did not switch sessions")
+	}
+	f.follow(m)
+	asked := false
+	submit(m, "write after")
+	f.pump(t, m, func(m *tuiModel) { asked = true; m.Update(press("y")) })
+	if !asked {
+		t.Error("the new session's write was not asked about")
+	}
+	if _, err := os.Stat(filepath.Join(rt.Env().CWD(), "after.txt")); err != nil {
+		t.Errorf("allowed write did not run: %v", err)
 	}
 }
 
@@ -182,10 +222,10 @@ func TestTUIAllowAlways(t *testing.T) {
 		_ = json.Unmarshal(m.dialogs[0].req.Args, &cmd)
 		asked = append(asked, cmd.Command)
 		if cmd.Command == "touch one.txt" {
-			m.Update(key("a")) // always allow this command
+			m.Update(press("a")) // always allow this command
 			return
 		}
-		m.Update(key("y"))
+		m.Update(press("y"))
 	})
 	if strings.Join(asked, ",") != "touch one.txt,touch two.txt" {
 		t.Errorf("asked about %q, want touch one.txt once, then touch two.txt", asked)
@@ -238,13 +278,13 @@ func TestTUIModelPickerAndLogin(t *testing.T) {
 		t.Fatal("/model did not open the picker")
 	}
 	for _, r := range "anthropic opus-5-5" {
-		m.Update(key(string(r)))
+		m.Update(press(string(r)))
 	}
 	view := plain(m.View().Content)
 	if !strings.Contains(view, "anthropic/claude-opus-5-5") || !strings.Contains(view, "needs key") || !strings.Contains(view, "Switch model") {
 		t.Fatalf("picker view:\n%s", view)
 	}
-	m.Update(key("enter"))
+	m.Update(press("enter"))
 	if m.picker != nil || m.keyEntry == nil || m.keyEntry.provider != "anthropic" {
 		t.Fatalf("choosing a model without a key: picker %v, key entry %+v", m.picker != nil, m.keyEntry)
 	}
@@ -256,7 +296,7 @@ func TestTUIModelPickerAndLogin(t *testing.T) {
 	if strings.Contains(plain(m.View().Content), "sk-secret") {
 		t.Error("the key is shown in clear")
 	}
-	m.Update(key("enter"))
+	m.Update(press("enter"))
 	if m.keyEntry != nil {
 		t.Fatal("key prompt still open")
 	}
@@ -282,14 +322,14 @@ func TestTUIModelPickerAndLogin(t *testing.T) {
 	if m.picker == nil || m.picker.kind != pickProvider || !strings.Contains(plain(m.picker.view()), "key stored in auth.json") {
 		t.Fatalf("/login picker")
 	}
-	m.Update(key("down"))
-	m.Update(key("esc"))
+	m.Update(press("down"))
+	m.Update(press("esc"))
 	submit(m, "/login openai")
 	if m.keyEntry == nil || m.keyEntry.provider != "openai" {
 		t.Fatal("/login openai")
 	}
-	m.Update(key("enter")) // empty: stays open
-	m.Update(key("esc"))
+	m.Update(press("enter")) // empty: stays open
+	m.Update(press("esc"))
 	if m.keyEntry != nil || m.status != "no key stored" {
 		t.Errorf("esc in the key prompt: %q", m.status)
 	}
@@ -317,7 +357,7 @@ func TestTUIModelPickerTyped(t *testing.T) {
 	if len(m.picker.shown) != 0 || !strings.Contains(plain(m.picker.view()), "enter uses") {
 		t.Fatalf("typed model hint:\n%s", plain(m.picker.view()))
 	}
-	m.Update(key("enter"))
+	m.Update(press("enter"))
 	if info := rt.Agent().Provider().Info(); info.Provider != "ollama" || info.ID != "qwen3.5" {
 		t.Errorf("typed model: %s/%s", info.Provider, info.ID)
 	}

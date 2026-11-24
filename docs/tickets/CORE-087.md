@@ -16,6 +16,13 @@ Done. `larp -p` with DeepSeek V4.1 Flash (OpenRouter) fixed a real larp bug, the
 `minSavedTokens` order (fixed in `110f53e`), from a symptom-only report: 12 turns, $0.0061, the same fix, and a
 regression test of its own; `110f53e`'s test passes against it. Written up in the Sprint 13 review (SPRINT_PLAN §8).
 
+### First run (2026-11-21)
+
+On OpenRouter's free router (`openrouter/openrouter/free`, $0) with a planted bug (`add` returning `a - b`):
+`larp -p` diagnosed it with one `read`, and the TUI fixed it (TUI-005): a denied edit took 3 turns, 8.4k in / 423 out;
+the allowed retry took 3 turns, 5.7k in / 332 out. What went wrong: a `google/gemini-3.5-flash` run hung with no output;
+that was an API key problem, not larp.
+
 ## Details
 
 - **Sprint:** 13 (Usable harness and skills)

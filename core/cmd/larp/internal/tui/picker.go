@@ -17,6 +17,8 @@ type pickerKind int
 const (
 	pickModel pickerKind = iota
 	pickProvider
+	pickSession
+	pickFork
 )
 
 // pickItem is one row of a picker.
@@ -51,7 +53,8 @@ func newPicker(kind pickerKind, title string, items []pickItem, width, height in
 	st.Focused.Placeholder = tuiFaintStyle
 	ti.SetStyles(st)
 	ti.Focus()
-	p := &picker{kind: kind, title: title, filter: ti, all: items, width: width, height: height}
+	p := &picker{kind: kind, title: title, filter: ti, all: items, height: height}
+	p.setWidth(width)
 	for i := range p.all {
 		it := &p.all[i]
 		it.search = strings.ToLower(it.value + " " + it.label + " " + it.detail)
@@ -69,6 +72,7 @@ func newPicker(kind pickerKind, title string, items []pickItem, width, height in
 func (p *picker) setWidth(w int) {
 	if p != nil {
 		p.width = w
+		p.filter.SetWidth(max(w-12, 10)) // without a width, the placeholder shows one character
 	}
 }
 
@@ -263,6 +267,7 @@ func (m *tuiModel) pickerKey(msg tea.KeyPressMsg) tea.Cmd {
 		typed := strings.TrimSpace(p.filter.Value())
 		kind := p.kind
 		m.closePicker()
+		var cmd tea.Cmd
 		switch {
 		case kind == pickProvider && ok:
 			m.openKeyEntry(it.value, "")
@@ -270,9 +275,13 @@ func (m *tuiModel) pickerKey(msg tea.KeyPressMsg) tea.Cmd {
 			m.switchModel(it.value)
 		case kind == pickModel && typed != "":
 			m.switchModel(typed)
+		case kind == pickSession && ok:
+			cmd = m.resume(it.value)
+		case kind == pickFork && ok:
+			cmd = m.fork(it.value)
 		}
 		m.refresh()
-		return nil
+		return cmd
 	}
 	var cmd tea.Cmd
 	before := p.filter.Value()

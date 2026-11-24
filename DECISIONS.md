@@ -1014,7 +1014,10 @@ add OAuth to the same file. A stored key takes precedence over the provider's en
 `app.UseCredentials` gives bifrostx's default client a `Getenv` that checks the store first. Because that lookup
 happens at request time, a key added with the TUI's `/login` works on the next request without restarting. Both
 binaries use it. This partly supersedes D-068's "API keys are not settings": they are still not in `settings.json`,
-but they are no longer environment-only. The OS keychain (`go-keyring`) is left for L1.
+but they are no longer environment-only. The OS keychain (`go-keyring`) is left for L1. *Update (same day):* OAuth for Anthropic is not
+planned. Anthropic's Claude Code legal page reserves Free, Pro and Max OAuth for Claude Code and Anthropic's own apps,
+and does not let third-party developers offer Claude.ai login, so Anthropic stays on API keys. OpenRouter's documented
+PKCE flow, which returns an API key, would fit this store if it is wanted.
 
 ### D-087 Tool-call approvals as a `BeforeToolCall` extension (2026-11-21) — superseded by D-089
 **Superseded (2026-11-23):** `core/approval` was removed when `main` was merged into Phase 3; the permission layer

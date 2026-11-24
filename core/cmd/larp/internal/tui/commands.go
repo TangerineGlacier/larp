@@ -32,8 +32,13 @@ func init() {
 		{"logout", "<provider>", "remove a provider's stored API key", (*tuiModel).cmdLogout},
 		{"permissions", "[ask|auto|off|save]", "which tool calls ask first (⇧tab cycles; save makes it the default)", (*tuiModel).cmdPermissions},
 		{"approvals", "", "", (*tuiModel).cmdPermissions},
+		{"thinking", "[level]", "set the thinking level: off, minimal, low, medium, high (ctrl+t cycles)", (*tuiModel).cmdThinking},
+		{"resume", "[session-id]", "pick a session of this directory to continue", (*tuiModel).cmdResume},
+		{"new", "", "start a new session", (*tuiModel).cmdNew},
+		{"fork", "", "branch a new session from an earlier message", (*tuiModel).cmdFork},
+		{"name", "<text>", "name this session", (*tuiModel).cmdName},
 		{"copy", "[n]", "copy code block n (default: the last one)", (*tuiModel).cmdCopy},
-		{"quit", "", "leave larp (also /exit, ctrl+c)", func(m *tuiModel, _ string) tea.Cmd { return m.quit() }},
+		{"quit", "", "leave larp (also /exit, :q, ctrl+c)", func(m *tuiModel, _ string) tea.Cmd { return m.quit() }},
 		{"exit", "", "", func(m *tuiModel, _ string) tea.Cmd { return m.quit() }},
 	}
 }
@@ -44,6 +49,10 @@ var commandLike = regexp.MustCompile(`^/([a-z][a-z-]*)(\s|$)`)
 
 // runCommand runs text as a slash command. ok is false for text that is a message for the model.
 func (m *tuiModel) runCommand(text string) (cmd tea.Cmd, ok bool) {
+	switch text {
+	case ":q", ":q!", ":wq", ":qa": // vim's quit, for the hands that type it anyway
+		return m.quit(), true
+	}
 	sub := commandLike.FindStringSubmatch(text)
 	if sub == nil {
 		return nil, false
@@ -74,7 +83,8 @@ func (m *tuiModel) cmdHelp(string) tea.Cmd {
 		fmt.Fprintf(&b, "\n  %-42s %s", usage, c.help)
 	}
 	b.WriteString("\n  /skill:<name> [args]                       send a skill's instructions")
-	b.WriteString("\nKeys: enter send (steer while working) · esc abort · ⇧tab permission mode · ^y copy code · pgup/pgdn scroll")
+	b.WriteString("\nKeys: enter send (steer while working) · ⇧enter or ^j new line · ⌥enter queue a follow-up · ↑↓ history ·" +
+		" tab complete · esc abort · ⇧tab permission mode · ^t thinking · ^y copy code · pgup/pgdn scroll")
 	m.appendInfo(b.String())
 	return nil
 }

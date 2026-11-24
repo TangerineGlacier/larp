@@ -93,7 +93,7 @@ func (m *tuiModel) answerApproval(resp contract.ApprovalResponse) {
 		line += " (" + oneLine(resp.Message) + ")"
 	}
 	m.startAssistantBlock()
-	m.lines = append(m.lines, tuiFaintStyle.Render("  "+truncate(line, max(m.width-4, 10))))
+	m.add(kindPlain, func(w int) string { return tuiFaintStyle.Render("  " + truncate(line, max(w-4, 10))) })
 	m.status = line
 	m.layout()
 	m.refresh()

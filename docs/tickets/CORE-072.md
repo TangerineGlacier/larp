@@ -12,6 +12,11 @@ Tag the first RC (the earlier one was never tagged).
 - [ ] `make check`, `make test`, `make cover`, `make vulncheck` green; CI green on three OSes
 - [ ] `CHANGELOG.md` updated; every teammate confirms their integration builds against the tag
 
+## Status (2026-11-21): tagged
+
+`core/v1.0.0-rc.1` is tagged, after CI went green in `74cecd9` (CORE-057) and the changelog in `10731da`. Not
+recorded: the teammates building against the tag.
+
 ## Status (2026-11-13, uncommitted): module path settled, still not tagged
 
 The module is now `github.com/TangerineGlacier/larp/core` (D-067). `make check`, `make test` and `make vulncheck` pass locally

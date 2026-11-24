@@ -206,6 +206,7 @@ func TestEnvKeyAndResumeAfterNoModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	saySomething(t, rt) // an empty session would be discarded on Close
 	rt.Close()
 	// …continues on a real model once a key is in the environment.
 	t.Setenv("GEMINI_API_KEY", "g-test")
@@ -449,5 +450,15 @@ func TestPromptCacheBreakpoints(t *testing.T) {
 	}
 	if marked(home) {
 		t.Error("breakpoints with promptCache.enabled=false")
+	}
+}
+
+// saySomething appends a user message to the runtime's session, so that it is kept on Close.
+func saySomething(t *testing.T, rt *Runtime) {
+	t.Helper()
+	if _, err := rt.Session().Append(context.Background(), &contract.MessageEntry{Message: &contract.UserMessage{
+		ID: "u-test", Timestamp: 1, Content: contract.Blocks{&contract.TextBlock{Text: "hello"}},
+	}}); err != nil {
+		t.Fatal(err)
 	}
 }

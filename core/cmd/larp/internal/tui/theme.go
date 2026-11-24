@@ -95,9 +95,21 @@ func renderInfo(text string, width int) string {
 	return strings.Join(lines, "\n")
 }
 
-// renderError renders an error line.
-func renderError(label, msg string) string {
-	return tuiErrorStyle.Bold(true).Render("✗ "+label) + " " + tuiErrorStyle.Render(msg)
+// renderError renders an error, wrapped to width.
+func renderError(label, msg string, width int) string {
+	head := "✗ " + label + " "
+	wrapped := lipgloss.NewStyle().Width(max(width-lipgloss.Width(head), 10)).Render(msg)
+	lines := strings.Split(wrapped, "\n")
+	pad := strings.Repeat(" ", lipgloss.Width(head))
+	for i, l := range lines {
+		l = tuiErrorStyle.Render(strings.TrimRight(l, " "))
+		if i == 0 {
+			lines[i] = tuiErrorStyle.Bold(true).Render(strings.TrimSpace(head)) + " " + l
+		} else {
+			lines[i] = pad + l
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // compactArgs turns a tool call's JSON arguments into "key=value" pairs, sorted by key, that fit in

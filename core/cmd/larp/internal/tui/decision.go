@@ -27,7 +27,8 @@ func (m *tuiModel) showDecision(d *contract.DecisionMade) {
 		m.status = fmt.Sprintf("%s: no decision (%s)", d.Hook, truncate(oneLine(d.Error), 60))
 	case d.Acted:
 		m.startAssistantBlock()
-		m.lines = append(m.lines, tuiFaintStyle.Render("  ◇ "+truncate(decisionText(d), max(m.width-6, 10))))
+		text := decisionText(d)
+		m.add(kindPlain, func(w int) string { return tuiFaintStyle.Render("  ◇ " + truncate(text, max(w-6, 10))) })
 		m.status = decisionText(d)
 	default:
 		m.status = "shadow · " + decisionText(d)

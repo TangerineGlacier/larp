@@ -102,7 +102,7 @@ func (r *Runtime) resolver() settings.Resolver {
 // Models returns every model of the registered providers: those with a key first, then by
 // provider and ID. The current model is marked.
 func (r *Runtime) Models() []ModelOption {
-	cur := r.agent.Provider().Info()
+	cur := r.Agent().Provider().Info()
 	var out []ModelOption
 	for _, m := range r.resolver().Models {
 		out = append(out, ModelOption{Info: m, Ready: r.hasKey(m.Provider), Current: m.Provider == cur.Provider && m.ID == cur.ID})
@@ -124,7 +124,7 @@ func (r *Runtime) Models() []ModelOption {
 
 // HasModel reports whether a real model is in use (false while the runtime waits for /model).
 func (r *Runtime) HasModel() bool {
-	_, none := r.agent.Provider().(unconfigured)
+	_, none := r.Agent().Provider().(unconfigured)
 	return !none
 }
 
@@ -144,7 +144,7 @@ func (r *Runtime) SwitchModel(ref string) (contract.ModelInfo, string, error) {
 	if err != nil {
 		return contract.ModelInfo{}, "", err
 	}
-	if err := r.agent.SetProvider(p); err != nil {
+	if err := r.Agent().SetProvider(p); err != nil {
 		return contract.ModelInfo{}, "", err
 	}
 	r.mu.Lock()
@@ -156,7 +156,7 @@ func (r *Runtime) SwitchModel(ref string) (contract.ModelInfo, string, error) {
 	if level == "" {
 		level = settings.DefaultThinkingLevel
 	}
-	if _, err := r.agent.SetThinking(level); err != nil {
+	if _, err := r.Agent().SetThinking(level); err != nil {
 		return contract.ModelInfo{}, "", err
 	}
 	info := p.Info()
