@@ -16,8 +16,8 @@ A tool that hands work to a child agent with its own context and returns only it
 - [x] Each child has its own session naming the parent's, hidden from `/resume` and `--continue`; the parent records a `larp.subagent` entry per child; the child's usage counts in the parent's totals (footer, `get_session_stats`)
 - [x] Children get the decision layer and cache breakpoints; an agent's `model` may be a tier
 - [x] Tests: unit (a fake runner), end to end with the real runner and the real permission layer, app wiring, a mutation check of the guarded behaviours
-- [ ] `larp-rpc` offers the tool (it does not build its agent through `app`; with TUI-012)
-- [ ] A view of a running child in the TUI (`/children`, or its transcript)
+- [ ] `larp-rpc` offers the tool (it does not build its agent through `app`; with TUI-012). Moved to TUI-012: not needed to merge
+- [ ] A view of a running child in the TUI (`/children`, or its transcript). Follow-up ticket: not needed to merge
 
 ## Details
 
@@ -31,7 +31,8 @@ A tool that hands work to a child agent with its own context and returns only it
 ## Definition of done
 
 - [x] Every acceptance criterion has a test that proves it, named in the PR
-- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows)
+- [ ] `make check` and `make test` (`go test -race`) green on CI (Linux, macOS, Windows). Windows has not been tried
+- [x] Tried by hand in the TUI (2026-11-24): a write by a user agent that has the `write` tool shows the dialog titled `Subagent <name>: …` (see `docs/subagents.md`)
 - [x] Every exported identifier has a Go doc comment; no goroutine leaks (goleak)
 - [x] Docs and `DECISIONS.md` updated if behaviour or a decision changed
-- [ ] Commit message starts with `CORE-127:`
+- [x] Commit message starts with `CORE-127:`

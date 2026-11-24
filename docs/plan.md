@@ -88,7 +88,7 @@ internal/
     log/             decision log, joined to outcomes
     route/ tools/ memory/ context/   one package per idea
   memory/            memory store (files + index)
-  subagent/          task tool: child loops, ownership, result handoff
+  subagent/          subagent tool (pi's shape): agent files, child runs, session links (D-100)
     team/            future (F1): task graph, coordinator, teams, worktrees, budgets
   auth/              API keys now; OAuth credential store and flows later (L1)
   telemetry/         small span/metric interface; no-op now, OpenTelemetry later (L2)
@@ -382,33 +382,38 @@ Pi's coding agent leaves subagents out on purpose ("Pi ships with powerful defau
 - **Routing:** each child can run on a cheaper model chosen by the router.
 - **Tools:** each child gets a narrow tool set (for example read-only).
 
-**Build:** a task tool that runs a child agent loop.
+**Status (2026-11-24): built, with changes from the first sketch (D-100, CORE-127).** The tool is pi's `subagent` example extension, not the `task` tool sketched here, so sessions and agent files move between pi and larp.
+
+**Build:** a `subagent` tool that runs a child agent loop.
 
 ```go
-// internal/subagent/task.go
-type TaskArgs struct {
-    Description string   `json:"description"` // what to do and what to return
-    Tools       []string `json:"tools,omitempty"` // subset of the parent's tools
-    ReadOnly    bool     `json:"read_only,omitempty"`
-}
-// Execute runs a child agent.Loop with its own context window and returns its final text.
+// core/subagent: pi's arguments. One of three shapes per call.
+//   {agent, task}              one child (the built-in read-only "scout" when no agent is named)
+//   {tasks: [{agent, task}]}   up to 8, four at a time
+//   {chain: [{agent, task}]}   in order; {previous} is the last report; stops at the first failure
+// A child runs a fresh agent loop under the parent's permission layer and returns its final text plus a usage line.
 ```
 
+An agent is a Markdown file (`name`, `description`, `tools`, `model`; the body is the prompt) in `$LARP_HOME/agents` or `.larp/agents`. Its `model` may be a tier (`tier:small`), which gives the cheaper-model-for-search case.
+
 **Design rules:**
-- The child is the same agent loop with a fresh context: system prompt, the task description, and nothing from the parent's transcript.
-- The child's session is its own JSONL file. The parent records a custom entry linking to it, so the TUI can open it and replays can find it.
-- Abort propagates through `context.Context`: cancelling the parent's tool call cancels the child.
-- Several task calls in one turn run in parallel with the same errgroup code as other tools.
-- Depth limit of 1 at first: children can't spawn children.
-- Children can't edit files at first (read-only tools). Lift this once worktree isolation exists, as oh-my-pi does.
-- Return the child's final answer plus a short usage line (tokens, cost, model) as the tool result. Truncate it like any other tool output.
+- The child is the same agent loop with a fresh context: its agent's prompt, the task, and nothing from the parent's transcript. (Kept.)
+- The child's session is its own JSONL file, named `subagent: …` with `parentSession` set, and hidden from `/resume` and `--continue`. The parent records a `larp.subagent` entry per child. (Kept; the TUI cannot open a child yet.)
+- Abort propagates through `context.Context`: cancelling the parent's tool call cancels the child. (Kept.)
+- Several calls run in parallel, but only read-only agents run side by side (four at a time); anything that can write runs alone. (Changed: the plan said "same errgroup as other tools".)
+- Depth limit of 1: a child never has the `subagent` tool. (Kept.)
+- **Children may write.** (Changed: the plan said read-only at first, to be lifted with worktrees.) A child that has write tools runs alone, so there is one writer at a time on the parent's working tree, and no worktree yet. This answers the open question on subagent writes for now.
+- **One approval system.** (Changed: the first branch had its own "supervisor" model answering ALLOW or DENY for a child's writes. It is gone.) A child runs under the parent's permission layer (`Layer.ForChild`): the same mode, rules, hard deny rules and classifier. Its questions reach the person through the parent's approver, titled `Subagent <name>: …`. It starts with the parent's "always allow" grants; its own stay its own.
+- Return the child's final answer plus a usage line (tool calls, tokens, cost, time) as the tool result, and count the child's cost in the parent's totals. (Kept.)
 
 **Decision hooks:**
-- In the task tool: a Score for task difficulty picks the child's model and thinking level (D1).
-- In `PrepareRequest`: a tool shortlist for the child (D3).
-- Later, a Bool "should this step be delegated?" that nudges the parent to use `task` for exploration-heavy steps (D2).
+- In the subagent tool: a Score for task difficulty picks the child's model and thinking level (D1). **Not built.** Today the agent file names the model or a tier, and the child's `route` hook applies (shadow by default).
+- In `PrepareRequest`: a tool shortlist for the child (D3). Children get `PrepareRequest` and the other decision hooks; the shortlist itself is not built.
+- Later, a Bool "should this step be delegated?" that nudges the parent to use `subagent` for exploration-heavy steps (D2). Not built.
 
-**Done when:** the parent delegates a codebase search to a read-only child on a cheaper model, and its context grows only by the child's answer.
+**Done when:** the parent delegates a codebase search to a read-only child on a cheaper model, and its context grows only by the child's answer. (Met by `scout` and `tier:small`; the real-model run is still to do.)
+
+**Still open:** `larp-rpc` does not offer the tool (it needs TUI-012); no TUI view of a running child (`/children` or its transcript); worktree isolation for writing children; the three decision hooks above; Windows is untested.
 
 **You learn:** context isolation, and how cost and quality trade off across model tiers.
 
@@ -538,5 +543,5 @@ M6 can move earlier if you want an eval driver before D1. M7 can start as soon a
 - Which decision models for the first bake-off. Shortlist in `decision-native-harness.md`.
 - Bifrost: pinned version, binary size and build time (answered by M0).
 - Subscription logins: check each provider's terms for third-party harness use before building L1.
-- Subagent writes: when children may edit files, do they get git worktrees, or a lock on the parent's working tree?
+- Subagent writes: when children may edit files, do they get git worktrees, or a lock on the parent's working tree? **Answered for now (D-100): a lock.** A child that can write runs alone, on the parent's tree. Worktrees stay open for parallel writers (F1).
 - Bubble Tea version: v2 (`charm.land/bubbletea/v2`), pinned at M7.

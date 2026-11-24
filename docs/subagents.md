@@ -5,7 +5,7 @@ large codebase, chasing a bug or searching many files happens in the child's con
 report. It follows pi's example extension (`packages/coding-agent/examples/extensions/subagent`): the tool name, its
 arguments and its agent files are pi's, so a session or an agent file moves between pi and larp (D-100).
 
-It is on in `larp` (print mode and the TUI). `larp-rpc` does not offer it yet.
+It is on in `larp` (print mode and the TUI). `larp-rpc` does not offer it yet (it needs TUI-012). Not built yet: a TUI view of a running child, git worktrees for children that write (they run alone instead), and decision hooks that choose the child's model or tools (the agent file or tier does).
 
 ## Calling it
 
@@ -77,3 +77,26 @@ model polls `bg_output` for what a job printed. Jobs belong to one agent and are
 starts with none. `bg_start` is analysed and judged **exactly as `bash` is**: the hard deny rules, allow rules (a rule
 for `bash(npm run dev)` covers it) and the mode apply, and a question says "Run a shell command in the background?".
 The other three only read or stop the agent's own jobs and are never asked about.
+
+## Trying the approval dialog by hand
+
+The tests prove that a child's question reaches the approver with the title `Subagent <name>:`; this checks the TUI draws it.
+
+1. Make an agent that may write. In `$LARP_HOME/agents/writer.md` (default `~/.larp/agents`):
+
+   ```markdown
+   ---
+   name: writer
+   description: Writes one small file when asked
+   tools: read, write
+   ---
+   You create the file the task names with exactly the content the task gives, then report the path.
+   ```
+
+2. In an empty scratch directory, start `larp` (the TUI) in the default `ask` mode (`/permissions ask` if unsure) on a model
+   with a key.
+3. Ask: `Use the subagent tool with agent "writer" to create hello.txt containing "hi".`
+4. Expected: the approval dialog opens with the title `Subagent writer: …` and the `write` call's content. Answer **n**
+   first: the child reports that the write was refused and `hello.txt` does not exist. Ask again and answer **y**: the file
+   exists. Answer **a** on a third run and check that the grant does not carry to the parent: the parent's own `write` still asks.
+5. Also check that the parent's own write (no subagent) shows the plain title, and that `scout` (read-only) never asks.

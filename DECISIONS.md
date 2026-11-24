@@ -1493,3 +1493,8 @@ PLAN S1 asks for read-only children first, a session file per child linked from 
   `get_session_stats` for sessions that have it.
 - No view of a running child in the TUI beyond the progress lines in the tool's output and the dialog title.
 - Children share the parent's model object, so they follow its `/model` choice at their start, not a later one.
+- **PLAN S1 changed to match.** It said a `task` tool with `{description, tools, read_only}`, read-only children at first, and
+  the same errgroup as other tools. Now: pi's `subagent` tool, children that may write but run alone (a lock on the parent's
+  tree, not a worktree; this answers the plan's open question for now), one approval system, and the three decision hooks
+  (difficulty score, tool shortlist, "should this be delegated") not built. Still open: `larp-rpc` (TUI-012), a TUI view of
+  a running child, worktrees for parallel writers (F1), Windows.
