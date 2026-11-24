@@ -13,9 +13,12 @@ import (
 // buildRequest turns a larp request into a Bifrost chat request for model on provider.
 func buildRequest(provider schemas.ModelProvider, info contract.ModelInfo, req *contract.Request) (*schemas.BifrostChatRequest, error) {
 	params := &schemas.ChatParameters{}
-	if req.MaxOutputTokens > 0 {
-		params.MaxCompletionTokens = schemas.Ptr(req.MaxOutputTokens)
-	} else if info.MaxOutputTokens > 0 {
+	// The model's limit, or a lower cap the request asks for (a cap above the limit would be
+	// rejected, and a routed request may go to a model with a lower limit than the session's).
+	switch maxOut := req.MaxOutputTokens; {
+	case maxOut > 0 && (info.MaxOutputTokens <= 0 || maxOut < info.MaxOutputTokens):
+		params.MaxCompletionTokens = schemas.Ptr(maxOut)
+	case info.MaxOutputTokens > 0:
 		params.MaxCompletionTokens = schemas.Ptr(info.MaxOutputTokens)
 	}
 	if effort := reasoningEffort(req.Thinking); effort != "" {

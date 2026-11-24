@@ -28,6 +28,9 @@ func allEventSamples() []Event {
 		&ToolExecutionEnd{EventMeta: meta, ToolCallID: "c1", ToolName: "ls", Result: ToolResult{Content: Blocks{&TextBlock{Text: "a"}}, Details: json.RawMessage(`{"n":1}`)}, DurationMs: 3},
 		&UsageReport{EventMeta: meta, Turn: 1, Usage: u, Cumulative: u, Purpose: "compaction"},
 		&TurnEnd{EventMeta: meta, Turn: 1, Message: am, ToolResults: []*ToolResultMessage{tr}},
+		&DecisionMade{EventMeta: meta, ID: "d-1a2b", Hook: "route", Action: "route:frontier", Acted: true, Reason: "test failure ignored", Probability: 0.82},
+		&ApprovalRequested{EventMeta: meta, ToolCallID: "c1", ToolName: "bash", Args: json.RawMessage(`{"command":"rm -rf build"}`), Title: "Run a shell command?", Message: "deletes a directory", Tier: "high", Options: []ApprovalChoice{AllowOnce, AllowAlways, Deny}, Rule: "Bash(rm -rf build)", TimeoutMs: 60000},
+		&ApprovalResolved{EventMeta: meta, ToolCallID: "c1", ToolName: "bash", Choice: AllowAlways, By: ByUser, Rule: "Bash(rm -rf build)"},
 		&ProviderRetry{EventMeta: meta, Attempt: 1, DelayMs: 500, Error: ProviderError{Message: "x", Code: ErrOverloaded, Retryable: true}},
 		&QueueUpdate{EventMeta: meta, Steering: 2, FollowUp: 1},
 		&CompactionStart{EventMeta: meta, Reason: "threshold", TokensBefore: 180000},
@@ -78,7 +81,7 @@ func TestEventTypeConstantsAllHaveFactories(t *testing.T) {
 	for _, typ := range []EventType{
 		EventAgentStart, EventTurnStart, EventMessageStart, EventTextDelta, EventThinkingDelta,
 		EventToolCallStart, EventToolCallArgsDelta, EventToolCallEnd, EventMessageEnd, EventToolExecutionStart,
-		EventToolExecutionUpdate, EventToolExecutionEnd, EventUsage, EventTurnEnd, EventProviderRetry,
+		EventDecision, EventApprovalRequest, EventApprovalResolved, EventToolExecutionUpdate, EventToolExecutionEnd, EventUsage, EventTurnEnd, EventProviderRetry,
 		EventQueueUpdate, EventCompactionStart, EventCompactionEnd, EventError, EventAgentEnd,
 	} {
 		if _, ok := eventFactories[typ]; !ok {

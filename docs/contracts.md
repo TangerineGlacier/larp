@@ -20,7 +20,7 @@ field-level details. Changes follow the policy in [`SPRINT_PLAN.md` §4](SPRINT_
 | `Extension`, hooks | `extension.go` | extension authors (e.g. caching) | core |
 | `Session`, `SessionStore`, entries | `session.go` | core (`session` package) | core, TUI/web UI via RPC |
 | `Compactor` | `compaction.go` | core (defaults), anyone | core |
-| `TaskOptions`, `TaskResult` | `headless.go` | core (`headless.RunTask`) | benchmarking |
+| `TaskOptions`, `TaskResult`, `TaskRunner` | `headless.go` | core (`headless.RunTask`) | benchmarking, the subagent tool |
 | RPC lines, `AgentState` | `rpc.go` (+ [rpc.md](rpc.md)) | core (`rpc` package) | web UI |
 
 ## Messages
@@ -262,6 +262,7 @@ In `Setup` an extension can:
 - subscribe to events (`OnEvent`)
 - register `BeforeToolCall` (block, or modify arguments), `AfterToolCall` (override the result) and
   `TransformContext` (rewrite the provider request) hooks
+- write custom session entries (`AppendEntry`) and report decisions (`EmitDecision`, the `decision` event)
 - register the decision layer's hooks: `PrepareRequest`, `FinishTurn`, `BeforeCompact`, `SessionEnd` (see
   [extensions.md](extensions.md))
 - contribute system-prompt sections (`SystemPrompt`; names should start with `ext:`)
@@ -393,6 +394,70 @@ the model instead and falls back to the digest; a compactor reports such a fallb
 model usage in `CompactionResult.Usage` (emitted as `usage` with `purpose: "compaction"`). The decision-model compactor
 (D0/D2) is a `Compactor` that returns richer plans; it comes after this contract.
 
+## Approvals
+
+A `BeforeToolCall` hook can ask the user instead of deciding alone: it returns `BeforeDecision{Ask: &ApprovalRequest{Title,
+Message, Tier, Options, Rule, Resolved}}` (CORE-098). The host answers through an `Approver`:
+
+```go
+type Approver interface {
+    Approve(ctx context.Context, req ApprovalRequest) (ApprovalResponse, error)
+}
+```
+
+`agent.Options.Approver` sets it, and `Agent.SetApprover` sets or replaces it on a running agent (the interactive UI is built
+after the agent). `ApproverFunc` adapts a function.
+
+- **Choices.** `ApprovalChoice` is `allow_once`, `allow_always` (offered only when the request has a `Rule`; the response's
+  `Rule` is what to remember) or `deny` (with an optional `Message` for the model). `ApprovalRequest.Offers()` lists what a
+  UI should show.
+- **No approver.** A headless run has none, so the ask becomes a block whose reason tells the model that the action needs
+  the user's approval. `approval_resolved` has `by: "no_ui"`.
+- **Order.** Asks are put to the approver one at a time, in the order of the tool calls. Calls that did not ask keep
+  running, and a later call that conflicts with a waiting one (an exclusive call, or one with the same keys) waits for it.
+- **Ending.** The approver must return when `ctx` is done. The engine cancels `ctx` when the run is aborted (the call is
+  answered as aborted, `by: "abort"`) and when `Options.ApprovalTimeout` passes (a denial, `by: "timeout"`). An error, or a
+  response with an invalid choice, is a denial (`by: "error"`).
+- **Events.** `approval_request` and `approval_resolved` (see [events.md](events.md)); `ApprovalBy` names who resolved.
+- **Outcome.** `ApprovalRequest.Resolved` is called once with the answer, so the hook can store a rule or log the outcome.
+
+## Classifiers (decision layer)
+
+```go
+type Classifier interface {
+    Classify(ctx context.Context, req *contract.ClassifyRequest) (*contract.ClassifyResult, error)
+}
+```
+
+The decision layer (PLAN D0) asks closed questions about a state and gets probabilities back, with no generated
+text. The types are pi's classifier types (`pi/packages/ai/src/types.ts` at `ab74d4624`) with the same JSON, so a
+decision record reads the same in both.
+
+A `ClassifyRequest` (pi's `ClassifierContext`) has a `State` (a JSON object), optional `Images`, and `Questions`, a map
+from question ID to a `Question`. There are three kinds:
+
+| Question | `criteria` | Answer |
+|---|---|---|
+| `ChoiceQuestion` (`choice`) | option name to description | `ChoiceAnswer`: `choice`, `probabilities` per option, `confidence` |
+| `ScoreQuestion` (`score`) | the levels, lowest first | `ScoreAnswer`: `score` (a position on the levels from 0, may be fractional), `confidence` |
+| `BoolQuestion` (`bool`) | `BoolCriteria` (`true` and `false` descriptions) | `BoolAnswer`: `probability` of true |
+
+`Question` and `Answer` are closed unions discriminated by `type` (`QuestionType`); `Questions` and `Answers` decode
+themselves, and `UnmarshalQuestion` and `UnmarshalAnswer` decode one. `contract.Confidence(a)` gives one number in
+[0, 1] for any answer, for comparing with a policy's confidence floor: the stated confidence for choice and score, and
+`max(p, 1-p)` for bool.
+
+A backend checks its request with `ClassifyRequest.Validate` and its answers with `ClassifyRequest.CheckAnswers` (every
+question answered, with the right type and values in range). On success it returns a `ClassifyResult` (pi's
+`ClassifierResult`: `api`, `provider`, `model`, `answers`, `usage`, `stopReason`, `timestamp`) whose answers pass that
+check; every failure, including a cancelled `ctx`, is an error and a nil result. `ClassifierStopReason` keeps pi's
+`error` and `aborted` only so stored records decode.
+
+Larp's extras, all optional: `durationMs`; `uncalibrated`, set when the probabilities are a model's own stated numbers
+rather than measured ones (the chat-model fallback), so policy can apply a stricter floor; and `sources`, which names
+the `AnswerSource` (tier, API, provider, model, `uncalibrated`) for each question of a tiered classification.
+`ClassifyResult.Calibrated(question)` combines the two.
+
 ## Headless API (benchmarking)
 
 ```go
@@ -448,9 +513,12 @@ these docs).
 | `ExecSpec`, `ExecOptions`, `ExecResult` | execenv.go | Running processes |
 | `Extension`, `ExtensionAPI` | extension.go | Compiled-in extensions |
 | `BeforeToolCallHook`, `BeforeDecision` | extension.go | Block or modify a tool call |
+| `ApprovalRequest`, `ApprovalResponse`, `ApprovalChoice`, `ApprovalBy` | approval.go | Ask the user before a tool call; the answer and who gave it |
+| `DecisionMade` | event.go | The `decision` event: what a decision hook decided, acted or shadow |
+| `Approver`, `ApproverFunc` | approval.go | The host interface that answers an ask |
 | `AfterToolCallHook`, `ResultOverride` | extension.go | Override a tool result |
 | `TransformContextHook`, `TurnInfo` | extension.go | Rewrite a provider request |
-| `PrepareRequestHook`, `RequestState` | extension.go | Change the model, thinking level, tools and messages of the next request |
+| `PrepareRequestHook`, `RequestState`, `ContextEdit` | extension.go | Change the model, thinking level, tools and messages of the next request, or edit earlier tool results for good (`ContextEdits`, written as `context_edit` entries) |
 | `FinishTurnHook`, `TurnOutcome`, `TurnDecision` | extension.go | Continue, end or switch model after a turn |
 | `BeforeCompactHook`, `CompactionPrep` | extension.go | Adjust or cancel a compaction |
 | `SessionEndHook`, `SessionEndInfo` | extension.go | Run when an agent closes |
@@ -465,6 +533,10 @@ these docs).
 | `MessageEntry`, `ModelChangeEntry`, `ThinkingLevelChangeEntry`, `UsageEntry`, `CompactionEntry`, `BranchSummaryEntry`, `CustomEntry`, `CustomMessageEntry`, `ContextEditEntry`, `LabelEntry`, `SessionInfoEntry`, `BranchEntry`, `UnknownEntry` | session.go | Entry variants |
 | `ContextEditReplacement` | session.go | The content a `context_edit` puts in an entry's place |
 | `ModelRef`, `CreateOptions`, `ListFilter` | session.go | Session helpers |
-| `TaskOptions`, `TaskResult` | headless.go | `headless.RunTask` input and output |
+| `Classifier`, `ClassifyRequest`, `ClassifyResult`, `ClassifierStopReason` | classifier.go | The decision-layer classifier interface, its input and output (pi's classifier types) |
+| `Question`, `Questions`, `QuestionType`, `ChoiceQuestion`, `ScoreQuestion`, `BoolQuestion`, `BoolCriteria` | classifier.go | Classifier question union, self-decoding map, discriminator and variants |
+| `Answer`, `Answers`, `ChoiceAnswer`, `ScoreAnswer`, `BoolAnswer` | classifier.go | Classifier answer union, self-decoding map and variants |
+| `AnswerSource` | classifier.go | Which backend of a tiered classifier answered a question |
+| `TaskOptions`, `TaskResult`, `TaskRunner` | headless.go | `headless.RunTask` input and output; `TaskRunner` is its function type, which the subagent tool takes |
 | `RPCCommand`, `RPCReady`, `RPCResponse`, `RPCEventLine`, `RPCOutLine` | rpc.go | RPC protocol lines (pi's command and response shape; events are written bare) |
 | `AgentState` | rpc.go | Agent snapshot (`get_state`) |

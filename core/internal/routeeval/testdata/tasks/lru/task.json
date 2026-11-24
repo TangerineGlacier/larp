@@ -1,0 +1,12 @@
+{
+  "prompt": "The LRU cache in lru.go evicts the wrong entry: it should evict the least recently used one, where both Get and Put count as a use. Fix it so `go test ./...` passes.",
+  "check": [
+    "go",
+    "test",
+    "./..."
+  ],
+  "protect": [
+    "lru_test.go"
+  ],
+  "difficulty": "hard"
+}

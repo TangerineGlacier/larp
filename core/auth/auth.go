@@ -1,4 +1,4 @@
-// Package auth stores provider credentials in $LARP_HOME/auth.json (PLAN L1, D-072), in pi's
+// Package auth stores provider credentials in $LARP_HOME/auth.json (PLAN L1, D-086), in pi's
 // auth.json shape: one object per provider name, {"type": "api_key", "key": "…"}. Only API keys
 // are written today; entries of other types (pi's "oauth") are kept verbatim when the file is
 // rewritten, so a later OAuth flow can share the file.

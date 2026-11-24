@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/decide/decisionlog"
 )
 
 // TestPiOpensLarpSessions writes sessions with larp, opens them with pi's own SessionManager
@@ -147,6 +148,29 @@ func TestPiOpensLarpSessions(t *testing.T) {
 			SystemMessage: &contract.SystemMessage{Timestamp: 1, Sections: []contract.Section{{Name: "base", Text: "B"}}},
 		})
 		mustAppend(t, s, &contract.MessageEntry{Message: &contract.UserMessage{ID: "u3", Timestamp: 4, Content: contract.Blocks{&contract.TextBlock{Text: "after"}}}})
+		compare(t, s, false)
+	})
+
+	t.Run("decision records (larp.decision custom entries)", func(t *testing.T) {
+		s := create()
+		mustAppend(t, s, &contract.MessageEntry{Message: &contract.UserMessage{ID: "u1", Timestamp: 1, Content: contract.Blocks{&contract.TextBlock{Text: "clean the build"}}}})
+		log := decisionlog.New(s)
+		id, err := log.Record(bg, &decisionlog.Record{
+			Hook: "permission", Acted: false, Action: "ask", Reason: "destructive; p=0.93", LatencyMs: 80,
+			Subject: decisionlog.Subject{Turn: 1, ToolCallID: "c1"},
+			Classification: &contract.ClassifyResult{
+				API: "typesafe-system-one", Provider: "typesafe", Model: "jev-latest", StopReason: contract.ClassifierStop,
+				Answers: contract.Answers{"tier": &contract.ChoiceAnswer{Choice: "destructive", Probabilities: map[string]float64{"destructive": 0.93, "exec": 0.07}, Confidence: 0.93}},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := log.Outcome(bg, decisionlog.Outcome{DecisionID: id, Kind: decisionlog.OutcomeUserDenied}); err != nil {
+			t.Fatal(err)
+		}
+		mustAppend(t, s, &contract.MessageEntry{Message: &contract.AssistantMessage{ID: "a1", Timestamp: 2, Provider: "p", Model: "m", StopReason: contract.StopEndTurn, Content: contract.Blocks{&contract.TextBlock{Text: "skipped"}}}})
+		// pi counts the decision entries as entries and leaves the conversation alone.
 		compare(t, s, false)
 	})
 

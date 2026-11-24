@@ -246,13 +246,16 @@ func TestManualCompact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.Compact(context.Background()); !errors.Is(err, ErrBusy) {
-		// The run may already have finished; only a concurrent call must fail.
-		if a.Running() == r {
-			t.Errorf("concurrent Compact: %v", err)
-		}
+	r2, err := a.Compact(context.Background())
+	if !errors.Is(err, ErrBusy) && err != nil {
+		t.Fatalf("second Compact: %v", err)
 	}
 	events, res := wait(t, r)
+	if r2 != nil {
+		// The first run had already finished, so a second compaction ran too: wait for it, and
+		// check the first one's entry below, not the second's.
+		wait(t, r2)
+	}
 	if res.Reason != contract.EndCompleted || res.Turns != 0 || !res.Compacted || m.Calls() != 2 {
 		t.Fatalf("result %+v calls %d", res, m.Calls())
 	}
@@ -264,7 +267,7 @@ func TestManualCompact(t *testing.T) {
 	}
 	var entry *contract.CompactionEntry
 	for _, e := range s.Entries() {
-		if c, ok := e.(*contract.CompactionEntry); ok {
+		if c, ok := e.(*contract.CompactionEntry); ok && entry == nil {
 			entry = c
 		}
 	}

@@ -1,0 +1,13 @@
+{
+  "prompts": [
+    "Run the tests of this HTTP router: one fails. Find the cause and fix it.",
+    "Add catch-all segments: a pattern's last segment may be `*name`, which matches the rest of the path, one or more segments, and makes it available as Param(r, \"name\") joined with \"/\" (for `/files/*path` and `/files/a/b.txt`, path is `a/b.txt`). A route with fixed or :param segments wins over a catch-all when both match.",
+    "When a path matches one or more routes but none for the request's method, respond 405 Method Not Allowed instead of 404, with an `Allow` header listing the methods that would match, sorted and joined with \", \".",
+    "Add middleware: `func (r *Router) Use(mw ...func(http.Handler) http.Handler)`. Middleware wraps the handlers of matched routes (not the 404 and 405 responses), and runs in the order it was added: the first added is the outermost. Middleware added after a route was registered applies to it too.",
+    "Add `func (r *Router) Routes() []string`: every route as \"METHOD /pattern\", sorted by pattern and then by method. Also make Handle panic when the same method and pattern are registered twice."
+  ],
+  "check": ["go", "test", "-timeout", "60s", "./..."],
+  "protect": ["router_test.go"],
+  "hidden": ["accept_test.go"],
+  "difficulty": "hard"
+}

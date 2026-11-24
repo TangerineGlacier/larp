@@ -31,6 +31,15 @@ func (*ToolCallEnd) Type() EventType { return EventToolCallEnd }
 func (*MessageEnd) Type() EventType { return EventMessageEnd }
 
 // Type implements Event.
+func (*DecisionMade) Type() EventType { return EventDecision }
+
+// Type implements Event.
+func (*ApprovalRequested) Type() EventType { return EventApprovalRequest }
+
+// Type implements Event.
+func (*ApprovalResolved) Type() EventType { return EventApprovalResolved }
+
+// Type implements Event.
 func (*ToolExecutionStart) Type() EventType { return EventToolExecutionStart }
 
 // Type implements Event.
@@ -77,6 +86,9 @@ func (*ToolExecutionUpdate) isEvent() {}
 func (*ToolExecutionEnd) isEvent()    {}
 func (*UsageReport) isEvent()         {}
 func (*TurnEnd) isEvent()             {}
+func (*DecisionMade) isEvent()        {}
+func (*ApprovalRequested) isEvent()   {}
+func (*ApprovalResolved) isEvent()    {}
 func (*ProviderRetry) isEvent()       {}
 func (*QueueUpdate) isEvent()         {}
 func (*CompactionStart) isEvent()     {}
@@ -136,6 +148,24 @@ func (e ToolCallEnd) MarshalJSON() ([]byte, error) {
 func (e MessageEnd) MarshalJSON() ([]byte, error) {
 	type plain MessageEnd
 	return marshalTagged("type", string(EventMessageEnd), plain(e))
+}
+
+// MarshalJSON encodes the event with its "type" discriminator first.
+func (e DecisionMade) MarshalJSON() ([]byte, error) {
+	type plain DecisionMade
+	return marshalTagged("type", string(EventDecision), plain(e))
+}
+
+// MarshalJSON encodes the event with its "type" discriminator first.
+func (e ApprovalRequested) MarshalJSON() ([]byte, error) {
+	type plain ApprovalRequested
+	return marshalTagged("type", string(EventApprovalRequest), plain(e))
+}
+
+// MarshalJSON encodes the event with its "type" discriminator first.
+func (e ApprovalResolved) MarshalJSON() ([]byte, error) {
+	type plain ApprovalResolved
+	return marshalTagged("type", string(EventApprovalResolved), plain(e))
 }
 
 // MarshalJSON encodes the event with its "type" discriminator first.
@@ -219,6 +249,9 @@ var eventFactories = map[EventType]func() Event{
 	EventToolExecutionEnd:    func() Event { return &ToolExecutionEnd{} },
 	EventUsage:               func() Event { return &UsageReport{} },
 	EventTurnEnd:             func() Event { return &TurnEnd{} },
+	EventDecision:            func() Event { return &DecisionMade{} },
+	EventApprovalRequest:     func() Event { return &ApprovalRequested{} },
+	EventApprovalResolved:    func() Event { return &ApprovalResolved{} },
 	EventProviderRetry:       func() Event { return &ProviderRetry{} },
 	EventQueueUpdate:         func() Event { return &QueueUpdate{} },
 	EventCompactionStart:     func() Event { return &CompactionStart{} },

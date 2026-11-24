@@ -8,7 +8,7 @@ Reshape `contract/message.go` to pi's types (`packages/ai/src/types.ts`, `pi` at
 
 ## Acceptance criteria
 
-- [ ] Roles `user`, `assistant`, `toolResult`, `system` (system shape lands in CORE-060)
+- [x] Roles `user`, `assistant`, `toolResult`, `system` (system shape lands in CORE-060)
 - [x] Blocks: `text{text, textSignature?}`, `thinking{thinking, thinkingSignature?, redacted?}`, `image{data, mimeType}`, `toolCall{id, name, arguments, argumentsError?, thoughtSignature?, namespace?}`
 - [x] User `content` decodes from a string or a block list; encoding follows pi
 - [x] `StopReason` is pi's set (`stop`, `length`, `toolUse`, `error`, `aborted`, plus `pending`/`deferred` decoded)

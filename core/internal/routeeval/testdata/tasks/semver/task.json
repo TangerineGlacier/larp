@@ -1,0 +1,12 @@
+{
+  "prompt": "Compare in semver.go orders versions wrongly. Make it follow Semantic Versioning 2.0.0 precedence (numeric fields compared as numbers; a pre-release is lower than the release; pre-release identifiers compared field by field, numeric ones as numbers and lower than alphanumeric ones; build metadata ignored) so `go test ./...` passes.",
+  "check": [
+    "go",
+    "test",
+    "./..."
+  ],
+  "protect": [
+    "semver_test.go"
+  ],
+  "difficulty": "hard"
+}

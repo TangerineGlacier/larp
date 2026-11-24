@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TangerineGlacier/larp/core/cache"
+	"github.com/TangerineGlacier/larp/core/catalog"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/extension"
 	"github.com/TangerineGlacier/larp/core/tool"
@@ -21,6 +23,8 @@ type runState struct {
 	run   *Run
 	turns int
 	usage contract.Usage
+	// waste totals the run's cache misses.
+	waste contract.CacheWaste
 	final *contract.AssistantMessage
 	err   error
 	// compacted is set when this run compacted the context; overflowed while a
@@ -53,7 +57,7 @@ func (a *Agent) runLoop(ctx context.Context, r *Run, input []*contract.UserMessa
 		a.mu.Unlock()
 		a.flushBash(r) // user bash commands run during the run join the conversation after it
 		r.emits.Wait() // in-flight QueueUpdate emits land before agent_end
-		a.emit(r, &contract.AgentEnd{Reason: reason, Turns: st.turns, Usage: st.usage, FinalMessage: st.final})
+		a.emit(r, &contract.AgentEnd{Reason: reason, Turns: st.turns, Usage: st.usage, Cache: st.usage.CacheStats(), CacheWaste: wasteOf(st.waste), FinalMessage: st.final})
 		a.mu.Lock()
 		a.run = nil
 		a.mu.Unlock()
@@ -208,7 +212,10 @@ func (a *Agent) turn(ctx context.Context, st *runState, provider contract.Provid
 		a.mu.Lock()
 		a.usage = a.usage.Add(*msg.Usage)
 		a.mu.Unlock()
-		a.emit(r, &contract.UsageReport{Turn: st.turns, Usage: *msg.Usage, Cumulative: st.usage.Add(contract.Usage{})})
+		cum := st.usage.Add(contract.Usage{})
+		miss := a.cacheDet.Observe(msg, cache.ReadPrice(a.modelInfo))
+		st.waste.Add(miss)
+		a.emit(r, &contract.UsageReport{Turn: st.turns, Usage: *msg.Usage, Cumulative: cum, Cache: msg.Usage.CacheStats(), CumulativeCache: cum.CacheStats(), CacheMiss: miss})
 	}
 	if res.lateNotice != "" {
 		a.emit(r, &contract.ErrorEvent{Message: res.lateNotice, Source: contract.SourceProvider, Code: "late_close"})
@@ -686,6 +693,11 @@ func (a *Agent) prepareRequest(ctx context.Context, r *Run, turn int, provider c
 		view = out.Messages
 	}
 
+	// Edits the hooks asked to keep: written to the session and applied here and to the conversation.
+	if len(out.ContextEdits) > 0 {
+		view = a.applyContextEdits(r, out.ContextEdits, view, fail)
+	}
+
 	// The tools: a different set is declared with a patch, which also goes into this request.
 	if !slices.Equal(out.ActiveTools, names) {
 		if specs, err := a.toolSet(out.ActiveTools); err != nil {
@@ -749,4 +761,21 @@ func (a *Agent) declareTools(r *Run, msgs contract.Messages, specs []contract.To
 	a.messages = append(a.messages, sm)
 	a.mu.Unlock()
 	return sm
+}
+
+// wasteOf returns w, or nil when there were no misses.
+func wasteOf(w contract.CacheWaste) *contract.CacheWaste {
+	if w.MissCount == 0 {
+		return nil
+	}
+	return &w
+}
+
+// modelInfo finds a model's information for pricing a cache miss: the agent's current model's,
+// else the catalog's (a request the route hook sent to another model).
+func (a *Agent) modelInfo(provider, id string) (contract.ModelInfo, bool) {
+	if info := a.Provider().Info(); info.Provider == provider && info.ID == id {
+		return info, true
+	}
+	return catalog.Lookup(provider, id)
 }

@@ -187,8 +187,14 @@ func TestBashMillionLines(t *testing.T) {
 	peak := larptest.PeakHeap(func() { res = te.call(Bash(), bashArgs(countTo(1000000), "")) })
 	d := time.Since(start)
 	t.Logf("1M lines: %s, peak heap %d MB", d, peak>>20)
-	if d > 5*time.Second {
-		t.Errorf("took %s", d)
+	// The 5 s budget (docs/perf.md) is for a normal build; the race detector slows the copy loop
+	// several times over, so under it the check only catches a hang.
+	budget := 5 * time.Second
+	if raceEnabled {
+		budget = 30 * time.Second
+	}
+	if d > budget {
+		t.Errorf("took %s (budget %s)", d, budget)
 	}
 	if peak > 200<<20 { // CORE-049 budget; docs/perf.md
 		t.Errorf("peak heap %d MB (budget 200 MB)", peak>>20)

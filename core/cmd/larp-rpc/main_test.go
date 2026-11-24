@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -181,5 +182,116 @@ func TestModelResolution(t *testing.T) {
 	}
 	if _, err := runCmd(t, "", "--memory", "--cwd", t.TempDir()); err != nil {
 		t.Errorf("a key picks pi's default model: %v", err)
+	}
+}
+
+func TestPermissionModeFlagAndCommand(t *testing.T) {
+	home := t.TempDir()
+	// The settings can lift the refusal of writes outside the working directory, and name a mode.
+	if err := os.WriteFile(filepath.Join(home, "settings.json"), []byte(`{"permissions":{"mode":"off","allowWritesOutsideCWD":true}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdin := `{"id":"1","type":"set_permission_mode","permissionMode":"ask"}` + "\n" +
+		`{"id":"2","type":"set_permission_mode","permissionMode":"yolo"}` + "\n"
+	out, err := runCmd(t, stdin, "--mock", "../../examples/scripts/hello.json", "--cwd", t.TempDir(), "--home", home, "--memory")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 3 || !strings.Contains(lines[0], `"set_permission_mode"`) {
+		t.Fatalf("output:\n%s", out)
+	}
+	if !strings.Contains(lines[1], `"success":true`) || !strings.Contains(lines[1], `"mode":"ask"`) {
+		t.Errorf("set to ask: %s", lines[1])
+	}
+	if !strings.Contains(lines[2], `"success":false`) || !strings.Contains(lines[2], "invalid_params") {
+		t.Errorf("a bad mode: %s", lines[2])
+	}
+
+	// The flag wins over the settings; a bad one stops the server.
+	out, err = runCmd(t, `{"id":"1","type":"set_permission_mode","permissionMode":"auto"}`+"\n",
+		"--mock", "../../examples/scripts/hello.json", "--cwd", t.TempDir(), "--home", home, "--memory", "--permission-mode", "ask")
+	if err != nil || !strings.Contains(out, `"mode":"auto"`) {
+		t.Errorf("%v\n%s", err, out)
+	}
+	if _, err := runCmd(t, "", "--mock", "../../examples/scripts/hello.json", "--cwd", t.TempDir(), "--home", home, "--memory", "--permission-mode", "yolo"); err == nil || !strings.Contains(err.Error(), "ask, auto or off") {
+		t.Errorf("bad flag: %v", err)
+	}
+}
+
+// TestRelativeHomeProtectsCredentials: with a relative --home, reading its auth.json still asks
+// (D-089), although a read inside the working directory would just run. A client that never answers gets the call denied.
+func TestRelativeHomeProtectsCredentials(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.MkdirAll("h", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join("h", "auth.json"), []byte(`{"anthropic":{"type":"api_key","key":"sk-secret-7"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(t.TempDir(), "read.json")
+	read := `{"turns":[{"toolCalls":[{"name":"read","args":{"path":` + strconvQuote(filepath.Join(dir, "h", "auth.json")) + `}}]},{"text":"done"}]}`
+	if err := os.WriteFile(script, []byte(read), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	var errOut bytes.Buffer
+	cmd := newRootCmd(inR, outW, &errOut)
+	cmd.SetArgs([]string{"--mock", script, "--cwd", dir, "--home", "h", "--memory", "--permission-mode", "ask", "--approval-timeout", "50ms"})
+	cmd.SetOut(&errOut)
+	cmd.SetErr(&errOut)
+	done := make(chan error, 1)
+	go func() {
+		done <- cmd.ExecuteContext(context.Background())
+		_ = outW.Close()
+	}()
+	go func() { _, _ = io.WriteString(inW, `{"id":"1","type":"prompt","message":"read it"}`+"\n") }()
+	var out strings.Builder
+	sc := bufio.NewScanner(outR)
+	sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
+	for sc.Scan() {
+		out.WriteString(sc.Text() + "\n")
+		if strings.Contains(sc.Text(), `"type":"agent_end"`) {
+			break
+		}
+	}
+	_ = inW.Close()
+	go func() {
+		for sc.Scan() { // drain until the server exits
+		}
+	}()
+	if err := <-done; err != nil {
+		t.Fatalf("%v\n%s", err, errOut.String())
+	}
+	if !strings.Contains(out.String(), `"type":"extension_ui_request"`) {
+		t.Errorf("reading auth.json under a relative home did not ask:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), "sk-secret-7") {
+		t.Errorf("the stored key reached the model:\n%s", out.String())
+	}
+}
+
+func strconvQuote(s string) string { return strconv.Quote(s) }
+
+// TestModelTiersAreResolved: larp-rpc resolves settings.json's models.tiers like larp does; a
+// tier that does not resolve stops the server with the resolver's message (CORE-105).
+func TestModelTiersAreResolved(t *testing.T) {
+	home := t.TempDir()
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(home, "settings.json"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`{"models":{"tiers":{"mid":"anthropic/claude-sonnet-5-5:high"}}}`)
+	if _, err := runCmd(t, "", "--mock", "../../examples/scripts/hello.json", "--cwd", t.TempDir(), "--home", home, "--memory"); err != nil {
+		t.Fatal(err)
+	}
+	write(`{"models":{"tiers":{"mid":"anthropic/claude-sonet-5-5"}}}`)
+	if _, err := runCmd(t, "", "--mock", "../../examples/scripts/hello.json", "--cwd", t.TempDir(), "--home", home, "--memory"); err == nil ||
+		!strings.Contains(err.Error(), "models.tiers.mid") {
+		t.Errorf("bad tier: %v", err)
 	}
 }

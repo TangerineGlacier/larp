@@ -22,6 +22,11 @@ type BeforeDecision struct {
 	Reason string
 	// ModifyArgs, when non-nil, replaces the arguments. They are validated again.
 	ModifyArgs json.RawMessage
+	// Ask, when non-nil, asks the user before the call runs (see ApprovalRequest). A Block
+	// from any hook wins over an Ask. When several hooks ask about one call, their requests
+	// are merged into one. With no Approver the call is blocked, with a reason that tells the
+	// model the action needs the user's approval.
+	Ask *ApprovalRequest
 }
 
 // ResultOverride changes a tool result in an AfterToolCallHook. Nil fields keep the
@@ -80,6 +85,25 @@ type RequestState struct {
 	// Messages is the conversation as the provider would see it, system messages included, a
 	// deep copy the hook may edit or replace. TransformContext then runs on the result.
 	Messages Messages
+	// ContextEdits replace the content of earlier tool results for good (CORE-110, a larp extra).
+	// Unlike an edit to Messages, which applies to this request only, the agent writes each edit to
+	// the session as a context_edit entry and applies it to its own conversation, so every later
+	// request, a resumed session and pi see the same shorter view. It also applies them to this
+	// request, so a hook leaves Messages alone for them. An edit that names no message, a message
+	// that is not a tool result or is pinned, or content that is not text or images is reported as
+	// a hook failure and skipped.
+	//
+	// An edit changes the cached prompt prefix from that message on, so the cache has to be
+	// written again: a hook should make its edits rarely and not in the middle of a run.
+	ContextEdits []ContextEdit
+}
+
+// ContextEdit replaces the content of one tool result (RequestState.ContextEdits).
+type ContextEdit struct {
+	// MessageID is the ID of the tool result message, as in Messages (Message.MessageID).
+	MessageID string `json:"messageId"`
+	// Content is what the model sees in its place: text and image blocks.
+	Content Blocks `json:"content"`
 }
 
 // Clone returns a deep copy of s.
@@ -90,6 +114,7 @@ func (s *RequestState) Clone() (*RequestState, error) {
 	}
 	out := *s
 	out.ActiveTools = append([]string(nil), s.ActiveTools...)
+	out.ContextEdits = append([]ContextEdit(nil), s.ContextEdits...)
 	if s.Route != nil {
 		route := *s.Route
 		out.Route = &route
@@ -155,6 +180,12 @@ type CompactionPrep struct {
 	// compacted then ends the run with the provider's error.
 	Skip       bool
 	SkipReason string
+	// Compactor makes the plan of this compaction. It starts as the agent's compactor (the
+	// digest unless Options.Compactor says otherwise); a hook may replace it for this compaction,
+	// or wrap it, as the compact decision hook does (CORE-111, a larp extra). Setting it to nil
+	// leaves the agent's compactor in place. A plan that cannot be applied is replaced by the
+	// digest's, whoever made it.
+	Compactor Compactor
 }
 
 // BeforeCompactHook adjusts a compaction before the compactor runs. A hook that fails is skipped.
@@ -193,7 +224,8 @@ type PromptContributor func(ctx context.Context, pc PromptContext) ([]Section, e
 // ExtensionAPI is what an extension can use and hook into.
 //
 // Hooks run in registration order. A BeforeToolCall Block stops the chain; ModifyArgs
-// results chain. AfterToolCall overrides apply in order. TransformContext hooks chain.
+// results chain; an Ask does not stop the chain, and is dropped if a later hook blocks.
+// AfterToolCall overrides apply in order. TransformContext hooks chain.
 // A hook that returns an error or panics fails safe — BeforeToolCall blocks the call,
 // AfterToolCall keeps the original result, TransformContext sends the untransformed
 // request, PrepareRequest, FinishTurn and BeforeCompact are skipped — and an ErrorEvent with
@@ -205,6 +237,17 @@ type ExtensionAPI interface {
 	Env() ExecEnv
 	// OnEvent subscribes to every event; it returns an unsubscribe function.
 	OnEvent(fn func(Event)) (unsubscribe func())
+	// AppendEntry appends a custom entry (pi's appendEntry) to the agent's session. It takes no
+	// part in the model's context, and pi ignores it. It does nothing when the agent has no
+	// session. Decision hooks write their records with it.
+	AppendEntry(ctx context.Context, customType string, data json.RawMessage) error
+	// CustomEntries returns the data of the session's custom entries of the given type, in file
+	// order: what an extension wrote with AppendEntry, read back when a session is resumed. It
+	// returns nothing when the agent has no session.
+	CustomEntries(customType string) []json.RawMessage
+	// EmitDecision reports a decision as a decision event of the run that is active. It does
+	// nothing when no run is active.
+	EmitDecision(d *DecisionMade)
 	BeforeToolCall(hook BeforeToolCallHook)
 	AfterToolCall(hook AfterToolCallHook)
 	TransformContext(hook TransformContextHook)

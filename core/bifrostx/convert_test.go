@@ -249,3 +249,36 @@ func TestMessageConversion(t *testing.T) {
 		t.Errorf("tool result %+v", tr)
 	}
 }
+
+// TestMaxOutputTokens: a request's cap below the model's limit is sent; one above it is clamped to
+// the limit; none sends the limit; a model without a limit takes the cap as given.
+func TestMaxOutputTokens(t *testing.T) {
+	for _, c := range []struct {
+		limit, cap int
+		want       *int
+	}{
+		{1000, 0, ptr(1000)},
+		{1000, 300, ptr(300)},
+		{1000, 5000, ptr(1000)},
+		{0, 300, ptr(300)},
+		{0, 0, nil},
+	} {
+		br, err := buildRequest(schemas.OpenRouter, contract.ModelInfo{ID: "m", MaxOutputTokens: c.limit}, &contract.Request{MaxOutputTokens: c.cap})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := br.Params.MaxCompletionTokens
+		if (got == nil) != (c.want == nil) || got != nil && *got != *c.want {
+			t.Errorf("limit %d, cap %d: sent %v, want %v", c.limit, c.cap, deref(got), deref(c.want))
+		}
+	}
+}
+
+func ptr(n int) *int { return &n }
+
+func deref(p *int) any {
+	if p == nil {
+		return nil
+	}
+	return *p
+}

@@ -74,7 +74,7 @@ func TestTUIInteractiveSubmitAndQuit(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 25})
 	m.Init()
 
-	m.input.SetValue("hello agent")
+	m.editor.setValue("hello agent")
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if !m.running {
 		t.Fatal("expected model to be running after submit")
@@ -86,7 +86,7 @@ func TestTUIInteractiveSubmitAndQuit(t *testing.T) {
 		t.Errorf("missing reply in view:\n%s", m.View().Content)
 	}
 
-	m.input.SetValue("/quit")
+	m.editor.setValue("/quit")
 	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd == nil || !m.quitting {
 		t.Error("/quit did not quit")
@@ -134,5 +134,33 @@ func TestTUISeedsHistory(t *testing.T) {
 	view := plain(m.View().Content)
 	if !strings.Contains(view, "▌ prior question") || !strings.Contains(view, "ok") {
 		t.Errorf("seeded history missing from view:\n%s", view)
+	}
+}
+
+func TestTruncateLeft(t *testing.T) {
+	for _, c := range []struct {
+		in   string
+		w    int
+		want string
+	}{
+		{"~/code/larp", 20, "~/code/larp"},
+		{"/very/long/path/to/project", 12, "…/to/project"},
+		{"abc", 1, "abc"},
+	} {
+		if got := truncateLeft(c.in, c.w); got != c.want {
+			t.Errorf("truncateLeft(%q, %d) = %q, want %q", c.in, c.w, got, c.want)
+		}
+	}
+}
+
+func TestColonQQuits(t *testing.T) {
+	for _, in := range []string{":q", ":q!", ":wq"} {
+		rt := newRuntime(t, larptest.NewMockProvider(), "")
+		m := newTUIModel(context.Background(), rt, nil)
+		cmd := submit(m, in)
+		if !m.quitting || cmd == nil {
+			t.Errorf("%q did not quit", in)
+		}
+		m.close()
 	}
 }

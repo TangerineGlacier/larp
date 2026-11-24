@@ -1,0 +1,13 @@
+{
+  "prompt": "Transfer in bank.go is not safe when called from many goroutines at once: the race detector reports data races and money can be lost. Make it safe (without deadlocks) so `go test -race ./...` passes.",
+  "check": [
+    "go",
+    "test",
+    "-race",
+    "./..."
+  ],
+  "protect": [
+    "bank_test.go"
+  ],
+  "difficulty": "hard"
+}

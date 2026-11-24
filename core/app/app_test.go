@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,10 +11,11 @@ import (
 
 	"go.uber.org/goleak"
 
-	"github.com/TangerineGlacier/larp/core/approval"
 	"github.com/TangerineGlacier/larp/core/bifrostx"
 	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/decide/route"
 	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/permission"
 	"github.com/TangerineGlacier/larp/core/settings"
 )
 
@@ -57,13 +59,9 @@ func TestOpenWithMock(t *testing.T) {
 	if rt.Env().CWD() != cwd || rt.Home() == "" || rt.Session() == nil || !rt.HasModel() || rt.Notice() != "" {
 		t.Errorf("runtime: cwd %q home %q", rt.Env().CWD(), rt.Home())
 	}
-	// Not interactive: nobody is asked, and the mode cannot be changed.
-	if rt.Approvals() != nil || rt.ApprovalMode() != approval.ModeOff {
-		t.Error("print-mode runtime has an approval prompter")
-	}
-	rt.SetApprovalMode(approval.ModeAsk)
-	if rt.ApprovalMode() != approval.ModeOff {
-		t.Error("SetApprovalMode changed a non-interactive runtime")
+	// The permission layer is there in every front end; with no settings it asks.
+	if rt.PermissionMode() != permission.ModeAsk {
+		t.Errorf("default permission mode %q", rt.PermissionMode())
 	}
 	r, err := rt.Agent().PromptText(context.Background(), "hello")
 	if err != nil {
@@ -104,11 +102,15 @@ func TestOpenErrors(t *testing.T) {
 		}
 	}
 	home := t.TempDir()
-	if err := os.WriteFile(filepath.Join(home, settings.FileName), []byte(`{"approvalMode":"sometimes"}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, settings.FileName), []byte(`{"permissions":{"mode":"sometimes"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Open(context.Background(), Config{Home: home, CWD: t.TempDir(), Provider: p, NoSession: true, Interactive: true}); err == nil {
-		t.Error("bad approvalMode accepted")
+		t.Error("bad permissions.mode accepted")
+	}
+	if _, err := Open(context.Background(), Config{Home: t.TempDir(), CWD: t.TempDir(), Provider: p, NoSession: true, PermissionMode: "risky"}); err == nil ||
+		!strings.Contains(err.Error(), "--permission-mode") {
+		t.Errorf("bad PermissionMode: %v", err)
 	}
 }
 
@@ -204,6 +206,7 @@ func TestEnvKeyAndResumeAfterNoModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	saySomething(t, rt) // an empty session would be discarded on Close
 	rt.Close()
 	// …continues on a real model once a key is in the environment.
 	t.Setenv("GEMINI_API_KEY", "g-test")
@@ -218,23 +221,244 @@ func TestEnvKeyAndResumeAfterNoModel(t *testing.T) {
 	}
 }
 
-func TestApprovalSettings(t *testing.T) {
+func TestPermissionSettings(t *testing.T) {
 	home := t.TempDir()
 	p := larptest.NewMockProvider()
 	rt := open(t, Config{Home: home, Provider: p, NoSession: true, Interactive: true})
-	if rt.Approvals() == nil || rt.ApprovalMode() != approval.ModeAsk {
-		t.Fatalf("interactive default mode %q", rt.ApprovalMode())
+	if rt.PermissionMode() != permission.ModeAsk {
+		t.Fatalf("default mode %q", rt.PermissionMode())
 	}
-	rt.SetApprovalMode(approval.ModeRisky)
-	if err := rt.SaveApprovalMode(); err != nil {
+	if err := rt.SetPermissionMode(permission.ModeAuto); err != nil {
 		t.Fatal(err)
 	}
-	rt.ResetApprovals()
+	if err := rt.SetPermissionMode("yolo"); err == nil || rt.PermissionMode() != permission.ModeAuto {
+		t.Errorf("unknown mode: %v, mode %q", err, rt.PermissionMode())
+	}
+	if err := rt.SavePermissionMode(); err != nil {
+		t.Fatal(err)
+	}
 	// New sessions start in the saved mode, unless the configuration names one.
-	if m := open(t, Config{Home: home, Provider: p, NoSession: true, Interactive: true}).ApprovalMode(); m != approval.ModeRisky {
+	if m := open(t, Config{Home: home, Provider: p, NoSession: true}).PermissionMode(); m != permission.ModeAuto {
 		t.Errorf("saved mode not used: %q", m)
 	}
-	if m := open(t, Config{Home: home, Provider: p, NoSession: true, Interactive: true, Approval: approval.ModeOff}).ApprovalMode(); m != approval.ModeOff {
+	if m := open(t, Config{Home: home, Provider: p, NoSession: true, PermissionMode: "off"}).PermissionMode(); m != permission.ModeOff {
 		t.Errorf("configured mode not used: %q", m)
+	}
+}
+
+// TestPermissionsJudgeEveryCall: a print-mode runtime with no one to ask refuses a call that
+// needs asking, and an Approver given in the configuration is asked (D-081, CORE-098).
+func TestPermissionsJudgeEveryCall(t *testing.T) {
+	cwd := t.TempDir()
+	write := func() *larptest.MockProvider {
+		return larptest.NewMockProvider(
+			larptest.Turn().ToolCall("write", `{"path":"x.txt","content":"hi"}`).Build(),
+			larptest.Turn().Text("done").Build(),
+		)
+	}
+	rt := open(t, Config{Provider: write(), CWD: cwd, NoSession: true})
+	r, err := rt.Agent().PromptText(context.Background(), "write x.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Wait()
+	if _, err := os.Stat(filepath.Join(cwd, "x.txt")); err == nil {
+		t.Error("print mode with no approver ran a write that needs asking")
+	}
+
+	var asked []string
+	ap := contract.ApproverFunc(func(_ context.Context, req contract.ApprovalRequest) (contract.ApprovalResponse, error) {
+		asked = append(asked, req.ToolName)
+		return contract.ApprovalResponse{Choice: contract.AllowOnce}, nil
+	})
+	rt = open(t, Config{Provider: write(), CWD: cwd, NoSession: true, Approver: ap})
+	if r, err = rt.Agent().PromptText(context.Background(), "write x.txt"); err != nil {
+		t.Fatal(err)
+	}
+	r.Wait()
+	if len(asked) != 1 || asked[0] != "write" {
+		t.Errorf("asked %v", asked)
+	}
+	if data, err := os.ReadFile(filepath.Join(cwd, "x.txt")); err != nil || string(data) != "hi" {
+		t.Errorf("allowed write: %q %v", data, err)
+	}
+}
+
+// TestRelativeHome: a relative home is made absolute, so its auth.json stays a credential path.
+func TestRelativeHome(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	rt := open(t, Config{Home: "larp-home", Provider: larptest.NewMockProvider(larptest.Turn().Text("hi").Build()), NoSession: true})
+	if want := filepath.Join(dir, "larp-home"); rt.Home() != want {
+		t.Errorf("home %q, want %q", rt.Home(), want)
+	}
+}
+
+// TestCredentialsDoNotStack: opening a second home must not fall back to the first home's keys.
+func TestCredentialsDoNotStack(t *testing.T) {
+	noKeys(t)
+	env := bifrostx.EnvVar("anthropic")
+	first := t.TempDir()
+	creds, err := UseCredentials(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := creds.SetKey("anthropic", "sk-first"); err != nil {
+		t.Fatal(err)
+	}
+	if got := bifrostx.Default().Config().Getenv(env); got != "sk-first" {
+		t.Fatalf("first home: %s = %q", env, got)
+	}
+	if _, err := UseCredentials(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if got := bifrostx.Default().Config().Getenv(env); got != "" {
+		t.Errorf("second home sees the first home's key: %s = %q", env, got)
+	}
+	t.Setenv(env, "sk-env")
+	if got := bifrostx.Default().Config().Getenv(env); got != "sk-env" {
+		t.Errorf("environment not read after the store: %s = %q", env, got)
+	}
+}
+
+// TestModelTiers: Open resolves settings.json's models.tiers and hands them on; a reference that
+// does not resolve fails with the resolver's message naming the tier; ListTiers shows the tiers
+// left out as the session's model (CORE-105).
+func TestModelTiers(t *testing.T) {
+	noKeys(t)
+	home := t.TempDir()
+	writeSettings := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(home, settings.FileName), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeSettings(`{"models":{"tiers":{"mid":"anthropic/claude-sonnet-5-5:high"}},
+		"decide":{"backends":{"local":{"type":"chat","provider":"mock","model":"mock"}}}}`)
+	// With a routing hook active, the decision layer warns about each tier it did not get.
+	if err := os.WriteFile(filepath.Join(home, "hooks.json"), []byte(`{"hooks":{"escalate":{"mode":"shadow","tiers":["local"]}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var logged strings.Builder
+	rt := open(t, Config{Home: home, Provider: larptest.NewMockProvider(), NoSession: true, Logger: slog.New(slog.NewTextHandler(&logged, nil))})
+	if mid := rt.Tiers()[route.Mid]; mid.Info.ID != "claude-sonnet-5-5" || mid.Thinking != contract.ThinkingHigh || len(rt.Tiers()) != 1 {
+		t.Errorf("tiers %v", rt.Tiers())
+	}
+	if !strings.Contains(logged.String(), `model tier \"small\"`) || strings.Contains(logged.String(), `model tier \"mid\"`) {
+		t.Errorf("the decision layer did not get the tiers: %s", logged.String())
+	}
+
+	tiers, warnings, err := ListTiers(home, "anthropic/claude-opus-5-5")
+	if err != nil || len(warnings) != 0 || len(tiers) != 3 {
+		t.Fatalf("ListTiers = %v, %v, %v", tiers, warnings, err)
+	}
+	for _, c := range tiers {
+		want, set := "claude-opus-5-5", false
+		if c.Tier == route.Mid {
+			want, set = "claude-sonnet-5-5", true
+		}
+		if c.Model.Info.ID != want || c.Set != set || c.Model.Info.ContextWindow == 0 {
+			t.Errorf("%s: %+v", c.Tier, c)
+		}
+	}
+	// With no key and no --model, there is no session model to fall back to: a warning, no error.
+	tiers, warnings, err = ListTiers(home, "")
+	if err != nil || len(warnings) != 1 || tiers[0].Model.Info.ID != "" || tiers[1].Model.Info.ID != "claude-sonnet-5-5" {
+		t.Errorf("ListTiers without a session model = %v, %q, %v", tiers, warnings, err)
+	}
+
+	writeSettings(`{"models":{"tiers":{"frontier":"anthropic/claude-opsu-5-5"}}}`)
+	if _, err := Open(context.Background(), Config{Home: home, CWD: t.TempDir(), Provider: larptest.NewMockProvider(), NoSession: true}); err == nil ||
+		!strings.Contains(err.Error(), "models.tiers.frontier") || !strings.Contains(err.Error(), "did you mean") {
+		t.Errorf("unresolvable tier: %v", err)
+	}
+	if _, _, err := ListTiers(home, ""); err == nil || !strings.Contains(err.Error(), "models.tiers.frontier") {
+		t.Errorf("ListTiers with an unresolvable tier: %v", err)
+	}
+	writeSettings(`{"models":{"tiers":{"huge":"x"}}}`)
+	if _, _, err := ListTiers(home, ""); err == nil || !strings.Contains(err.Error(), "unknown model tier") {
+		t.Errorf("ListTiers with a bad settings file: %v", err)
+	}
+}
+
+// TestModelFlagNamesATier: --model tier:<name> opens the tier's model.
+func TestModelFlagNamesATier(t *testing.T) {
+	noKeys(t)
+	t.Setenv("ANTHROPIC_API_KEY", "sk-test")
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, settings.FileName), []byte(`{"models":{"tiers":{"mid":"anthropic/claude-sonnet-5-5:low"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rt := open(t, Config{Home: home, Model: "tier:mid", NoSession: true})
+	if info := rt.Agent().Provider().Info(); info.ID != "claude-sonnet-5-5" || rt.Agent().Thinking() != contract.ThinkingLow {
+		t.Errorf("tier:mid opened %s at %s", info.ID, rt.Agent().Thinking())
+	}
+	if _, err := Open(context.Background(), Config{Home: home, CWD: t.TempDir(), Model: "tier:frontier", NoSession: true}); err == nil || !strings.Contains(err.Error(), "models.tiers.frontier") {
+		t.Errorf("unset tier: %v", err)
+	}
+}
+
+// TestMaxOutputTokens: Config.MaxOutputTokens (larp --max-output-tokens), else settings.json's
+// maxOutputTokens, is sent with every request.
+func TestMaxOutputTokens(t *testing.T) {
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, settings.FileName), []byte(`{"maxOutputTokens":1024}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		flag, want int
+	}{{2048, 2048}, {0, 1024}} {
+		p := larptest.NewMockProvider(larptest.Turn().Text("hi").Build())
+		rt := open(t, Config{Home: home, Provider: p, NoSession: true, MaxOutputTokens: c.flag})
+		r, err := rt.Agent().PromptText(context.Background(), "go")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Wait()
+		if reqs := p.Requests(); len(reqs) != 1 || reqs[0].MaxOutputTokens != c.want {
+			t.Errorf("flag %d: requests %+v, want %d", c.flag, reqs, c.want)
+		}
+	}
+}
+
+// CORE-113: a runtime marks prompt-cache breakpoints by default, and promptCache.enabled=false turns
+// them off.
+func TestPromptCacheBreakpoints(t *testing.T) {
+	marked := func(home string) bool {
+		p := larptest.NewMockProvider(larptest.Turn().Text("hi").Build())
+		rt := open(t, Config{Home: home, Provider: p, NoSession: true})
+		r, err := rt.Agent().PromptText(context.Background(), "hello")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Wait()
+		req := p.Requests()[0]
+		sm := contract.InitialSystemMessage(req.Messages)
+		if sm == nil || len(sm.Sections) == 0 || len(sm.ToolsAdded) == 0 {
+			t.Fatalf("leading system message %+v", sm)
+		}
+		last := sm.Sections[len(sm.Sections)-1].Cache
+		tools := sm.ToolsAdded[len(sm.ToolsAdded)-1].Cache
+		return last != nil && last.Breakpoint && tools != nil && tools.Breakpoint
+	}
+	if !marked(t.TempDir()) {
+		t.Error("no breakpoints by default")
+	}
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "settings.json"), []byte(`{"promptCache":{"enabled":false}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if marked(home) {
+		t.Error("breakpoints with promptCache.enabled=false")
+	}
+}
+
+// saySomething appends a user message to the runtime's session, so that it is kept on Close.
+func saySomething(t *testing.T, rt *Runtime) {
+	t.Helper()
+	if _, err := rt.Session().Append(context.Background(), &contract.MessageEntry{Message: &contract.UserMessage{
+		ID: "u-test", Timestamp: 1, Content: contract.Blocks{&contract.TextBlock{Text: "hello"}},
+	}}); err != nil {
+		t.Fatal(err)
 	}
 }

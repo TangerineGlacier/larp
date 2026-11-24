@@ -77,6 +77,9 @@ type ToolContext struct {
 	Model ModelInfo
 	// ToolCallID identifies the call.
 	ToolCallID string
+	// Approver is the Approver of the agent running the tool, nil when it has none. A tool that
+	// starts other agents (subagents) hands it to them, so their questions reach the same person.
+	Approver Approver
 	// Update emits a ToolExecutionUpdate. It is never nil and does nothing after the tool
 	// returns. It is safe for concurrent use.
 	Update func(ToolUpdate)

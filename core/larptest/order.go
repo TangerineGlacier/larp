@@ -24,6 +24,9 @@ import (
 //     tool_execution_start, one tool_execution_end, and one toolResult message, with
 //     tool-result messages in call order, each after its tool_execution_end.
 //   - turn_end carries the turn's assistant message and tool results.
+//   - approval_request comes after the assistant message and before the call's
+//     tool_execution_start, and is closed by an approval_resolved before turn_end; an
+//     approval_resolved may also stand alone (by "no_ui"), but never after the call started.
 //   - compaction_start and compaction_end alternate, and a run does not end mid-compaction.
 func CheckEventOrder(events []contract.Event) error {
 	c := &orderChecker{}
@@ -63,8 +66,9 @@ type turnState struct {
 	calls       []*contract.ToolCallBlock
 	execStarted map[string]bool
 	execEnded   map[string]bool
-	results     []string // tool call IDs of tool-result messages, in emission order
-	resultMsgs  []string // tool-result message IDs
+	asking      map[string]bool // approval_request sent and not yet resolved
+	results     []string        // tool call IDs of tool-result messages, in emission order
+	resultMsgs  []string        // tool-result message IDs
 }
 
 func (c *orderChecker) fail(format string, args ...any) {
@@ -153,6 +157,28 @@ func (c *orderChecker) check() {
 	case *contract.UsageReport:
 		if e.Purpose == "" && (t == nil || t.assistant == nil || t.number != e.Turn) {
 			c.fail("usage for turn %d outside that turn's finished assistant message", e.Turn)
+		}
+	case *contract.ApprovalRequested:
+		c.checkToolCallKnown(t, e.ToolCallID)
+		if t != nil {
+			if t.execStarted[e.ToolCallID] {
+				c.fail("approval_request for %s after its tool_execution_start", e.ToolCallID)
+			}
+			if t.asking[e.ToolCallID] {
+				c.fail("approval_request for %s twice", e.ToolCallID)
+			}
+			if t.asking == nil {
+				t.asking = map[string]bool{}
+			}
+			t.asking[e.ToolCallID] = true
+		}
+	case *contract.ApprovalResolved:
+		c.checkToolCallKnown(t, e.ToolCallID)
+		if t != nil {
+			if t.execStarted[e.ToolCallID] {
+				c.fail("approval_resolved for %s after its tool_execution_start", e.ToolCallID)
+			}
+			delete(t.asking, e.ToolCallID)
 		}
 	case *contract.ToolExecutionStart:
 		c.checkToolCallKnown(t, e.ToolCallID)
@@ -287,6 +313,9 @@ func (c *orderChecker) checkTurnEnd(t *turnState, e *contract.TurnEnd) {
 	}
 	if t.streamingID != "" || t.openMsgID != "" {
 		c.fail("turn_end while a message is open")
+	}
+	for id := range t.asking {
+		c.fail("turn_end with the approval request for %s unresolved", id)
 	}
 	switch {
 	case t.assistant == nil && e.Message != nil:

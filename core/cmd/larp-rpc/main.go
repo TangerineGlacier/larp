@@ -11,6 +11,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -18,21 +19,27 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"charm.land/fang/v2"
 	"charm.land/log/v2"
 	"github.com/spf13/cobra"
 
 	"github.com/TangerineGlacier/larp/core/app"
+	"github.com/TangerineGlacier/larp/core/auth"
 	_ "github.com/TangerineGlacier/larp/core/bifrostx" // registers the real providers
 	"github.com/TangerineGlacier/larp/core/compaction"
 	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/decide"
 	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/permission"
 	"github.com/TangerineGlacier/larp/core/rpc"
 	"github.com/TangerineGlacier/larp/core/session"
 	"github.com/TangerineGlacier/larp/core/settings"
+	"github.com/TangerineGlacier/larp/core/tool/builtin"
 )
 
 func main() {
@@ -48,7 +55,9 @@ type flags struct {
 	mock, provider, model, cwd, home string
 	compactor, record                string
 	memory, verbose                  bool
-	maxTurns                         int
+	maxTurns, maxOutput              int
+	approvalTimeout                  time.Duration
+	permissionMode                   string
 }
 
 func newRootCmd(stdin io.Reader, stdout, stderr io.Writer) *cobra.Command {
@@ -72,6 +81,9 @@ func newRootCmd(stdin io.Reader, stdout, stderr io.Writer) *cobra.Command {
 	fl.StringVar(&f.home, "home", "", "L.A.R.P. home for sessions (default $LARP_HOME or ~/.larp)")
 	fl.BoolVar(&f.memory, "memory", false, "keep sessions in memory instead of writing JSONL files")
 	fl.IntVar(&f.maxTurns, "max-turns", 0, "maximum turns per run (0 = default)")
+	fl.IntVar(&f.maxOutput, "max-output-tokens", 0, "cap each response's output tokens below the model's limit (0 = maxOutputTokens in settings.json, else the model's limit); providers such as OpenRouter reserve credit for the whole limit")
+	fl.StringVar(&f.permissionMode, "permission-mode", "", `which tool calls ask the client first: "ask" (all but reads, the default), "auto" (a classifier decides) or "off" (none; hard deny rules still apply). Default: permissions.mode in settings.json. Clients can change it with set_permission_mode`)
+	fl.DurationVar(&f.approvalTimeout, "approval-timeout", 0, "how long the client has to answer a question about a tool call before it is denied (0 = 5m, negative = no limit)")
 	fl.StringVar(&f.record, "record", "", "record the model's streamed replies to a script file replayable with --mock")
 	fl.StringVar(&f.compactor, "compactor", "digest", `context compaction: "digest" (deterministic) or "summary" (asks the model; falls back to digest)`)
 	fl.BoolVarP(&f.verbose, "verbose", "v", false, "log engine diagnostics to stderr")
@@ -92,6 +104,11 @@ func serve(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writ
 			return err
 		}
 	}
+	// An absolute home keeps its auth.json a credential path for the permission layer (D-089).
+	home, err := filepath.Abs(home)
+	if err != nil {
+		return err
+	}
 	st, err := settings.Load(home)
 	if err != nil {
 		return err
@@ -111,8 +128,36 @@ func serve(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writ
 		provider = rec
 	}
 	cs := st.CompactionSettings()
-	opts := rpc.Options{Provider: provider, CWD: f.cwd, MaxTurns: f.maxTurns, Logger: logger, Compaction: &cs, Thinking: thinking}
+	opts := rpc.Options{Provider: provider, CWD: f.cwd, MaxTurns: f.maxTurns, MaxOutputTokens: cmp.Or(f.maxOutput, st.MaxOutputTokens), Logger: logger, Compaction: &cs, Thinking: thinking, ApprovalTimeout: f.approvalTimeout}
 	opts.GlobalDir = home
+	cwd, err := filepath.Abs(f.cwd)
+	if err != nil {
+		return err
+	}
+	tiers, warnings, err := settings.NewResolver(contract.Providers(), usable).Tiers(st)
+	if err != nil {
+		return err
+	}
+	for _, w := range warnings {
+		logger.Warn(w)
+	}
+	layer, err := decide.Load(decide.LoadOptions{Home: home, Project: cwd, Backends: st.DecideBackends(), Tiers: tiers, Evict: st.EvictionSettings(), Compaction: cs, Logger: logger})
+	if err != nil {
+		return err
+	}
+	perms, err := permission.Load(permission.LoadOptions{Config: st.PermissionConfig(), Mode: f.permissionMode, Project: cwd, Auto: layer.PermissionDecider(), Secrets: []string{filepath.Join(home, auth.FileName)}, Logger: logger})
+	if err != nil {
+		return err
+	}
+	// The permission layer goes first: a call it refuses never reaches the decision hooks.
+	opts.Extensions = append(opts.Extensions, perms, layer)
+	if b := st.CacheBreakpoints(); b != nil {
+		opts.Extensions = append(opts.Extensions, b) // last: it marks the request that is sent
+	}
+	opts.Permissions = perms
+	if st.PermissionConfig().AllowWritesOutsideCWD {
+		opts.Tools = builtin.All(builtin.Options{AllowWritesOutsideCWD: true})
+	}
 	switch f.compactor {
 	case "digest":
 	case "summary":

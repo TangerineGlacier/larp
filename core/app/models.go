@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/TangerineGlacier/larp/core/bifrostx"
 	"github.com/TangerineGlacier/larp/core/catalog"
 	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/decide/route"
 	"github.com/TangerineGlacier/larp/core/settings"
 )
 
@@ -100,7 +102,7 @@ func (r *Runtime) resolver() settings.Resolver {
 // Models returns every model of the registered providers: those with a key first, then by
 // provider and ID. The current model is marked.
 func (r *Runtime) Models() []ModelOption {
-	cur := r.agent.Provider().Info()
+	cur := r.Agent().Provider().Info()
 	var out []ModelOption
 	for _, m := range r.resolver().Models {
 		out = append(out, ModelOption{Info: m, Ready: r.hasKey(m.Provider), Current: m.Provider == cur.Provider && m.ID == cur.ID})
@@ -122,7 +124,7 @@ func (r *Runtime) Models() []ModelOption {
 
 // HasModel reports whether a real model is in use (false while the runtime waits for /model).
 func (r *Runtime) HasModel() bool {
-	_, none := r.agent.Provider().(unconfigured)
+	_, none := r.Agent().Provider().(unconfigured)
 	return !none
 }
 
@@ -142,7 +144,7 @@ func (r *Runtime) SwitchModel(ref string) (contract.ModelInfo, string, error) {
 	if err != nil {
 		return contract.ModelInfo{}, "", err
 	}
-	if err := r.agent.SetProvider(p); err != nil {
+	if err := r.Agent().SetProvider(p); err != nil {
 		return contract.ModelInfo{}, "", err
 	}
 	r.mu.Lock()
@@ -154,7 +156,7 @@ func (r *Runtime) SwitchModel(ref string) (contract.ModelInfo, string, error) {
 	if level == "" {
 		level = settings.DefaultThinkingLevel
 	}
-	if _, err := r.agent.SetThinking(level); err != nil {
+	if _, err := r.Agent().SetThinking(level); err != nil {
 		return contract.ModelInfo{}, "", err
 	}
 	info := p.Info()
@@ -212,4 +214,53 @@ func (unconfigured) Stream(context.Context, *contract.Request) <-chan contract.P
 func sessionHasNoModel(s contract.Session) bool {
 	_, ref, err := s.BuildContext()
 	return err == nil && ref != nil && ref.Provider == unconfiguredName
+}
+
+// TierChoice is a model tier as a session would use it.
+type TierChoice struct {
+	Tier  route.Tier
+	Model route.Model
+	// Set is false for a tier settings.json leaves out: it uses the session's model, which is
+	// the zero Model when no model can be chosen.
+	Set bool
+}
+
+// ListTiers resolves the model tiers in home's settings.json (models.tiers) for --list-tiers.
+// model is the session's model reference (--model), "" for the default; the tiers left out
+// fall back to it. The warnings are the resolver's and, when no session model can be chosen,
+// why not.
+func ListTiers(home, model string) ([]TierChoice, []string, error) {
+	home, err := filepath.Abs(home)
+	if err != nil {
+		return nil, nil, err
+	}
+	st, err := settings.Load(home)
+	if err != nil {
+		return nil, nil, err
+	}
+	creds, err := UseCredentials(home)
+	if err != nil {
+		return nil, nil, err
+	}
+	usable := func(p string) bool { return Source(creds, p) != KeyNone }
+	res := settings.NewResolver(contract.Providers(), usable)
+	set, warnings, err := res.Tiers(st)
+	if err != nil {
+		return nil, nil, err
+	}
+	var cur route.Model
+	if len(set.Missing()) > 0 {
+		c, err := res.Pick(model, st)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("no session model for the tiers that are not set: %v", err))
+		} else {
+			cur = route.Model{Info: c.Model, Thinking: c.Thinking}
+		}
+	}
+	out := make([]TierChoice, 0, len(route.Tiers))
+	for _, t := range route.Tiers {
+		m, ok := set.Pick(t, cur)
+		out = append(out, TierChoice{Tier: t, Model: m, Set: ok})
+	}
+	return out, warnings, nil
 }

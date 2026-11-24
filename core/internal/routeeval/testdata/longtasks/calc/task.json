@@ -1,0 +1,23 @@
+{
+  "prompts": [
+    "`go test ./...` fails in this calculator package. Find the bug and fix it.",
+    "Add the remainder operator `%` (as math.Mod does it), with the same precedence and associativity as `*` and `/`. A remainder by zero returns an error matching `ErrDivisionByZero`, like division.",
+    "Add unary minus: `-3 + 5` is 2, `2 * -(1 + 2)` is -6 and `--4` is 4. Unary minus binds tighter than `*`, `/` and `%`.",
+    "Add variables: `func EvalWith(expr string, vars map[string]float64) (float64, error)`. A variable is a name of letters, digits and underscores that does not start with a digit. A name missing from vars returns an error matching a new `ErrUnknownVariable`. `Eval(expr)` keeps working and behaves as EvalWith with no variables.",
+    "Add function calls: `min(a, b, ...)` and `max(a, b, ...)` with one or more arguments, `abs(x)` and `sqrt(x)` with exactly one. An unknown function name returns an error matching a new `ErrUnknownFunction`, and a wrong number of arguments one matching a new `ErrArity`. Arguments are full expressions."
+  ],
+  "check": [
+    "go",
+    "test",
+    "-timeout",
+    "60s",
+    "./..."
+  ],
+  "protect": [
+    "calc_test.go"
+  ],
+  "hidden": [
+    "accept_test.go"
+  ],
+  "difficulty": "hard"
+}

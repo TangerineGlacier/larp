@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/TangerineGlacier/larp/core/agent"
 	"github.com/TangerineGlacier/larp/core/compaction"
@@ -49,14 +51,32 @@ type Options struct {
 	Thinking contract.ThinkingLevel
 	// MaxTurns caps each run; 0 means the agent default.
 	MaxTurns int
+	// MaxOutputTokens caps each response's output tokens below the model's limit; 0 means the
+	// model's limit.
+	MaxOutputTokens int
 	// Extensions are set up for every agent the server creates (one per session switch).
 	Extensions []contract.Extension
+	// ApprovalTimeout is how long a client has to answer a question about a tool call (an
+	// extension_ui_request) before the call is denied. 0 means DefaultApprovalTimeout and a
+	// negative value means no limit.
+	ApprovalTimeout time.Duration
+	// Permissions, when set, serves set_permission_mode; the permission layer is its
+	// implementation (permission.Layer). Without it the command is unsupported.
+	Permissions PermissionControl
 	// Compactor and Compaction configure context compaction (see agent.Options); nil
 	// means the digest compactor with the default settings.
 	Compactor  contract.Compactor
 	Compaction *compaction.Settings
 	// Logger receives diagnostics (never stdout); nil discards them.
 	Logger *slog.Logger
+}
+
+// PermissionControl is the permission mode of the process, which RPC clients can change.
+type PermissionControl interface {
+	// PermissionMode is the current mode: "ask", "auto" or "off".
+	PermissionMode() string
+	// SetPermissionMode changes it, or reports a mode that does not exist.
+	SetPermissionMode(mode string) error
 }
 
 // capabilities lists the commands this server implements.
@@ -68,7 +88,7 @@ var capabilities = []string{
 	contract.RPCGetAvailableThinkingLevels, contract.RPCGetSessionStats, contract.RPCClone, contract.RPCGetForkMessages,
 	contract.RPCGetEntries, contract.RPCGetTree, contract.RPCGetLastAssistantText, contract.RPCSetSessionName, contract.RPCGetCommands,
 	contract.RPCClearQueue, contract.RPCSetSteeringMode, contract.RPCSetFollowUpMode, contract.RPCSetAutoCompaction, contract.RPCSetAutoRetry,
-	contract.RPCAbortRetry, contract.RPCBash, contract.RPCAbortBash,
+	contract.RPCAbortRetry, contract.RPCBash, contract.RPCAbortBash, contract.RPCCmdExtensionUIResponse,
 }
 
 // fileOpener is implemented by stores that keep sessions in files (session.JSONL).
@@ -95,6 +115,11 @@ type server struct {
 	bashSeq     int
 	bashCancels map[int]context.CancelFunc
 	bashWG      sync.WaitGroup
+
+	// uiPending holds the questions waiting for the client's extension_ui_response, by ID.
+	uiMu      sync.Mutex
+	uiSeq     int
+	uiPending map[string]chan contract.RPCExtensionUIResponse
 
 	mu    sync.Mutex // guards the fields below
 	agent *agent.Agent
@@ -134,7 +159,11 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, opts Options) error
 	}
 	defer s.stop(false)
 	defer s.stopBash() // runs first: running commands end before the agent closes
-	s.write(contract.RPCReady{Type: contract.RPCLineReady, ContractVersion: contract.ContractVersion, Capabilities: capabilities})
+	caps := capabilities
+	if opts.Permissions != nil {
+		caps = append(slices.Clone(caps), contract.RPCSetPermissionMode)
+	}
+	s.write(contract.RPCReady{Type: contract.RPCLineReady, ContractVersion: contract.ContractVersion, Capabilities: caps})
 
 	lines := make(chan []byte)
 	readErr := make(chan error, 1)
@@ -176,6 +205,15 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, opts Options) error
 func (s *server) handle(line []byte) (stop bool) {
 	line = []byte(strings.TrimRight(string(line), "\r"))
 	if len(strings.TrimSpace(string(line))) == 0 {
+		return false
+	}
+	// An answer to a question is not a command: it needs no gate (the run that asked may be
+	// inside a command's wait) and gets no response line.
+	var probe struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(line, &probe) == nil && probe.Type == contract.RPCCmdExtensionUIResponse {
+		s.uiResponse(line)
 		return false
 	}
 	s.gate.Lock()
@@ -526,8 +564,9 @@ func (s *server) attach(sess contract.Session, p contract.Provider, resume bool)
 	}
 	opts := agent.Options{
 		Provider: p, Tools: reg, Env: s.env, Files: execenv.NewTracker(), CWD: s.env.CWD(),
-		System: s.opts.System, MaxTurns: s.opts.MaxTurns, Logger: s.opts.Logger, Session: sess,
+		System: s.opts.System, MaxTurns: s.opts.MaxTurns, MaxOutputTokens: s.opts.MaxOutputTokens, Logger: s.opts.Logger, Session: sess,
 		Compactor: s.opts.Compactor, Compaction: s.opts.Compaction, Extensions: s.opts.Extensions,
+		Approver: uiApprover{s}, ApprovalTimeout: s.approvalTimeout(),
 	}
 	if opts.System == nil {
 		opts.SystemBuilder = func(ctx context.Context, pc contract.PromptContext) ([]contract.Section, error) {

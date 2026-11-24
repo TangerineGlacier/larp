@@ -64,6 +64,7 @@ Every command has `type` and an optional `id`. Parameters are pi's.
 | `clear_queue` | none | allowed | `{"steering":[…],"followUp":[…]}`: the texts that were queued |
 | `set_steering_mode`, `set_follow_up_mode` | `mode`: `"all"` or `"one-at-a-time"` | allowed | none; the default is `one-at-a-time`, as in pi |
 | `set_auto_compaction` | `enabled` | allowed | none; turns threshold compaction on or off (overflow and manual compaction always work) |
+| `set_permission_mode` | `permissionMode`: `"ask"`, `"auto"` or `"off"` | allowed | `{"mode"}`: the mode now in effect, for every session of the server (a larp extra). `ask` asks the client (`extension_ui_request`) before any call that is not a read, `auto` lets the classifier decide (until it exists, asks), `off` asks nothing; hard deny rules apply in every mode. `unsupported` when the server has no permission layer, `invalid_params` for another value. `larp-rpc --permission-mode` sets the first value (default `ask`). |
 | `set_auto_retry`, `abort_retry` | `enabled` (for `set_auto_retry`) | allowed | none; passed to a provider that retries on its own (`RetryController`) and remembered otherwise |
 | `bash` | `command`, `excludeFromContext?` | allowed | `BashResult` `{"output","exitCode?","cancelled","truncated","fullOutputPath?"}`, sent when the command ends |
 | `abort_bash` | none | allowed | none; cancels the running user commands |
@@ -94,9 +95,43 @@ Every command has `type` and an optional `id`. Parameters are pi's.
   `excludeFromContext` is set. While a run is active the message is held back until the run ends. Pi's
   `bash_execution_update` streaming has no larp event, so the output arrives only in the response.
 - `ClearedQueue`, `QueueMode` and `RetryController` are the Go types behind these commands.
-- Not implemented: `export_html` (not a goal) and the `extension_ui_request` / `extension_ui_response` messages
-  (they come with the decision layer's UI, D3). `cycle_model` has no scoped models, and `xhigh`/`max` are accepted
+- Not implemented: `export_html` (not a goal) and, of pi's `extension_ui_request` methods, everything but `select` and
+  `confirm` (see [Approvals](#approvals-extension-ui-messages)). `cycle_model` has no scoped models, and `xhigh`/`max` are accepted
   but clamped to `high`, because `ModelInfo` has no per-model level map yet.
+
+## Approvals (extension UI messages)
+
+A hook can ask the user to approve a tool call (`BeforeDecision.Ask`, [contracts.md](contracts.md#approvals)). Over RPC
+the client is the user: the server writes pi's `extension_ui_request`, and the client answers with
+`extension_ui_response`. A client written for pi's RPC mode already knows both. The server lists
+`extension_ui_response` in the `ready` capabilities.
+
+- **`select`** is used when "allow always" is offered (the request carries a rule); **`confirm`** when it is not.
+
+```
+← {"type":"extension_ui_request","id":"ui_1","method":"select","title":"Run a shell command?\nThe command deletes a directory.\nbash {\"command\":\"rm -rf build\"}","options":["Allow once","Allow always","Deny"],"timeout":300000,"toolCallId":"call_1","toolName":"bash","args":{"command":"rm -rf build"},"tier":"high","rule":"Bash(rm -rf build)"}
+→ {"type":"extension_ui_response","id":"ui_1","value":"Allow always"}
+
+← {"type":"extension_ui_request","id":"ui_2","method":"confirm","title":"Run echo?","message":"it prints text\necho {\"text\":\"hi\"}","timeout":300000,"toolCallId":"call_2","toolName":"echo","args":{"text":"hi"}}
+→ {"type":"extension_ui_response","id":"ui_2","confirmed":true}
+```
+
+- **Answers.** For `select`, `value` is one of the listed `options` (the machine names `allow_once`, `allow_always` and
+  `deny` work too). For `confirm`, `confirmed: true` allows the call once and `false` denies it. `cancelled: true` denies,
+  for either. A `value` that is not listed, or an answer with none of the three fields, denies the call and is
+  reported as `by: "error"` in `approval_resolved`.
+- **Extras** (larp's; pi clients ignore them). In the request: `toolCallId`, `toolName`, `args`, `tier` (`low`, `medium`,
+  `high`) and `rule`, for a richer dialog than `title` alone. In the response: `message`, a note to the model that goes with
+  a denial, and `rule`, which replaces the rule that "allow always" adds.
+- **Timeout.** `timeout` is the milliseconds the user has (`--approval-timeout`, default five minutes, a negative value for
+  none). A client that never answers hits it: the call is denied, the model is told the user did not answer
+  (`approval_resolved` has `by: "timeout"`), and a late answer is ignored. An answer to a question that is not pending is ignored,
+  as in pi, and an `extension_ui_response` never gets a `response` line.
+- **Abort.** `abort` while a question is open cancels it: the call is answered as aborted (`by: "abort"`). The client
+  should close its dialog when it sees `approval_resolved` for the call (or `agent_end`).
+- **Order.** Questions come one at a time, in tool-call order. The `approval_request` and `approval_resolved` events
+  ([events.md](events.md)) report the same asks, for clients that want to show what happened.
+- **Go types:** `RPCExtensionUIRequest` and `RPCExtensionUIResponse`; `RPCOutLine.UIRequest` is a decoded request.
 
 `AgentState`:
 
@@ -112,7 +147,8 @@ Every command has `type` and an optional `id`. Parameters are pi's.
 Fields after `pendingMessageCount` are larp extras.
 
 `SessionStats` counts every entry of the session, including history that compaction took out of the context, so the
-totals are what was billed. System messages count as messages, as in pi. `contextUsage` (a `ContextUsage`) is an estimate of the next request:
+totals are what was billed. `cache` (a larp extra, a `CacheStats`) is the cache hit ratio over the whole session: `promptTokens`
+(input + cacheRead + cacheWrite), `readTokens`, `writeTokens` and `hitRatio`; it is absent when no prompt tokens were billed. `cacheWaste` (a `CacheWaste`: `missedTokens`, `missedCost`, `missCount`) totals the session's cache misses as pi's `computeCacheWaste` does: prompt tokens that the previous call had cached and the next call was billed for again (above a 1024-token noise floor), and what they cost over a full hit. A compaction, a context edit, a branch summary or a branch starts the comparison over. It is present whenever `cache` is. System messages count as messages, as in pi. `contextUsage` (a `ContextUsage`) is an estimate of the next request:
 
 ```json
 {"sessionFile":"/home/u/.larp/sessions/--repo--/2026-11-12T10-00-00-000Z_ses_01.jsonl","sessionId":"ses_01","userMessages":2,

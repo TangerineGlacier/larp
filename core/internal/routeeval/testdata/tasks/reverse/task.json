@@ -1,0 +1,12 @@
+{
+  "prompt": "Reverse in reverse.go breaks non-ASCII text. Make it reverse by characters (runes) so `go test ./...` passes.",
+  "check": [
+    "go",
+    "test",
+    "./..."
+  ],
+  "protect": [
+    "reverse_test.go"
+  ],
+  "difficulty": "easy"
+}

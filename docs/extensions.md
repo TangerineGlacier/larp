@@ -47,6 +47,9 @@ rpc.Serve(ctx, stdin, stdout, rpc.Options{..., Extensions: exts})
 | `Tools()` | The agent's tool registry. `Add` a tool, `Replace` one (built-ins included; it keeps its position), or `Remove` one. |
 | `CWD()`, `Env()` | The working directory and the execution backend the tools use |
 | `OnEvent(fn)` | Receive every event (see [events.md](events.md)). Returns an unsubscribe function. Keep `fn` fast: it runs on the emitting goroutine. A panic in `fn` is caught and reported once. |
+| `AppendEntry(ctx, customType, data)` | Write a `custom` entry to the session (pi's `appendEntry`); it does not take part in the context |
+| `CustomEntries(customType)` | The data of the session's `custom` entries of one type, in file order: read back what `AppendEntry` wrote when a session is resumed |
+| `EmitDecision(d)` | Report a decision as a `decision` event of the active run (the decision layer's hooks use it) |
 | `BeforeToolCall(hook)` | Block or rewrite tool calls |
 | `AfterToolCall(hook)` | Change tool results |
 | `TransformContext(hook)` | Rewrite the request sent to the provider |
@@ -74,6 +77,7 @@ calls run one call at a time, in the order the model made the calls.
 |---|---|
 | `BeforeDecision{}` | The call proceeds. |
 | `Block: true, Reason: "..."` | The call does not run. The model gets an `IsError` result with `Reason` (or `Blocked by extension "<name>".`). **Later hooks are not called.** |
+| `Ask: &contract.ApprovalRequest{...}` | The user is asked before the call runs (see [contracts.md](contracts.md#approvals)). Later hooks still run. If any hook blocks, the block wins and nobody is asked. Several asks for one call become one request. With no `Approver` (headless runs) the call is blocked, and the model is told that the action needs the user's approval. |
 | `ModifyArgs: json.RawMessage(...)` | The arguments are replaced. They are validated against the tool's schema again; invalid arguments block the call. Later hooks see the new arguments, and the tool runs with them. |
 
 The `tool_execution_start` event carries the final arguments. The assistant message keeps what the model sent.
@@ -103,7 +107,7 @@ messages that carry the sections and tools), so it can change anything: the chan
 Return the request (modified in place or new). Hooks chain: each one gets a fresh copy of the previous hook's output.
 `agent.Options.TransformContext`, if set, runs after all extension hooks.
 
-The prompt-caching workstream uses this hook to place `CacheHint` values (see `cachebreak` below).
+Core uses this hook to place `CacheHint` values (`core/cache`, D-094; see `cache` below).
 
 ### SystemPrompt
 
@@ -138,6 +142,7 @@ previous one's result). Edit `state` in place:
 | `Thinking` | The thinking level for this request, clamped to what the model supports. |
 | `ActiveTools` | The names of the tools declared to the model. It starts as the tools already declared plus every registered tool whose `Exposure` is active. Adding the name of a **deferred** tool activates it (it stays declared afterwards); removing a name hides the tool. Every name must be registered. |
 | `Messages` | The request's messages (system messages included) as a deep copy you may edit or replace. When you change nothing the request is byte-identical to what it would have been. |
+| `ContextEdits` | Permanent replacements for the content of earlier **tool results** (a `ContextEdit`: `messageId` and `content`, text or images). Unlike an edit to `Messages`, which affects this request only, each is written to the session as a `context_edit` entry and applied to the agent's conversation, so every later request, a resumed session and pi see it. It is applied to this request too, so leave `Messages` alone for it. A pinned message, a message that is not a tool result, empty or non-text content, and a message edited twice are reported (`prepare_request`) and skipped. It changes the cached prefix from that message on: edit rarely, and not in the middle of a run (the `evict` hook does it at the start of a run, `docs/context.md`). |
 
 A different `ActiveTools` set is written to the transcript as a `toolsAdded` / `toolsRemoved` system patch, so it
 moves the cached prompt prefix from that point on. A hook that swaps the set on every step pays for it in cache hits:
@@ -145,6 +150,17 @@ add tools rather than replace them, and keep the set stable when you can.
 
 A tool is deferred by setting `ToolSpec.Exposure = contract.ExposureDeferred`. It is registered and can run, but the
 model is not told about it (and the `tools` prompt section does not list it) until a hook activates it.
+
+### BeforeCompact
+
+```go
+type BeforeCompactHook func(ctx context.Context, prep *CompactionPrep) error
+```
+
+Runs before every compaction. Edit `prep` in place: `Instructions` and `TargetTokens` guide the compactor, `Skip`
+cancels the compaction, and `Compactor` (CORE-111) is the compactor that will make the plan. It starts as the
+agent's own, and a hook may replace it for this compaction or wrap it; nil leaves the agent's in place. The `compact`
+decision hook wraps it (`docs/context.md`). A plan that cannot be applied is replaced by the digest's, whoever made it.
 
 ### FinishTurn
 
@@ -208,15 +224,47 @@ A hook that returns an error or panics never crashes the run. The engine does th
 
 ## Examples
 
-Both live in `core/examples/extensions/` and have tests.
+All three live in `core/examples/extensions/` and have tests.
 
 - **`bashguard`** blocks destructive shell commands (`rm -rf /`, force pushes, `git reset --hard`, `mkfs`, writes to
   raw devices, …) with a `BeforeToolCall` hook and tells the model why. It matches text, so it is a guard rail
   against mistakes, not a security boundary. Use a sandboxed `ExecEnv` for untrusted work. `Guard.Rules` replaces the
-  default rules.
-- **`cachebreak`** marks prompt-cache breakpoints on the last section and the last tool definition of the leading system message, and
-  optionally on the newest message, with a `TransformContext` hook. Its test checks that the provider receives the
-  hints and that neither the agent's messages nor the session file contain them.
+  default rules. The engine's own hard deny rules (`core/permission`, D-081) now do this job in every mode and read the
+  command through a parser instead of matching text; `bashguard` stays as an example of writing a rule of your own.
+- **`permissiongate`** asks the user before the bash tool runs a command that matches a pattern (`rm -rf`, `sudo`,
+  `chmod 777`), as pi's `permission-gate.ts` does. It returns `BeforeDecision{Ask: …}` and leaves the rest to the engine:
+  the host's `Approver` answers (the TUI dialog, RPC's `extension_ui_request`, `--approve-tty`), and when there is no
+  one to ask the call is refused with a reason that tells the model it needs approval, so the extension has no "is there
+  a UI?" branch. See "Writing a gate" below.
+- **`cache`** (`core/cache`, registered by `larp` and `larp-rpc`; not an example any more) marks prompt-cache breakpoints on the last section and the last tool definition of the leading system message, and
+  optionally on the newest message, with a `TransformContext` hook. Its tests check that the provider receives the
+  hints and that neither the agent's messages nor the session file contain them. `promptCache` in `settings.json`
+  turns it off or sets the TTL.
+
+## Writing a gate
+
+A `BeforeToolCall` hook decides about a call in one of three ways: return the zero `BeforeDecision` to let it run,
+`BeforeDecision{Block: true, Reason: …}` to refuse it (the model sees the reason), or `BeforeDecision{Ask: &req}` to put a
+question to the user:
+
+```go
+api.BeforeToolCall(func(ctx context.Context, call contract.ToolCallInfo) (contract.BeforeDecision, error) {
+    if call.ToolName != "bash" || !risky(call.Args) {
+        return contract.BeforeDecision{}, nil
+    }
+    return contract.BeforeDecision{Ask: &contract.ApprovalRequest{
+        Title: "Dangerous command", Message: command(call.Args), Tier: "high",
+        Rule:  "bash(" + command(call.Args) + ")", // set it to offer "allow always"; the answer comes to Resolved
+        Resolved: func(resp contract.ApprovalResponse, by contract.ApprovalBy) { /* store the rule if resp.Choice == contract.AllowAlways */ },
+    }}, nil
+})
+```
+
+The engine presents the question to the host's `Approver` one at a time, in call order. A `Block` from any hook wins over
+an `Ask`; several asks about one call are merged into one question. With no `Approver` the call is blocked. These asks
+share the engine's own permission layer's behaviour (`docs/permissions.md`): put your gate in `Extensions` after
+`permission.Layer` if you want the engine's hard deny rules to refuse first. `core/examples/extensions/permissiongate` is
+a complete example with tests.
 
 ## Testing an extension
 

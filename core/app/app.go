@@ -1,35 +1,40 @@
 // Package app assembles a ready-to-use agent for the larp binary's front ends (print mode and the
 // interactive TUI): the L.A.R.P. home and settings, stored credentials, the working directory's
 // ExecEnv, the session (new, continued or resumed), the built-in tools, the cached system prompt,
-// compaction, skills, the model, and the tool-call approval gate (D-074).
+// compaction, skills, the model, and the permission and decision layers that judge every tool call
+// (D-081, D-082, D-088, D-089).
 //
 // It is the composition root that cmd/larp used to inline. It imports no UI library, so a front
 // end only renders events and forwards input: everything it can change at runtime (the model,
-// API keys, the approval mode) goes through Runtime.
+// API keys, the permission mode) goes through Runtime.
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 
 	"github.com/TangerineGlacier/larp/core/agent"
-	"github.com/TangerineGlacier/larp/core/approval"
 	"github.com/TangerineGlacier/larp/core/auth"
+	"github.com/TangerineGlacier/larp/core/background"
 	"github.com/TangerineGlacier/larp/core/bifrostx"
 	"github.com/TangerineGlacier/larp/core/catalog"
 	"github.com/TangerineGlacier/larp/core/compaction"
 	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/decide"
+	"github.com/TangerineGlacier/larp/core/decide/route"
 	"github.com/TangerineGlacier/larp/core/execenv"
 	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/permission"
 	"github.com/TangerineGlacier/larp/core/prompt"
 	"github.com/TangerineGlacier/larp/core/session"
 	"github.com/TangerineGlacier/larp/core/settings"
+	"github.com/TangerineGlacier/larp/core/subagent"
 	"github.com/TangerineGlacier/larp/core/tool"
 	"github.com/TangerineGlacier/larp/core/tool/builtin"
 )
@@ -56,22 +61,28 @@ type Config struct {
 	NoSession bool
 	// MaxTurns caps each run; 0 means the engine default.
 	MaxTurns int
+	// MaxOutputTokens caps each response's output tokens below the model's limit; 0 means
+	// settings.json's maxOutputTokens, else the model's limit.
+	MaxOutputTokens int
 	// Compactor is "digest" (the default) or "summary".
 	Compactor string
 	// Logger receives diagnostics; nil discards them.
 	Logger *slog.Logger
 
-	// Interactive means a person can answer approval questions (see Runtime.Approvals) and that a
-	// missing model is not fatal: the runtime starts without one and Runtime.Notice says how to
-	// choose one.
+	// Interactive means a missing model is not fatal: the runtime starts without one and
+	// Runtime.Notice says how to choose one.
 	Interactive bool
-	// Approval is the starting approval mode; "" means the settings' approvalMode, else
-	// approval.ModeAsk. It applies only when Interactive is set: nobody can answer otherwise.
-	Approval approval.Mode
-
-	// Extend returns extra extensions for the agent. It receives the approval gate, so a front
-	// end can hand it to extensions that start child agents and exempt their start tool.
-	Extend func(gate *approval.Gate) []contract.Extension
+	// PermissionMode is the starting permission mode ("ask", "auto" or "off"); "" means the
+	// settings' permissions.mode, else ask. The permission layer judges every tool call in every
+	// front end; a call it asks about goes to Approver.
+	PermissionMode string
+	// Approver answers the questions the permission layer and the decision hooks ask. Nil means
+	// no one can answer, and such calls are refused (print mode without --approve-tty). The TUI
+	// sets its own on the agent once its program exists (agent.SetApprover).
+	Approver contract.Approver
+	// RunTask runs a subagent's task; pass headless.RunTask. Nil means the agent has no subagent
+	// tool. The app cannot import the headless runner itself.
+	RunTask contract.TaskRunner
 }
 
 // Runtime is an assembled agent and what its front end may change while it runs. It is safe for
@@ -84,12 +95,15 @@ type Runtime struct {
 	sess     contract.Session
 	agent    *agent.Agent
 	skills   []prompt.Skill
-	gate     *approval.Gate
-	prompter *approval.Prompter
+	perms    *permission.Layer
+	tiers    route.Set
 	logger   *slog.Logger
 	notice   string
 
-	mu       sync.Mutex
+	store contract.SessionStore
+	opts  agent.Options // the agent options of the first session, reused by later ones
+
+	mu       sync.Mutex             // guards agent, sess and thinking
 	thinking contract.ThinkingLevel // the level asked for, re-applied (and clamped) on every model switch
 }
 
@@ -116,6 +130,10 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 			return nil, err
 		}
 	}
+	// An absolute home keeps its auth.json a credential path for the permission layer (D-089).
+	if r.home, err = filepath.Abs(r.home); err != nil {
+		return nil, err
+	}
 	if r.settings, err = settings.Load(r.home); err != nil {
 		return nil, err
 	}
@@ -132,11 +150,11 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 	if r.env, err = execenv.NewLocal(cwd); err != nil {
 		return nil, err
 	}
-	sess, resumed, err := openSession(ctx, cfg, r.home, cwd)
+	store, sess, resumed, err := openSession(ctx, cfg, r.home, cwd)
 	if err != nil {
 		return nil, err
 	}
-	r.sess = sess
+	r.store, r.sess = store, sess
 
 	opts, err := r.agentOptions(cfg)
 	if err != nil {
@@ -146,26 +164,35 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 	if err := r.chooseModel(cfg, &opts, resumed); err != nil {
 		return nil, err
 	}
-	if cfg.Interactive {
-		mode := cfg.Approval
-		if mode == "" && r.settings.ApprovalMode != "" {
-			if mode, err = approval.ParseMode(r.settings.ApprovalMode); err != nil {
-				return nil, fmt.Errorf("settings: approvalMode: %w", err)
-			}
-		}
-		if mode == "" {
-			mode = approval.ModeAsk
-		}
-		r.prompter = approval.NewPrompter()
-		r.gate = approval.New(approval.Options{Mode: mode, Ask: r.prompter.Ask, Env: r.env})
-	} else {
-		r.gate = approval.New(approval.Options{Mode: approval.ModeOff})
+	tiers, warnings, err := r.resolver().Tiers(r.settings)
+	if err != nil {
+		return nil, err
 	}
-	opts.Extensions = append(opts.Extensions, r.gate)
-
-	if cfg.Extend != nil {
-		opts.Extensions = append(opts.Extensions, cfg.Extend(r.gate)...)
+	for _, w := range warnings {
+		logger.Warn(w)
 	}
+	r.tiers = tiers
+	layer, err := decide.Load(decide.LoadOptions{Home: r.home, Project: cwd, Backends: r.settings.DecideBackends(), Tiers: tiers, Evict: r.settings.EvictionSettings(), Compaction: r.settings.CompactionSettings(), Logger: logger})
+	if err != nil {
+		return nil, err
+	}
+	// The permission layer goes first: a call it refuses never reaches the decision hooks.
+	r.perms, err = permission.Load(permission.LoadOptions{
+		Config: r.settings.PermissionConfig(), Mode: cfg.PermissionMode, Project: cwd, Auto: layer.PermissionDecider(),
+		Secrets: []string{filepath.Join(r.home, auth.FileName)}, Logger: logger,
+	})
+	if err != nil {
+		return nil, err
+	}
+	opts.Extensions = append(opts.Extensions, r.perms, layer, background.New(background.Options{}))
+	if cfg.RunTask != nil {
+		opts.Extensions = append(opts.Extensions, subagent.New(r.subagentOptions(cfg.RunTask, layer, logger)))
+	}
+	if b := r.settings.CacheBreakpoints(); b != nil {
+		opts.Extensions = append(opts.Extensions, b) // last: it marks the request that is sent
+	}
+	opts.Approver = cfg.Approver
+	r.opts = opts // the template for the agents of later sessions (see sessions.go)
 
 	if resumed {
 		r.agent, err = agent.FromSession(ctx, sess, opts)
@@ -180,14 +207,67 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 	return r, nil
 }
 
-// Close ends the agent's session.
-func (r *Runtime) Close() { r.agent.Close() }
+// subagentOptions wires the subagent tool to the runtime: children run on the parent's model, or the
+// model their agent names (a tier included), under the parent's permission layer, the decision
+// layer and the cache breakpoints, and write sessions of their own that name the parent's.
+func (r *Runtime) subagentOptions(run contract.TaskRunner, layer *decide.Layer, logger *slog.Logger) subagent.Options {
+	return subagent.Options{
+		Run:      run,
+		Home:     r.home,
+		Provider: func() contract.Provider { return r.Agent().Provider() },
+		Resolve: func(ref string) (contract.Provider, error) {
+			c, err := r.resolver().Pick(ref, r.settings)
+			if err != nil {
+				return nil, err
+			}
+			if !r.hasKey(c.Model.Provider) {
+				return nil, &NeedKeyError{Provider: c.Model.Provider, EnvVar: bifrostx.EnvVar(c.Model.Provider)}
+			}
+			return contract.OpenProvider(c.Model.Provider, c.Model.ID)
+		},
+		Inherit: func(p subagent.Parent) []contract.Extension {
+			exts := []contract.Extension{r.perms.ForChild(p.CustomEntries(permission.GrantEntryType), permission.UserMessages(p.Messages)), layer}
+			if b := r.settings.CacheBreakpoints(); b != nil {
+				exts = append(exts, b)
+			}
+			return exts
+		},
+		NewSession: func(ctx context.Context, cwd, name string) (contract.Session, error) {
+			s, err := r.store.Create(ctx, contract.CreateOptions{CWD: cwd, ParentSession: r.parentRef(ctx, r.Session())})
+			if err != nil {
+				return nil, err
+			}
+			if _, err := s.Append(ctx, &contract.SessionInfoEntry{Name: name}); err != nil {
+				return nil, err
+			}
+			return s, nil
+		},
+		Builtin: builtin.Options{AllowWritesOutsideCWD: r.settings.PermissionConfig().AllowWritesOutsideCWD},
+		Logger:  logger,
+	}
+}
+
+// Close ends the agent's session, removing its file when nothing was said in it.
+func (r *Runtime) Close() {
+	r.Agent().Close()
+	discardIfEmpty(r.Session(), r.logger)
+}
 
 // Agent returns the agent. Front ends drive it directly (Prompt, Steer, Abort, …).
-func (r *Runtime) Agent() *agent.Agent { return r.agent }
+// It changes when the session does (NewSession, ResumeSession, Fork): front ends read it again
+// after a switch.
+func (r *Runtime) Agent() *agent.Agent {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.agent
+}
 
 // Session returns the session the agent writes to.
-func (r *Runtime) Session() contract.Session { return r.sess }
+func (r *Runtime) Session() contract.Session {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.sess
+}
 
 // Env returns the working directory's execution environment.
 func (r *Runtime) Env() contract.ExecEnv { return r.env }
@@ -208,59 +288,70 @@ func (r *Runtime) Expand(ctx context.Context, text string) (string, error) {
 	return out, err
 }
 
-// Approvals returns the questions the approval gate asks, or nil for a runtime that is not
-// Interactive.
-func (r *Runtime) Approvals() *approval.Prompter { return r.prompter }
+// Tiers returns the model tiers settings.json names (models.tiers), as passed to the decision
+// layer. A tier left out uses the session's model.
+func (r *Runtime) Tiers() route.Set { return r.tiers }
 
-// ApprovalMode returns the current approval mode.
-func (r *Runtime) ApprovalMode() approval.Mode { return r.gate.Mode() }
+// PermissionMode returns the current permission mode.
+func (r *Runtime) PermissionMode() permission.Mode { return r.perms.Mode() }
 
-// SetApprovalMode changes the approval mode for this session; it applies from the next tool call.
-// It does nothing for a runtime that is not Interactive.
-func (r *Runtime) SetApprovalMode(m approval.Mode) {
-	if r.prompter != nil {
-		r.gate.SetMode(m)
-	}
+// AutoModeReady reports whether auto mode has a classifier: the permission hook is on in
+// hooks.json with a backend. Without one, auto mode asks as ask mode does.
+func (r *Runtime) AutoModeReady() bool { return r.perms.AutoReady() }
+
+// SetPermissionMode changes the permission mode for this session; it applies from the next tool
+// call.
+func (r *Runtime) SetPermissionMode(m permission.Mode) error { return r.perms.SetMode(m) }
+
+// SavePermissionMode makes the current permission mode the default for new sessions
+// (permissions.mode in settings.json).
+func (r *Runtime) SavePermissionMode() error {
+	return settings.SavePermissionMode(r.home, r.perms.Mode())
 }
 
-// SaveApprovalMode makes the current approval mode the default for new sessions.
-func (r *Runtime) SaveApprovalMode() error {
-	return settings.SaveApprovalMode(r.home, string(r.gate.Mode()))
-}
-
-// ResetApprovals forgets the tools allowed for the rest of the session.
-func (r *Runtime) ResetApprovals() { r.gate.ResetAllowed() }
-
-func openSession(ctx context.Context, cfg Config, home, cwd string) (contract.Session, bool, error) {
+// openSession returns the session store and the session to write to: a resumed one (resumed=true),
+// a new one in home, or a new in-memory one with NoSession.
+func openSession(ctx context.Context, cfg Config, home, cwd string) (store contract.SessionStore, s contract.Session, resumed bool, err error) {
 	if cfg.NoSession {
-		s, err := session.NewMemory(session.Options{}).Create(ctx, contract.CreateOptions{CWD: cwd})
-		return s, false, err
+		mem := session.NewMemory(session.Options{})
+		s, err = mem.Create(ctx, contract.CreateOptions{CWD: cwd})
+		return mem, s, false, err
 	}
-	store := session.NewJSONL(home, session.Options{})
+	jsonl := session.NewJSONL(home, session.Options{})
 	switch {
 	case cfg.Resume != "" && strings.HasSuffix(cfg.Resume, ".jsonl"):
-		s, err := store.OpenFile(ctx, cfg.Resume)
-		return s, true, err
+		s, err = jsonl.OpenFile(ctx, cfg.Resume)
+		return jsonl, s, true, err
 	case cfg.Resume != "":
-		s, err := store.Open(ctx, cfg.Resume)
-		return s, true, err
+		s, err = jsonl.Open(ctx, cfg.Resume)
+		return jsonl, s, true, err
 	case cfg.Continue:
-		list, err := store.List(ctx, contract.ListFilter{CWD: cwd, Limit: 1})
+		list, err := jsonl.List(ctx, contract.ListFilter{CWD: cwd})
 		if err != nil {
-			return nil, false, err
+			return nil, nil, false, err
 		}
-		if len(list) == 0 {
-			return nil, false, fmt.Errorf("no session to continue in %s", cwd)
+		// The newest session with something in it: one opened and left without a word is no
+		// conversation to continue.
+		for _, sum := range list {
+			if !emptySummary(sum) && !subagent.IsChildSession(sum.Name) {
+				s, err = jsonl.Open(ctx, sum.ID)
+				return jsonl, s, true, err
+			}
 		}
-		s, err := store.Open(ctx, list[0].ID)
-		return s, true, err
+		return nil, nil, false, fmt.Errorf("no session to continue in %s", cwd)
 	}
-	s, err := store.Create(ctx, contract.CreateOptions{CWD: cwd})
-	return s, false, err
+	s, err = jsonl.Create(ctx, contract.CreateOptions{CWD: cwd})
+	return jsonl, s, false, err
+}
+
+// newToolRegistry returns a registry of the built-in tools. Every agent has its own, since the
+// extensions that add tools (subagent, background jobs) do so in each agent's setup.
+func (r *Runtime) newToolRegistry() (*tool.Registry, error) {
+	return tool.NewRegistry(builtin.All(builtin.Options{AllowWritesOutsideCWD: r.settings.PermissionConfig().AllowWritesOutsideCWD})...)
 }
 
 func (r *Runtime) agentOptions(cfg Config) (agent.Options, error) {
-	reg, err := tool.NewRegistry(builtin.All(builtin.Options{})...)
+	reg, err := r.newToolRegistry()
 	if err != nil {
 		return agent.Options{}, err
 	}
@@ -268,7 +359,7 @@ func (r *Runtime) agentOptions(cfg Config) (agent.Options, error) {
 	cs := r.settings.CompactionSettings()
 	home := r.home
 	opts := agent.Options{
-		Tools: reg, Env: r.env, Files: execenv.NewTracker(), CWD: r.env.CWD(), MaxTurns: cfg.MaxTurns,
+		Tools: reg, Env: r.env, Files: execenv.NewTracker(), CWD: r.env.CWD(), MaxTurns: cfg.MaxTurns, MaxOutputTokens: cmp.Or(cfg.MaxOutputTokens, r.settings.MaxOutputTokens),
 		Logger: r.logger, Compaction: &cs,
 		SystemBuilder: func(ctx context.Context, pc contract.PromptContext) ([]contract.Section, error) {
 			pc.GlobalDir = home
@@ -340,7 +431,8 @@ func (r *Runtime) chooseModel(cfg Config, opts *agent.Options, resumed bool) err
 
 // UseCredentials makes the providers registered by bifrostx read API keys from home's auth.json
 // first and from their environment variables second (pi's order), and returns the store. Keys
-// added to the store later are used from the next request on.
+// added to the store later are used from the next request on. The rest of the current default
+// client's configuration (base URLs, keys given in code) is kept.
 func UseCredentials(home string) (*auth.Store, error) {
 	creds, err := auth.Open(home)
 	if err != nil {
@@ -352,16 +444,37 @@ func UseCredentials(home string) (*auth.Store, error) {
 			byEnv[env] = p
 		}
 	}
-	bifrostx.SetDefault(bifrostx.New(bifrostx.Config{
-		MaxRetries: 2, Models: catalog.Lookup,
-		Getenv: func(name string) string {
-			if p, ok := byEnv[name]; ok {
-				if k := creds.Key(p); k != "" {
-					return k
-				}
+	credsClient.Lock()
+	defer credsClient.Unlock()
+	cur := bifrostx.Default()
+	cfg := cur.Config()
+	if cfg.Models == nil {
+		cfg.Models = catalog.Lookup
+	}
+	// When the default client is one made here, wrap what it wrapped, not it: otherwise each call
+	// adds a layer, and a later home falls back to an earlier home's keys.
+	getenv := cfg.Getenv
+	if cur == credsClient.made {
+		getenv = credsClient.base
+	}
+	cfg.Getenv = func(name string) string {
+		if p, ok := byEnv[name]; ok {
+			if k := creds.Key(p); k != "" {
+				return k
 			}
-			return os.Getenv(name)
-		},
-	}))
+		}
+		return getenv(name)
+	}
+	// The replaced client is not closed: providers opened from it keep using it (SetDefault).
+	c := bifrostx.New(cfg)
+	credsClient.made, credsClient.base = c, getenv
+	bifrostx.SetDefault(c)
 	return creds, nil
+}
+
+// credsClient is the client UseCredentials last made the default, and the Getenv it wrapped.
+var credsClient struct {
+	sync.Mutex
+	made *bifrostx.Client
+	base func(string) string
 }

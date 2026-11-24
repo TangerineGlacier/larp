@@ -197,8 +197,12 @@ func TestSnapshotAndHelpers(t *testing.T) {
 	}
 	code := 2
 	for _, s := range []snapshot{
-		{State: stateRunning}, {State: stateExited, ExitCode: &code}, {State: stateTimedOut},
-		{State: stateFailed, Err: "boom"}, {State: stateKilled, Signal: "SIGKILL"}, {State: stateKilled},
+		{State: stateRunning},
+		{State: stateExited, ExitCode: &code},
+		{State: stateTimedOut},
+		{State: stateFailed, Err: "boom"},
+		{State: stateKilled, Signal: "SIGKILL"},
+		{State: stateKilled},
 	} {
 		if s.String() == "" {
 			t.Fatalf("empty description for %+v", s)

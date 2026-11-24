@@ -138,6 +138,11 @@ func TestRules(t *testing.T) {
 		{"agent imports bifrost", Package{ImportPath: m("agent"), Imports: []string{"github.com/maximhq/bifrost/core/schemas"}}, "bifrost-only-in-bifrostx"},
 		{"bifrostx may import bifrost", Package{ImportPath: m("bifrostx"), Imports: []string{"github.com/maximhq/bifrost/core", m("contract")}}, ""},
 		{"upward import", Package{ImportPath: m("tool"), Imports: []string{m("agent")}}, "layering"},
+		{"decide hook imports settings", Package{ImportPath: m("decide/route"), Imports: []string{m("settings")}}, "layering"},
+		{"decide hook imports session", Package{ImportPath: m("decide/context"), Imports: []string{m("session")}}, "layering"},
+		{"decide hook uses classify", Package{ImportPath: m("decide/permission"), Imports: []string{m("decide/classify"), m("decide/policy"), m("contract")}}, ""},
+		{"decide wires hooks", Package{ImportPath: m("decide"), Imports: []string{m("decide/permission"), m("decide/route")}}, ""},
+		{"classify imports policy ok", Package{ImportPath: m("decide/classify"), Imports: []string{m("decide/policy")}}, ""},
 		{"sideways import", Package{ImportPath: m("session"), Imports: []string{m("prompt")}}, "layering"},
 		{"downward import ok", Package{ImportPath: m("agent"), Imports: []string{m("tool"), m("event"), m("contract")}}, ""},
 		{"contract imports core", Package{ImportPath: m("contract"), Imports: []string{m("event")}}, "layering"},
@@ -167,6 +172,9 @@ func TestRankLongestPrefix(t *testing.T) {
 	cases := map[string]int{
 		"contract": 0, "tool": 2, "tool/builtin": 3, "internal/textedit": 1,
 		"internal/archtest": 7, "cmd/larp-rpc": 7, "agent": 4,
+		"decide": 4, "decide/policy": 1, "decide/classify": 2, "decide/decisionlog": 2,
+		"decide/permission": 3, "decide/route": 3, "decide/context": 3, "decide/tools": 3,
+		"internal/bashparse": 1,
 	}
 	for path, want := range cases {
 		got, ok := Rank(path)

@@ -5,22 +5,190 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
-- **TUI decoupled from the CLI** (D-074): `core/app` builds the agent (settings, credentials, session, tools,
-  prompt, compaction, skills, model, approvals) for both print mode and the TUI. The TUI moved to
-  `core/cmd/larp/internal/tui` and only renders events and forwards input through `app.Runtime`.
+- **Subagents and background jobs** (CORE-127, CORE-128; D-100; `docs/subagents.md`; from the `subagents-branch`, ported
+  onto the permission layer): the `subagent` tool, pi's: one agent and task, several side by side (up to 8, four at a
+  time) or a chain with `{previous}`, run by child agents with their own context that return a final report and a usage
+  line. Agents are Markdown files in `$LARP_HOME/agents` and `.larp/agents` (project ones need your approval once per
+  session) with a read-only built-in `scout` as the default; an agent can name a tier as its model. Children run under
+  the parent's permission layer (mode, rules, grants, classifier), their questions come to your dialog titled
+  `Subagent <name>:`, and they never get the tool themselves. Each child writes a session of its own that names the
+  parent's (left out of `/resume` and `-c`), and its cost counts in the parent's totals. `bg_start`, `bg_output`,
+  `bg_list` and `bg_kill` run shell commands in the background; `bg_start` is judged as `bash` is. New:
+  `ToolContext.Approver`, `TaskOptions.Approver` and `Session`, `contract.TaskRunner`, `permission.Layer.ForChild`.
+  Fixed on the way: `/new` reused one tool registry, which fails once an extension adds tools. `larp-rpc` does not offer
+  the tool yet.
+
+- **TUI fixes after the TUI-track merge:** a paste goes to the open input (the `/login` key prompt, a picker's filter)
+  instead of the editor behind it, and nowhere while an approval question is open; switching to `auto` without a
+  classifier set up says that it asks like `ask` mode.
+
+- **Context eval** (Sprint 18, CORE-112; `core/internal/routeeval/README.md`): the routing eval's harness runs long
+  sessions: a task may have several `prompts`, sent one after another to the same `larp-rpc`, and `hidden` acceptance
+  tests kept out of the workspace until the check. Five such tasks (`testdata/longtasks`), five setups (baseline,
+  eviction, decision compaction, both, eager eviction), a setup's own settings merged over the shared ones, and a
+  context report: context size per call, cache hit ratio and misses, compactions, evictions, cost and pass rate.
+  `TestContextEval` (build tag `eval`) runs it live. Results of the first run are in
+  `core/internal/routeeval/CONTEXT_REPORT.md`: neither hook changed the pass rate, context size or cost, so both stay
+  in shadow mode (D-099). Both evals now append each result as it comes, resume from the `results.jsonl` they find
+  (a run of some setups or tasks keeps the others), and stop starting runs once the provider account is out of credits
+  instead of retrying it as a network failure.
+
+- **Sprint 18 review fixes** (D-098): eviction's batching count starts over after a compaction (it waited until the
+  old turn count was passed), and a compaction cancelled while the `compact` hook's classifier is asked is recorded as
+  `aborted` instead of panicking in the decision record (caught, but the record was lost). Eviction on a steering
+  message, mid-run, is now a recorded decision. Eviction checks `minSavedTokens` against the `maxItems` results one
+  call asks about, not all the old ones (it could ask about a batch too small to pass), and a cache miss on a request
+  sent to another model than the agent's (the route hook) is priced at that model's cache-read price from the catalog
+  (it counted reading as free).
+
+- **Decision-model compaction** (Sprint 18, CORE-111; D-097; `docs/context.md`): the `compact` decision hook lets a
+  classifier plan compaction message by message: keep, summarize or drop each message or tool group older than the
+  recent tail, in batched calls. Summaries come from the Summary compactor, one call per run, or the digest. The plan
+  goes through the engine's usual repair; a classifier that is down, an unusable plan or one that frees too little
+  falls back to the agent's compactor with a warning. Shadow by default: the agent's compactor runs as before and both
+  plans are recorded side by side. For extensions: `CompactionPrep.Compactor` in a `BeforeCompact` hook, and
+  `compaction.Summary.SummarizeRun`.
+
+- **Relevance eviction** (Sprint 18, CORE-110; D-096; `docs/context.md`): the `evict` decision hook replaces old tool
+  output the assistant no longer needs with a one-line stub that names the tool and its arguments. One batched
+  classifier call with a yes/no question per result, at the start of a run only (never in the middle of one, so the
+  cached prefix stays still), at most every 5 turns, only for results older than the last 6 turns, and only when it
+  saves enough to pay for rewriting the cache. Each eviction is a `context_edit` session entry, so resume and pi see
+  the same view. Shadow by default (`hooks.evict`); `eviction` in `settings.json` sets the counts. For extensions:
+  `RequestState.ContextEdits` makes a `PrepareRequest` hook's edit to a tool result permanent.
+
+- **Cache stats** (Sprint 18, CORE-114; D-095): `usage` events carry `cache` (this call) and `cumulativeCache` (the run
+  so far), `agent_end` carries the run's `cache`, and `get_session_stats` the session's: prompt, read and write tokens
+  and the hit ratio. `larp -p --mode json` ends each run with the `agent_end` line. Absent when no prompt tokens were
+  reported, so recorded streams still round-trip. Pi's cache-miss detection is ported too (`cache.Detector`,
+  `cache.Waste`): a `usage` event carries `cacheMiss` when a call billed again more than 1024 tokens the previous call
+  had cached (with the cost, the idle time and whether the model changed), `agent_end` and `get_session_stats` carry
+  `cacheWaste` totals.
+
+- **Prompt-cache breakpoints** (Sprint 18, CORE-113; D-094): `larp` and `larp-rpc` now mark the stable prefix of every
+  request (the system prompt, the tools and the newest message) for providers that cache prompts. The hook is
+  `core/cache`, the former `cachebreak` example, moved. `promptCache` in `settings.json` turns it off, sets the TTL
+  (`5m` or `1h`) or leaves the newest message unmarked. Providers that do not cache never see the hints.
+
+- **Bug bash** (Sprint 17, CORE-109): `larp` without `-p` now refuses to start the UI when stdout is not a terminal (it
+  drew into files and pipes, and on Windows took over the console, which hung CI). `maxOutputTokens` in `settings.json`
+  caps each response for the TUI and `larp-rpc` as `--max-output-tokens` does; the flag wins. CORE-126 (escalate a stuck
+  run) written up.
+- **Routing eval** (Sprint 17, CORE-108; D-093): `core/internal/routeeval` runs twelve small Go repository tasks (with
+  protected tests and reference fixes) through `larp-rpc` over the RPC protocol under four setups (frontier only, mid
+  only, mid with escalation, the full router) and reports pass rate, cost, tokens, turns, escalations and routed
+  requests. Free-tier providers can be put behind a rate limiter with longer retries, and runs that end in a provider
+  overload are run again. `TestRoutingEval` (build tag `eval`) runs it live; see `core/internal/routeeval/README.md`.
+  Run 1 results are in `core/internal/routeeval/REPORT.md`.
+- **`--max-output-tokens`** (`larp`, `larp-rpc`; `app.Config.MaxOutputTokens`, `rpc.Options.MaxOutputTokens`): caps each
+  response's output tokens below the model's limit. Requests used to ask for the whole limit (pi does too), and
+  OpenRouter reserves credit for it, so a small balance could not use a model with a large output limit. A cap above a
+  model's limit is clamped to it.
+- **Request router** (Sprint 17, CORE-107; D-092): the `route` decision hook picks the tier, and the tier's thinking
+  level, for each request. On a user message (and a retry after a failure) it asks how hard the step is (`difficulty`,
+  five levels; `thresholds.frontier` and `thresholds.mid`); a continuation stays on the run's model, and within a run it
+  only moves up, to keep the prompt cache. A session on the frontier tier (after an escalation) is never routed down; a
+  model picked outside the tiers is never routed. Routes are recorded as `model_change`. Shadow by default. See
+  `docs/routing.md`.
+- **Verify-then-escalate** (Sprint 17, CORE-106; D-091): the `escalate` decision hook checks each turn that did work, and
+  the end of a run that did, with three questions (`ignored_failure`, `unrequested_changes`, `false_success`). A flag at
+  or above its threshold switches the session from the small or mid tier to the frontier tier, sticky, with a note and
+  one more turn when the run would otherwise end. Recorded as `model_change` plus a decision record. Shadow by default.
+  See `docs/routing.md`.
+- **Model tiers** (Sprint 17, CORE-105; D-090): `models.tiers` in `settings.json` names the `small`, `mid` and `frontier`
+  models the routing hooks will choose between, each a `--model` reference (`"anthropic/claude-sonnet-5-5:high"`). A
+  reference that does not resolve stops `larp` and `larp-rpc` with the resolver's message. A tier left out uses the
+  session's model, with a warning when a routing hook is active. `larp --list-tiers` shows the tiers with context window
+  and prices; `--model tier:mid` starts on a tier's model. The resolved tiers reach the decision layer as values
+  (`decide/route`), so `decide` still does not import `settings`.
+- **Gemini Decisions API backend** (Sprint 17, CORE-125): `type: "gemini"` in `decide.backends` asks Google's
+  `gemini-decision-1` (`POST <url>/decisions`, key in `x-goog-api-key`; `url` and `model` default to Google's). It can be
+  any tier of a hook, typically the middle one between a small local model and a large one. Usage is priced on input
+  tokens; a request blocked by Google's safety filters fails with the filter's code, not retried. System One and Gemini
+  now share their HTTP and answer handling (`classify/hosted.go`).
+- **Permission modes and rules** (Phase 3, Sprint 16, CORE-100 and CORE-101; D-080, D-081; contract additions in
+  [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md)). **Behaviour change:** tool calls that are not reads now ask first
+  (`--permission-mode ask`, the default). `larp -p` has no one to ask, so those calls are refused and the model is told;
+  pass `--permission-mode off` (or `permissions.mode: "off"`) for the old behaviour, ideally in a sandbox. Reads inside the
+  working directory and read-only shell commands never ask. `core/permission` adds hard deny rules that apply in every
+  mode (recursive removal of the root, home or working directory, force pushes, `git reset --hard`, disk formatting,
+  shutdown, writes outside the working directory), `permissions.allow` and `permissions.deny` in `settings.json` (a
+  project's `.larp/settings.json` can only add deny rules), "allow always" grants that survive resuming a session, and
+  RPC `set_permission_mode`. Shell commands are understood through the new `core/internal/bashparse` (pipes, lists,
+  subshells, `$(...)`, `sudo`/`env`/`xargs` wrappers, `cd`, redirections, paths inside or outside the working directory),
+  built on `mvdan.cc/sh/v3`.
+- **Auto mode** (CORE-102; D-082): with `--permission-mode auto` and the `permission` hook `on` in `hooks.json`, a call
+  that no rule settles is classified: its risk tier (`read`, `edit`, `exec`, `external`, `destructive`) and whether it is
+  what the user asked for. `read`, `edit` and `exec` run; `external` and `destructive` ask (`actions.auto.<tier>` changes
+  that); a call that looks like something the user did not ask for is asked about; an answer the classifier is unsure of
+  counts as one tier riskier; a classifier that fails asks. The classifier never sees tool output or the assistant's
+  text. In `shadow` mode the hook only logs what auto mode would have done, in any permission mode.
+- **Shadow mode and the approval contract** (Phase 3, Sprint 15, CORE-095 to CORE-099; D-076 to D-079; contract
+  additions in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md)): an on-device classifier backend for `llama-server`
+  (`type: "llama-server"` in `decide.backends`; answers from the log-probabilities of single-token labels); the
+  decision layer is wired into `larp` and `larp-rpc` (`decide.Load`, `decide.Setup`) with a `decision` event, and a
+  `larp replay <session> --policy hooks.json` command (plus `scripts/plot-decisions.py`) that runs the hooks in shadow
+  over a recorded session with no model; hooks can ask the user: a new `Ask` verdict, a host `Approver`, the
+  `approval_request`/`approval_resolved` events, a dialog in the interactive TUI, pi's `extension_ui_request` over RPC
+  (`--approval-timeout`), and `larp -p --approve-tty`. Behaviour is unchanged until a hook is implemented
+  (Sprint 16): without an approver an ask blocks the call, and nothing asks yet.
+- **Decision layer foundation** (Phase 3, Sprint 14, CORE-089 to CORE-094; D-072 to D-075; contract additions in
+  [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md), contract version still 2.0.0): classifier backends in
+  `core/decide/classify` (a TypeSafe System One client, a chat-model fallback that asks for JSON, and a tiered
+  classifier with confidence floors), the policy file `hooks.json` in `core/decide/policy` (user and project files, a
+  project can only tighten), and decision records as `larp.decision` session entries in `core/decide/decisionlog`.
+  `settings.json` takes `decide.backends`; `larp --show-policy` and `larp decisions <session>` are new; `larptest`
+  has `MockClassifier`. No hook uses them yet (Sprint 15), so behaviour is unchanged.
+- **Fix: the transcript re-wraps when the window is resized.** Only assistant replies were re-rendered for a new
+  width. User messages, tool lines, notes and errors kept the wrapping of the width they arrived at, so the text
+  broke apart when a window opened beside the terminal.
+  - The transcript is now a list of blocks that render themselves for the current width, cached per width.
+  - Errors wrap like everything else.
+  - The viewport soft-wraps whatever a block cannot, such as a long code line, instead of cutting it off.
+
+- **Fix: scrolling left the TUI.** The mouse wheel scrolled the terminal's own scrollback, past the TUI.
+  - The TUI now draws in the alternate screen and takes the mouse. The wheel scrolls the transcript, or the list
+    in an open picker.
+  - New output no longer pulls the view back down while you read further up; the status line says it is scrolled
+    up, and sending something returns to the end.
+  - Selecting text now takes shift+drag, as in other full-screen terminal apps.
+  - Also fixed: when the completion menu opened or the editor grew, one frame was drawn taller than the window, and
+    a long status line could wrap onto an extra row.
+
+- **Prompt editor** (TUI-008):
+  - Multi-line editing: shift+enter, or ctrl+j where the terminal cannot tell shift+enter apart. The editor grows
+    to 8 rows.
+  - ↑/↓ walk the session's prompts.
+  - While the agent works, alt+enter queues a follow-up; the queue is shown above the editor.
+  - Typing `/` opens a completion menu of the commands and skills; tab or enter accepts.
+- **Sessions in the TUI** (TUI-009): `/resume [id]` (a filterable list of this directory's sessions), `/new`,
+  `/fork` (branch before an earlier message, which comes back in the editor) and `/name <text>`. `app.Runtime`
+  switches the agent, keeping the model, the permission mode and increasing `seq`; each session keeps its own
+  permission grants (D-089), and the new agent asks through the TUI's approval dialog like the first.
+- **Footer and `/thinking`** (TUI-010):
+  - A line under the status bar shows context use against the window, session cost, cache reads, tokens and the
+    thinking level.
+  - `/thinking [level]` sets the level, and ctrl+t cycles it.
+  - Retries and compaction show in the status pill.
+
+- **TUI decoupled from the CLI** (D-088): `core/app` builds the agent (settings, credentials, session, tools,
+  prompt, compaction, skills, model, and the permission and decision layers) for both print mode and the TUI. The TUI
+  moved to `core/cmd/larp/internal/tui` and only renders events and forwards input through `app.Runtime`.
 - **`/model` in the TUI:** a filterable picker over every provider's models. Providers with a key come first, and the
   current model is marked. Choosing a model whose provider has no key asks for one. `/model provider/id[:level]`
   switches directly, and a reference the catalog lacks (`ollama/<model>`) can be typed. The choice is saved as
   `defaultProvider`/`defaultModel`.
-- **Providers and credentials** (D-072): `/login [provider]` stores an API key in `$LARP_HOME/auth.json` (pi's shape,
+- **Providers and credentials** (D-086): `/login [provider]` stores an API key in `$LARP_HOME/auth.json` (pi's shape,
   0600), and `/logout <provider>` removes it. A stored key wins over the environment variable. `larp-rpc` reads the
-  same file. `larp` without any key now opens the TUI with a hint instead of exiting.
-- **Tool-call approvals** (D-073): before a tool call runs, the TUI shows what it will do (the command, the edit as
-  `-`/`+` lines, the start of a written file) and why it is risky. The answers are **y** (allow), **a** (always allow
-  this tool for the session) and **n** (deny; the model is told to wait). There are three modes: `ask` asks about
-  every change, `risky` asks only about destructive or large changes, and `off` never asks. Change the mode with ⇧tab
-  or `/approvals ask|risky|off` at any time, save it as the default with `/approvals save`, or start with
-  `larp --approve <mode>` or `approvalMode` in `settings.json`. Read-only tools never ask, and print mode never asks.
+  same file. `larp` without any key now opens the TUI with a hint instead of exiting. Reading `auth.json` always asks
+  (D-085, D-089), also when `LARP_HOME` or `--home` is a relative path (both binaries now make the home absolute).
+  Opening a second home in one process no longer falls back to the first home's stored keys.
+- **One approval engine** (D-089, merging `main` into Phase 3): the permission layer judges every tool call; the
+  short-lived `core/approval` gate (D-087), its `risky` mode, `--approve`, `approvalMode` and `/approvals reset` are
+  gone. The TUI's question shows what the call will do (the command, an edit as `-`/`+` lines, the start of a written
+  file) with the permission layer's choices: allow once, allow always (the rule it names), or deny with a note.
+  ⇧tab cycles `ask` → `auto` → `off`; `/permissions [ask|auto|off|save]` (or `/approvals`) sets the mode or saves it
+  as `permissions.mode`.
 
 - **Interactive TUI** (M7, first cut; D-071): `larp` without `-p` opens a Bubble Tea TUI in `core/cmd/larp` with
   streamed markdown replies (glamour), highlighted code blocks (`ctrl+y` copies the last one), tool calls with live

@@ -1,0 +1,24 @@
+{
+  "prompts": [
+    "Run the tests in this repository. One of them fails: find the cause and fix it.",
+    "Add `func (s *Store) Transfer(sku, from, to string, qty int) error` to package inventory. It moves qty units of sku from warehouse `from` to warehouse `to`, all or nothing. A qty of zero or less returns an error matching `ErrInvalidQuantity`; when `from` has fewer than qty units of the SKU (or none), it returns an error matching `ErrNotEnough` and changes nothing. Moving the last units out of a warehouse leaves no item behind there, as Remove does.",
+    "In package report, add `func LowStock(s *inventory.Store, threshold int) []Line`: one Line for every item whose quantity is below threshold, sorted by SKU and then by warehouse.",
+    "Rename the field `Item.Qty` to `Item.Quantity` everywhere in the repository. Everything must still build and the tests must pass.",
+    "In package report, add `func CSV(w io.Writer, lines []Line) error`. It writes a header row `sku,name,warehouse,quantity` and then one row per line in the order given, using encoding/csv."
+  ],
+  "check": [
+    "go",
+    "test",
+    "-timeout",
+    "60s",
+    "./..."
+  ],
+  "protect": [
+    "inventory/store_test.go"
+  ],
+  "hidden": [
+    "inventory/transfer_test.go",
+    "report/report_test.go"
+  ],
+  "difficulty": "medium"
+}

@@ -1,0 +1,12 @@
+{
+  "prompt": "The test for Sum fails. Fix the bug in sum.go so `go test ./...` passes.",
+  "check": [
+    "go",
+    "test",
+    "./..."
+  ],
+  "protect": [
+    "sum_test.go"
+  ],
+  "difficulty": "easy"
+}

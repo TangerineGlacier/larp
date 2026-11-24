@@ -8,7 +8,7 @@ Time for integration bugs from teammates moving to contract 2.0 and from real-mo
 
 ## Acceptance criteria
 
-- [ ] Every bug fixed has a regression test
+- [x] Every bug fixed has a regression test
 
 ## Status (2026-11-13)
 

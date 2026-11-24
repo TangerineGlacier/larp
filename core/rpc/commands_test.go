@@ -3,7 +3,9 @@ package rpc
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +15,7 @@ import (
 	"github.com/TangerineGlacier/larp/core/execenv"
 	"github.com/TangerineGlacier/larp/core/larptest"
 	"github.com/TangerineGlacier/larp/core/session"
+	"github.com/TangerineGlacier/larp/core/subagent"
 )
 
 var registerCmdOnce sync.Once
@@ -555,4 +558,122 @@ func TestShutdownStopsBash(t *testing.T) {
 		t.Fatal("Serve did not return while a command was running")
 	}
 	c.done <- nil
+}
+
+// fakePermissions is a PermissionControl that accepts three modes.
+type fakePermissions struct{ mode string }
+
+func (f *fakePermissions) PermissionMode() string { return f.mode }
+func (f *fakePermissions) SetPermissionMode(m string) error {
+	switch m {
+	case "ask", "auto", "off":
+		f.mode = m
+		return nil
+	}
+	return fmt.Errorf("permission mode must be one of ask, auto or off, not %q", m)
+}
+
+func TestSetPermissionMode(t *testing.T) {
+	perms := &fakePermissions{mode: "ask"}
+	c := startServer(t, Options{Provider: larptest.NewMockProvider(), Permissions: perms})
+	ready := c.next()
+	if ready.Ready == nil || !slices.Contains(ready.Ready.Capabilities, contract.RPCSetPermissionMode) {
+		t.Fatalf("ready does not list set_permission_mode: %+v", ready.Ready)
+	}
+	r, _ := c.response(c.send(map[string]any{"type": "set_permission_mode", "permissionMode": "off"}))
+	var data struct{ Mode string }
+	if !r.Success || json.Unmarshal(r.Data, &data) != nil || data.Mode != "off" || perms.mode != "off" {
+		t.Errorf("%+v mode=%q", r, perms.mode)
+	}
+	fail(t, c, map[string]any{"type": "set_permission_mode", "permissionMode": "yolo"}, contract.RPCErrInvalidParams)
+	fail(t, c, map[string]any{"type": "set_permission_mode"}, contract.RPCErrInvalidParams)
+	if perms.mode != "off" {
+		t.Errorf("a refused mode changed the mode to %q", perms.mode)
+	}
+
+	// With no permission layer the server does not offer the command.
+	c2 := startServer(t, Options{Provider: larptest.NewMockProvider()})
+	if ready := c2.next(); slices.Contains(ready.Ready.Capabilities, contract.RPCSetPermissionMode) {
+		t.Error("ready lists a command the server cannot run")
+	}
+	fail(t, c2, map[string]any{"type": "set_permission_mode", "permissionMode": "off"}, contract.RPCErrUnsupported)
+}
+
+// CORE-114: get_session_stats reports the hit ratio over the whole session.
+func TestSessionStatsCache(t *testing.T) {
+	i64 := func(n int64) *int64 { return &n }
+	p := larptest.NewMockProvider(
+		larptest.Turn().Text("first").UsagePatch(contract.UsagePatch{InputTokens: i64(100), OutputTokens: i64(5), CacheWriteTokens: i64(900)}).Build(),
+		larptest.Turn().Text("second").UsagePatch(contract.UsagePatch{InputTokens: i64(100), OutputTokens: i64(5), CacheReadTokens: i64(900)}).Build(),
+	)
+	c := startServer(t, Options{Provider: p, Store: session.NewJSONL(t.TempDir(), session.Options{})})
+	c.next()
+	for _, m := range []string{"one", "two"} {
+		c.response(c.send(map[string]any{"type": "prompt", "message": m}))
+		c.until(contract.EventAgentEnd)
+	}
+	st := call[contract.SessionStats](t, c, map[string]any{"type": "get_session_stats"})
+	want := contract.CacheStats{PromptTokens: 2000, ReadTokens: 900, WriteTokens: 900, HitRatio: 0.45}
+	if st.Cache == nil || *st.Cache != want {
+		t.Errorf("cache %+v, want %+v", st.Cache, want)
+	}
+	// The second call read 900 of the 1000 the first had cached: a miss of 100, under the noise floor.
+	if st.CacheWaste == nil || st.CacheWaste.MissCount != 0 {
+		t.Errorf("waste %+v", st.CacheWaste)
+	}
+	// A session without usage has none.
+	c.response(c.send(map[string]any{"type": "new_session"}))
+	if st := call[contract.SessionStats](t, c, map[string]any{"type": "get_session_stats"}); st.Cache != nil {
+		t.Errorf("empty session cache %+v", st.Cache)
+	}
+}
+
+// CORE-114: get_session_stats totals the cache misses of the whole session.
+func TestSessionStatsCacheWaste(t *testing.T) {
+	i64 := func(n int64) *int64 { return &n }
+	p := larptest.NewMockProvider(
+		larptest.Turn().Text("first").UsagePatch(contract.UsagePatch{InputTokens: i64(0), OutputTokens: i64(5), CacheWriteTokens: i64(9000)}).Build(),
+		larptest.Turn().Text("second").UsagePatch(contract.UsagePatch{InputTokens: i64(9500), OutputTokens: i64(5)}).Build(),
+	)
+	c := startServer(t, Options{Provider: p, Store: session.NewJSONL(t.TempDir(), session.Options{})})
+	c.next()
+	for _, m := range []string{"one", "two"} {
+		c.response(c.send(map[string]any{"type": "prompt", "message": m}))
+		c.until(contract.EventAgentEnd)
+	}
+	st := call[contract.SessionStats](t, c, map[string]any{"type": "get_session_stats"})
+	if st.CacheWaste == nil || st.CacheWaste.MissCount != 1 || st.CacheWaste.MissedTokens != 9000 {
+		t.Errorf("waste %+v", st.CacheWaste)
+	}
+}
+
+// recordsASubagent appends the entry a subagent tool leaves in its parent's session, as the tool
+// does during a run.
+type recordsASubagent struct{ once sync.Once }
+
+func (*recordsASubagent) Name() string { return "records-a-subagent" }
+func (r *recordsASubagent) Setup(api contract.ExtensionAPI) error {
+	api.PrepareRequest(func(ctx context.Context, _ *contract.RequestState) error {
+		var err error
+		r.once.Do(func() {
+			data, _ := json.Marshal(subagent.Child{Agent: "scout", Task: "look", EndReason: "completed", Usage: contract.Usage{InputTokens: 1000, OutputTokens: 50, TotalTokens: 1050}})
+			err = api.AppendEntry(ctx, subagent.EntryType, data)
+		})
+		return err
+	})
+	return nil
+}
+
+// get_session_stats counts what subagents used as part of the session.
+func TestSessionStatsIncludeSubagents(t *testing.T) {
+	i64 := func(n int64) *int64 { return &n }
+	p := larptest.NewMockProvider(larptest.Turn().Text("done").UsagePatch(contract.UsagePatch{InputTokens: i64(100), OutputTokens: i64(5)}).Build())
+	c := startServer(t, Options{Provider: p, Extensions: []contract.Extension{&recordsASubagent{}}})
+	c.next()
+	c.response(c.send(map[string]any{"type": "prompt", "message": "go"}))
+	c.until(contract.EventAgentEnd)
+	st := call[contract.SessionStats](t, c, map[string]any{"type": "get_session_stats"})
+	if st.Tokens.Input != 1100 || st.Tokens.Output != 55 {
+		t.Errorf("tokens %+v, want the subagent's 1000 and 50 included", st.Tokens)
+	}
 }

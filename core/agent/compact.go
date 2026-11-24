@@ -111,9 +111,11 @@ func (a *Agent) compact(ctx context.Context, st *runState, reason contract.Compa
 		Messages: msgs, Model: r.model, Provider: provider, EstimatedTokens: before,
 		TargetTokens: a.settings().Limit(r.model), Reason: reason, Instructions: r.instructions,
 	}
+	c := a.compactor()
 	if a.ext.HasBeforeCompact() {
 		prep := &contract.CompactionPrep{
 			Reason: reason, Messages: cloneMessages(msgs), Instructions: in.Instructions, TargetTokens: in.TargetTokens,
+			Compactor: c,
 		}
 		a.reportHooks(ctx, r, a.ext.BeforeCompact(ctx, prep), "before_compact")
 		if prep.Skip {
@@ -124,8 +126,10 @@ func (a *Agent) compact(ctx context.Context, st *runState, reason contract.Compa
 			return skip("Compaction skipped: "+why+".", "compaction_skipped")
 		}
 		in.Instructions, in.TargetTokens = prep.Instructions, prep.TargetTokens
+		if prep.Compactor != nil {
+			c = prep.Compactor
+		}
 	}
-	c := a.compactor()
 	res, err := safeCompact(ctx, c, in)
 	switch {
 	case ctx.Err() != nil:
@@ -246,7 +250,8 @@ func (a *Agent) compact(ctx context.Context, st *runState, reason contract.Compa
 		a.mu.Lock()
 		a.usage = a.usage.Add(*res.Usage)
 		a.mu.Unlock()
-		a.emit(r, &contract.UsageReport{Turn: st.turns, Usage: *res.Usage, Cumulative: st.usage.Add(contract.Usage{}), Purpose: "compaction"})
+		cum := st.usage.Add(contract.Usage{})
+		a.emit(r, &contract.UsageReport{Turn: st.turns, Usage: *res.Usage, Cumulative: cum, Cache: res.Usage.CacheStats(), CumulativeCache: cum.CacheStats(), Purpose: "compaction"})
 	}
 	end := &contract.CompactionEnd{TokensAfter: after}
 	switch {
@@ -257,6 +262,7 @@ func (a *Agent) compact(ctx context.Context, st *runState, reason contract.Compa
 	}
 	a.emit(r, end)
 	st.compacted = true
+	a.cacheDet.Reset() // the prompt changed on purpose: the next call is new content, not a miss
 	return true
 }
 
