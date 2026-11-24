@@ -1420,3 +1420,28 @@ eviction at the start of the next run would be while the cache is warm, and a st
 it is when the most old output stops being relevant. Restricting eviction to `OriginPrompt` would make the rule exact
 at the price of never evicting in a long run the user keeps steering. If CORE-112 shows mid-run evictions cost more
 than they save, that is the change to make.
+
+### D-099 Eviction and decision compaction stay in shadow mode after the context eval (CORE-112, 2026-11-24)
+
+**Context.** CORE-112 ran five long-session tasks under five setups on DeepSeek V4.1 Flash, and two of them on Claude
+Haiku 5.5, at a 12K context limit (`core/internal/routeeval/CONTEXT_REPORT.md`). Neither hook cost a pass, made the
+context smaller or saved money. Decision compaction's plans would have left the context above the limit in a third of
+DeepSeek's compactions and in every one of Haiku's, so the digest did the work after a classifier call. The plans it
+did use freed about 2K tokens, so the next compaction came soon after (on Haiku: twice the compactions, twice the cache
+writes, 45% more cost). Eviction with the shipped counts evicted nothing in 10 sessions, because tool output on small
+repositories is rarely large enough; with eager counts it evicted three times, about 1K tokens each.
+
+**Decision.**
+- **Both hooks keep `shadow` as their default** (D-096, D-097): they ask and record, and change nothing. Turning either
+  on stays a setting.
+- **The shipped eviction counts stay.** They are tuned not to rewrite the cache for small gains, and the eager counts
+  show the gains on small tool output are small. Whether eviction pays has to be measured on sessions with large tool
+  output (whole files, long logs), which these tasks do not have.
+- **Decision compaction needs a target below the limit before it is turned on anywhere:** a plan should aim at the
+  recent tail's size (`keepRecentTokens`), as the digest does, not merely under the limit. That is a follow-up, not
+  part of Sprint 18.
+- **Mid-run eviction on a steer (D-098) stays.** The eval sends no steering messages, so it says nothing either way.
+
+**Tradeoffs.** One session per task and setup, with turn counts varying by half between setups on the same task, is a
+first look, not a measurement; a hook could help on longer sessions with larger output, and shadow mode keeps
+collecting the records to show it. Keeping both off by default delays any saving they would bring there.

@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -517,5 +518,188 @@ func TestRerunAfterTransientErrors(t *testing.T) {
 	})
 	if results[0].Attempts != 1 || results[0].Passed {
 		t.Errorf("a plain failure was rerun: %+v", results[0])
+	}
+}
+
+// TestResultsResumeAndCredits: each result is written as it comes; an eval given the results of
+// an earlier one runs only what has no finished result there; once the provider says the account
+// is out of credits, the runs left are skipped and the failed one is not rerun.
+func TestResultsResumeAndCredits(t *testing.T) {
+	tasks, err := LoadTasks("testdata/tasks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := tasks[slices.IndexFunc(tasks, func(t Task) bool { return t.Name == "sum" })]
+	other := sum
+	other.Name = "other"
+	var mu sync.Mutex
+	runs := 0
+	broke := []contract.Event{
+		&contract.ErrorEvent{Message: "This request would exceed your available credits (unknown, HTTP 402)", Code: "network", Fatal: true},
+		&contract.AgentEnd{Reason: contract.EndError},
+	}
+	serve := func(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) error {
+		mu.Lock()
+		runs++
+		mu.Unlock()
+		return fakeServer(t, nil, broke...)(ctx, args, in, out, errw)
+	}
+	earlier := []Result{
+		{Config: "a", Task: "sum", Passed: true, CostUSD: 0.5},                         // finished: kept
+		{Config: "a", Task: "other", Error: "busy", ErrorCode: "overloaded"},           // a provider error: run again
+		{Config: "b", Task: "sum", Skipped: true, Error: "spend cap $1.00 reached"},    // skipped: run again
+		{Config: "b", Task: "other", Error: "available credits", ErrorCode: "unknown"}, // out of credits: run again
+	}
+	var buf bytes.Buffer
+	results, err := Run(context.Background(), Setup{
+		Configs: []Config{{Name: "a"}, {Name: "b"}}, Tasks: []Task{sum, other}, Serve: serve, Done: earlier,
+		WorkDir: t.TempDir(), CheckEnv: goEnv, Reruns: 3, RerunWait: time.Millisecond, Results: &buf, SpendCap: 0.1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runs != 1 {
+		t.Errorf("%d runs; want 1: a finished result kept, no rerun out of credits, the rest skipped", runs)
+	}
+	var got []string
+	for _, r := range results {
+		got = append(got, fmt.Sprintf("%s/%s passed=%v skipped=%v", r.Config, r.Task, r.Passed, r.Skipped))
+	}
+	want := []string{"a/sum passed=true skipped=false", "a/other passed=false skipped=false", "b/sum passed=false skipped=true", "b/other passed=false skipped=true"}
+	if !slices.Equal(got, want) {
+		t.Errorf("results\n%q\nwant\n%q", got, want)
+	}
+	if r := results[2]; !strings.Contains(r.Error, "out of credits") {
+		t.Errorf("skipped for %q, not credits (the spend cap counts only this eval's spending)", r.Error)
+	}
+	written, err := ReadJSONL(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(written) != 3 || written[0].Task != "other" || written[0].Attempts != 1 {
+		t.Errorf("written as they came: %+v", written)
+	}
+	// Read back, a later line for the same setup and task replaces the earlier one.
+	var both bytes.Buffer
+	_ = WriteJSONL(&both, earlier)
+	_ = WriteJSONL(&both, []Result{{Config: "a", Task: "other", Passed: true}})
+	read, err := ReadJSONL(&both)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(read) != 4 || !read[1].Passed {
+		t.Errorf("read %+v", read)
+	}
+}
+
+// TestLongTaskSet checks the context eval's tasks (CORE-112): at least five, each a session of
+// several prompts; each fails as given and passes with its reference solution, and its hidden
+// acceptance tests are not in the workspace the agent starts from.
+func TestLongTaskSet(t *testing.T) {
+	tasks, err := LoadTasks("testdata/longtasks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tasks) < 5 {
+		t.Errorf("%d long tasks, want at least 5", len(tasks))
+	}
+	for _, task := range tasks {
+		t.Run(task.Name, func(t *testing.T) {
+			if len(task.Prompts) < 4 {
+				t.Errorf("%d prompts, want a session of at least 4", len(task.Prompts))
+			}
+			if len(task.Protect) == 0 || len(task.Hidden) == 0 {
+				t.Fatal("a long task needs protected and hidden tests")
+			}
+			ws := t.TempDir()
+			if err := task.Workspace(ws); err != nil {
+				t.Fatal(err)
+			}
+			hiddenTest := regexp.MustCompile(`(?m)^func (Test\w*)\(`)
+			for _, h := range task.Hidden {
+				if _, err := os.Stat(filepath.Join(ws, filepath.FromSlash(h))); err == nil {
+					t.Errorf("hidden file %s is in the workspace", h)
+				}
+				// The agent writes tests of its own beside them: a hidden test named like one it
+				// would write (TestBatch) breaks the build, and the check fails for nothing.
+				data, err := os.ReadFile(filepath.Join(task.Dir, filepath.FromSlash(h)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, m := range hiddenTest.FindAllStringSubmatch(string(data), -1) {
+					if !strings.HasPrefix(m[1], "TestAccept") {
+						t.Errorf("hidden test %s in %s: name it TestAccept…, apart from the agent's own tests", m[1], h)
+					}
+				}
+			}
+			if ok, out, err := task.RunCheck(context.Background(), ws, goEnv); ok || err != nil {
+				t.Fatalf("passes before any change (%v):\n%s", err, out)
+			}
+			ws = t.TempDir()
+			if err := task.Workspace(ws); err != nil {
+				t.Fatal(err)
+			}
+			overlay(t, filepath.Join("testdata/longsolutions", task.Name), ws)
+			if ok, out, err := task.RunCheck(context.Background(), ws, goEnv); !ok || err != nil {
+				t.Fatalf("the reference solution fails (%v):\n%s", err, out)
+			}
+		})
+	}
+}
+
+func TestMergeSettings(t *testing.T) {
+	got, err := MergeSettings(
+		json.RawMessage(`{"models":{"tiers":{"mid":"a"}},"compaction":{"enabled":true,"reserveTokens":100},"x":[1]}`),
+		json.RawMessage(`{"compaction":{"reserveTokens":5},"eviction":{"everyTurns":2},"x":[2]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"compaction":{"enabled":true,"reserveTokens":5},"eviction":{"everyTurns":2},"models":{"tiers":{"mid":"a"}},"x":[2]}`
+	if string(got) != want {
+		t.Errorf("merged %s\nwant   %s", got, want)
+	}
+	if got, _ := MergeSettings(nil, json.RawMessage(`{"a":1}`)); string(got) != `{"a":1}` {
+		t.Errorf("no base: %s", got)
+	}
+	if _, err := MergeSettings(json.RawMessage(`{}`), json.RawMessage(`{`)); err == nil {
+		t.Error("a bad overlay is not an error")
+	}
+}
+
+func TestContextReport(t *testing.T) {
+	results := []Result{
+		{
+			Config: "baseline", Task: "a", Passed: true, Runs: 3, Turns: 9, CostUSD: 0.01, ContextTokens: []int64{1000, 3000, 5000, 9000}, RunStarts: []int{0, 2, 3},
+			CacheReadTokens: 9000, Usage: contract.Usage{OutputTokens: 400}, CacheWaste: contract.CacheWaste{MissedTokens: 2000, MissCount: 1},
+		},
+		{Config: "baseline", Task: "b", Skipped: true},
+		{
+			Config: "evict", Task: "a", Runs: 3, Turns: 8, ContextTokens: []int64{1000, 3000, 2000, 4000}, RunStarts: []int{0, 2, 3},
+			CacheReadTokens: 2500, Compactions: map[string]int{"threshold": 1}, CompactionsFailed: 1, Evictions: 2, Error: "a | b",
+		},
+	}
+	sums := SummarizeContext(results)
+	if len(sums) != 2 {
+		t.Fatalf("%d summaries", len(sums))
+	}
+	b := sums[0]
+	if b.Tasks != 1 || b.Skipped != 1 || b.Calls != 4 || b.PromptTokens != 18000 || b.MaxContext != 9000 || b.LastContext != 9000 || b.MeanContext() != 4500 || b.HitRatio() != 0.5 {
+		t.Errorf("baseline %+v", b)
+	}
+	if e := sums[1]; e.Compactions != 1 || e.CompactionsFailed != 1 || e.Evictions != 2 || e.HitRatio() != 0.25 {
+		t.Errorf("evict %+v", e)
+	}
+	var out strings.Builder
+	if err := WriteContextReport(&out, results); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"| baseline | 1/1, 1 skipped | 0.0100 | 4 | 4.5k | 9.0k | 9.0k | 18000 | 400 | 50.0% | 0 | 2000 (1) | 0 | 0 |",
+		"| evict | a | fail | 3 | 8 | 0.0000 | 25.0% | 1 | 2 | 1.0k, 2.0k, 4.0k → 4.0k | a \\| b |",
+		"| 1 (+1 failed) | 2 |",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the report lacks %q:\n%s", want, out.String())
+		}
 	}
 }

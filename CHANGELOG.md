@@ -5,6 +5,17 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **Context eval** (Sprint 18, CORE-112; `core/internal/routeeval/README.md`): the routing eval's harness runs long
+  sessions: a task may have several `prompts`, sent one after another to the same `larp-rpc`, and `hidden` acceptance
+  tests kept out of the workspace until the check. Five such tasks (`testdata/longtasks`), five setups (baseline,
+  eviction, decision compaction, both, eager eviction), a setup's own settings merged over the shared ones, and a
+  context report: context size per call, cache hit ratio and misses, compactions, evictions, cost and pass rate.
+  `TestContextEval` (build tag `eval`) runs it live. Results of the first run are in
+  `core/internal/routeeval/CONTEXT_REPORT.md`: neither hook changed the pass rate, context size or cost, so both stay
+  in shadow mode (D-099). Both evals now append each result as it comes, resume from the `results.jsonl` they find
+  (a run of some setups or tasks keeps the others), and stop starting runs once the provider account is out of credits
+  instead of retrying it as a network failure.
+
 - **Sprint 18 review fixes** (D-098): eviction's batching count starts over after a compaction (it waited until the
   old turn count was passed), and a compaction cancelled while the `compact` hook's classifier is asked is recorded as
   `aborted` instead of panicking in the decision record (caught, but the record was lost). Eviction on a steering

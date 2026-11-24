@@ -81,18 +81,19 @@ func TestRoutingEval(t *testing.T) {
 			t.Fatalf("LARP_ROUTE_EVAL_MAX_TURNS: %v", err)
 		}
 	}
-	if err := os.MkdirAll(reportDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	done, out := resumeResults(t, reportDir)
 	results, err := routeeval.Run(context.Background(), routeeval.Setup{
 		Settings: settings, Configs: configs, Tasks: tasks, Serve: rpcServe,
 		WorkDir: filepath.Join(reportDir, "runs"), MaxTurns: maxTurns, Timeout: 30 * time.Minute, SpendCap: spendCap,
-		Reruns: 3, RerunWait: 2 * time.Minute, MaxOutputTokens: 16384,
+		Reruns: 3, RerunWait: 2 * time.Minute, MaxOutputTokens: 16384, Results: out, Done: done,
 		CheckEnv: []string{"GOWORK=off", "GOFLAGS=", "GOTOOLCHAIN=local", "GOPROXY=off"}, Progress: testWriter{t},
 	})
+	_ = out.Close()
 	if err != nil {
 		t.Error(err)
 	}
+	// The report covers the earlier results too: a run of some setups or tasks keeps the others.
+	results = routeeval.Merge(done, results)
 	write := func(name string, fn func(f *os.File) error) {
 		f, err := os.Create(filepath.Join(reportDir, name))
 		if err != nil {
@@ -145,6 +146,31 @@ func registerLimited(t *testing.T, raw string) {
 			return routeeval.NewLimited(p, name, limiter), nil
 		})
 	}
+}
+
+// resumeResults makes reportDir and reads the results.jsonl an earlier, stopped eval left there, to
+// resume it (routeeval.Setup.Done), and opens the file to append each new result to as it comes.
+// The eval rewrites the file with every result at the end.
+func resumeResults(t *testing.T, reportDir string) ([]routeeval.Result, *os.File) {
+	t.Helper()
+	if err := os.MkdirAll(reportDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(reportDir, "results.jsonl")
+	var done []routeeval.Result
+	if f, err := os.Open(path); err == nil {
+		done, err = routeeval.ReadJSONL(f)
+		_ = f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("resuming: %d results in %s", len(done), path)
+	}
+	out, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return done, out
 }
 
 type testWriter struct{ t *testing.T }

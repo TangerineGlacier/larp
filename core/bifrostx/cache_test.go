@@ -139,3 +139,45 @@ func TestBreakpointsAreIgnoredWhereUnsupported(t *testing.T) {
 		t.Errorf("request body %q", body)
 	}
 }
+
+// Breakpoints reach OpenRouter as cache_control on the content blocks, which OpenRouter passes on
+// to Anthropic models (CORE-112 runs Claude Haiku through it).
+func TestBreakpointsReachOpenRouter(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		body = string(raw)
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, chunk := range []string{
+			`{"id":"c","object":"chat.completion.chunk","model":"anthropic/claude-haiku-5.5","choices":[{"index":0,"delta":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`,
+			`{"id":"c","object":"chat.completion.chunk","model":"anthropic/claude-haiku-5.5","choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1,"total_tokens":6}}`,
+		} {
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", chunk)
+		}
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	c := bifrostx.New(bifrostx.Config{
+		BaseURLs: map[string]string{"openrouter": srv.URL},
+		Getenv: func(k string) string {
+			if k == "OPENROUTER_API_KEY" {
+				return "test-key"
+			}
+			return ""
+		},
+	})
+	defer c.Close()
+	p, err := c.Open("openrouter", "anthropic/claude-haiku-5.5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hint := &contract.CacheHint{Breakpoint: true}
+	req := &contract.Request{Messages: contract.Messages{
+		&contract.SystemMessage{Sections: []contract.Section{{Name: "base", Text: "Be brief.", Cache: hint}}},
+		&contract.UserMessage{Content: contract.Blocks{&contract.TextBlock{Text: "hi", Cache: hint}}},
+	}}
+	collect(t, p.Stream(context.Background(), req))
+	if n := strings.Count(body, `"cache_control"`); n != 2 {
+		t.Errorf("%d cache_control markers in the request, want 2 (system, user):\n%s", n, body)
+	}
+}
