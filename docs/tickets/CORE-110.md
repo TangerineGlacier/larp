@@ -23,6 +23,9 @@ PLAN D2: score old tool outputs and file reads for relevance to the current step
   `TestEvictNeverTouches` (pinned, stubs, the last tool group), `TestEvictNeedsEnoughToSave`, `TestEvictMaxItems`,
   `TestEvictClassifierFailure`, `TestEvictThroughTheAgent` (persistence: the session's `context_edit` entries and a
   rebuilt context) and, for the engine, `TestContextEditsArePermanent` and `TestContextEditsThatCannotApplyAreSkipped`.
+- **Sprint 18 review (D-098):** a steering or follow-up message counts as the start of a run, so an eviction can
+  happen mid-run on one; the rule that holds is "never between requests the model makes by itself". The batching count
+  now starts over after a compaction (`TestEvictAfterCompaction`).
 - Not measured yet: whether the classifier evicts the right things. That is CORE-112.
 
 ## Details

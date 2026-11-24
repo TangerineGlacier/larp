@@ -51,13 +51,15 @@ stays in the session file.
 Evicting rewrites the prompt from the first evicted result on, so the provider's cache has to be written again. The hook
 keeps that rare:
 
-- **Only at the start of a run** (the request after a prompt, a steering message or a follow-up), never in the middle of
-  one. Until the run ends, the prompt up to the last cache breakpoint stays exactly as it was.
+- **Only after a message from the user** (the request after a prompt, a steering message or a follow-up), never between
+  requests the model makes by itself. A steering message can come in the middle of a run, so an eviction can too (D-098);
+  otherwise the prompt up to the last cache breakpoint stays exactly as it was until the run ends.
 - **At most once every `everyTurns` assistant turns** (default 5), counted from the last time it asked, whether or not
-  it evicted anything.
+  it evicted anything. When the conversation gets shorter (a compaction), the count starts over.
 - **Only results older than the last `keepRecentTurns` turns** (default 6).
-- **Only when it pays:** results under `minItemTokens` (300) are left alone, nothing is asked when the old output adds up
-  to less than `minSavedTokens` (2000), and a batch is dropped when what the stubs save is under that too.
+- **Only when it pays:** results under `minItemTokens` (300) are left alone, nothing is asked when the old output one
+  call can ask about (the oldest `maxItems`, 16) adds up to less than `minSavedTokens` (2000), and a batch is dropped
+  when what the stubs save is under that too.
 
 Never evicted: a pinned message, the tool results of the latest tool group, a stub, and a result that has no ID to
 edit it by.

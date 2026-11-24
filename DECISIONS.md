@@ -1394,3 +1394,29 @@ messages as untrusted text: an injection can at worst keep or drop context it sh
 cannot be dropped and the last tool group and the tail are always kept. Nothing is measured yet: whether the decision plan
 beats the digest is CORE-112's question, and until it has an answer the hook stays in shadow mode.
 
+
+### D-098 A steering message lets eviction run in the middle of a run (CORE-110, 2026-11-24)
+
+**Context.** CORE-110 asks that eviction "never evicts above the last cache breakpoint within a run", and D-096 keeps that
+by evicting only on the first request of a run. But the hook tells the first request of a run by its last message: a
+prompt, a steering message or a follow-up. A steering message (and a follow-up taken in the same run) arrives while the
+run is still going, so the hook can evict there, above the breakpoint the run's previous request wrote. The Sprint 18
+review found this; `TestEvictNeverMidRun` already treats it as wanted.
+
+**Decision.**
+- **Keep it.** A steering or follow-up message counts as the start of a run for eviction, as it does for the router
+  (`lastIsUser`, CORE-107). The rule that holds is narrower than the ticket's: **eviction never happens between
+  requests the model made by itself** (after a tool result or an injected message); it can happen on any request that
+  follows a message from the user.
+- **Batching still bounds it.** `everyTurns` (counted from the last look, D-096) applies to steering as to prompts, so a
+  user who steers often does not make the hook look more often.
+- **The batching count starts over when the conversation gets shorter** (a compaction, another session): before, a look
+  at turn 40 followed by a compaction down to 8 turns waited until turn 45, about 37 turns without a look. A compaction
+  has just rewritten the cache, so a look right after it costs nothing extra.
+
+**Tradeoffs.** An eviction on a steering message writes the cache again from the first evicted result on, mid-run, which
+D-096 set out to avoid. It is rare (a steer, after `everyTurns` turns, with enough to save), its cost is the same as an
+eviction at the start of the next run would be while the cache is warm, and a steer is when the user's goal changes, so
+it is when the most old output stops being relevant. Restricting eviction to `OriginPrompt` would make the rule exact
+at the price of never evicting in a long run the user keeps steering. If CORE-112 shows mid-run evictions cost more
+than they save, that is the change to make.

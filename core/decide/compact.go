@@ -90,7 +90,8 @@ func (s *shadowCompactor) Compact(ctx context.Context, in contract.CompactionInp
 	dec.Observe = func(t *compaction.DecisionTrace) { trace = t }
 	_, _ = dec.Compact(ctx, in)
 	if trace != nil {
-		s.h.record(ctx, trace, &shadowDefault{name: s.inner.Name(), in: in, res: res}, false)
+		// WithoutCancel: a compaction cancelled during the shadow decision is still recorded.
+		s.h.record(context.WithoutCancel(ctx), trace, &shadowDefault{name: s.inner.Name(), in: in, res: res}, false)
 	}
 	return res, nil
 }
@@ -180,7 +181,7 @@ func (h *compactHook) record(ctx context.Context, t *compaction.DecisionTrace, d
 		p.Summaries = runs
 		detail.Decision = p
 	}
-	rec := decisionlog.Record{Hook: string(policy.HookCompact), Classification: t.Classification, Acted: acting && t.Fallback == ""}
+	rec := decisionlog.Record{Hook: string(policy.HookCompact), Classification: t.Classification, Acted: acting && t.Fallback == "" && !t.Aborted}
 	var mean float64
 	var asked int
 	for _, u := range t.Units {
@@ -194,6 +195,12 @@ func (h *compactHook) record(ctx context.Context, t *compaction.DecisionTrace, d
 	}
 	var reasons []string
 	switch {
+	case t.Aborted:
+		// Cancelled mid-way (the classifier or a summary call): nothing was applied. A plan made
+		// before the cancel stays in the detail, but it is not reported as one.
+		rec.Action = "aborted"
+		rec.Error = "the compaction was cancelled"
+		reasons = append(reasons, "aborted: the compaction was cancelled before a plan was applied")
 	case t.Fallback != "":
 		rec.Action = "fallback"
 		if detail.Decision == nil {
@@ -201,6 +208,11 @@ func (h *compactHook) record(ctx context.Context, t *compaction.DecisionTrace, d
 		}
 		rec.Error = t.Fallback
 		reasons = append(reasons, "no plan: "+t.Fallback)
+	case detail.Decision == nil:
+		// Neither a plan nor a fallback: should not happen, but never worth a panic.
+		rec.Action = "fallback"
+		rec.Error = "no plan"
+		reasons = append(reasons, "no plan")
 	default:
 		rec.Action = "plan"
 		p := detail.Decision

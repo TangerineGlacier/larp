@@ -87,20 +87,26 @@ func (e *evictor) prepare(ctx context.Context, st *contract.RequestState) error 
 	}
 	cands, turns := e.candidates(st.Messages)
 	e.mu.Lock()
+	if turns < e.lastAsked {
+		// The conversation got shorter: a compaction (or another session) since the last look.
+		// Count from the start again, or eviction would wait until the old count was passed.
+		e.lastAsked = 0
+	}
 	due := turns-e.lastAsked >= e.cfg.EveryTurns
 	e.mu.Unlock()
 	if !due || len(cands) == 0 {
 		return nil
 	}
+	if len(cands) > e.cfg.MaxItems {
+		cands = cands[:e.cfg.MaxItems]
+	}
+	// Count only what one question can evict: the candidates beyond MaxItems are not asked about.
 	total := 0
 	for _, c := range cands {
 		total += c.tokens
 	}
 	if total < e.cfg.MinSavedTokens {
 		return nil // not enough old output to be worth writing the cache again
-	}
-	if len(cands) > e.cfg.MaxItems {
-		cands = cands[:e.cfg.MaxItems]
 	}
 	e.mu.Lock()
 	e.lastAsked = turns

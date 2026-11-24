@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/TangerineGlacier/larp/core/cache"
+	"github.com/TangerineGlacier/larp/core/catalog"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/extension"
 	"github.com/TangerineGlacier/larp/core/tool"
@@ -770,8 +771,11 @@ func wasteOf(w contract.CacheWaste) *contract.CacheWaste {
 	return &w
 }
 
-// modelInfo finds the information of the agent's current model, for pricing a cache miss.
+// modelInfo finds a model's information for pricing a cache miss: the agent's current model's,
+// else the catalog's (a request the route hook sent to another model).
 func (a *Agent) modelInfo(provider, id string) (contract.ModelInfo, bool) {
-	info := a.Provider().Info()
-	return info, info.Provider == provider && info.ID == id
+	if info := a.Provider().Info(); info.Provider == provider && info.ID == id {
+		return info, true
+	}
+	return catalog.Lookup(provider, id)
 }

@@ -283,6 +283,20 @@ func TestEvictMaxItems(t *testing.T) {
 	}
 }
 
+// The minimum counts only the results one call can ask about: three old results of 400 tokens are
+// 1200 in all, but with MaxItems 2 a call could free 800, so the classifier is not asked.
+func TestEvictMaxItemsCountsTowardTheMinimum(t *testing.T) {
+	cfg := evictCfg
+	cfg.MaxItems = 2
+	cfg.MinSavedTokens = 1000
+	cls := larptest.NewMockClassifier()
+	e, _ := testEvictor(t, policy.ModeOn, cls, cfg, nil)
+	_ = e.prepare(context.Background(), request("r2", 1, "mid", turns(400, 400, 400, 400, 400)...))
+	if cls.Calls() != 0 {
+		t.Errorf("asked about a batch that frees at most 800 tokens")
+	}
+}
+
 // Through an agent and a session: the hook asks at the start of the second run and not within it, the
 // stubs go to the provider and into the session as context_edit entries, and a session rebuilt from
 // the file shows the same shorter conversation.
@@ -381,5 +395,27 @@ func TestEvictThroughTheAgent(t *testing.T) {
 	recs := decisions(t, sess)
 	if len(recs) != 1 || recs[0].Hook != "evict" || !recs[0].Acted || recs[0].Action != "evict" {
 		t.Errorf("decisions %+v", recs)
+	}
+}
+
+// After a compaction the conversation has fewer assistant turns than at the last look. The batching
+// counts from the start again, instead of waiting until the old count is passed.
+func TestEvictAfterCompaction(t *testing.T) {
+	cls := larptest.NewMockClassifier()
+	for i := 1; i <= 16; i++ {
+		cls.Bool(fmt.Sprintf("e%d", i), 0.1)
+	}
+	e, _ := testEvictor(t, policy.ModeOn, cls, evictCfg, nil)
+	ask := func(toolTurns int) {
+		sizes := make([]int, toolTurns)
+		for i := range sizes {
+			sizes[i] = 400
+		}
+		_ = e.prepare(context.Background(), request("r", 1, "mid", turns(sizes...)...))
+	}
+	ask(20) // 21 assistant turns: a look
+	ask(4)  // compacted down to 5 turns: at least EveryTurns (3), so it looks again
+	if cls.Calls() != 2 {
+		t.Fatalf("%d calls, want 2: the look after the compaction waited for the old turn count", cls.Calls())
 	}
 }

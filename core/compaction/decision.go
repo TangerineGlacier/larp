@@ -86,6 +86,9 @@ type DecisionTrace struct {
 	TokensBefore, TokensAfter int
 	// Fallback is why the compactor handed over to Fallback; empty when the plan was used.
 	Fallback string
+	// Aborted is set when the context was cancelled during the compaction: nothing was applied,
+	// and Plan, when set, was never used.
+	Aborted bool
 }
 
 // DecisionUnit is one thing the classifier decided about.
@@ -136,6 +139,7 @@ func (d *Decision) Compact(ctx context.Context, in contract.CompactionInput) (*c
 	}
 	res, err := d.decide(ctx, in, cut, trace)
 	if ctx.Err() != nil {
+		trace.Aborted = true
 		return nil, ctx.Err()
 	}
 	if err != nil {

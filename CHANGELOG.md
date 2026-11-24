@@ -5,6 +5,14 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **Sprint 18 review fixes** (D-098): eviction's batching count starts over after a compaction (it waited until the
+  old turn count was passed), and a compaction cancelled while the `compact` hook's classifier is asked is recorded as
+  `aborted` instead of panicking in the decision record (caught, but the record was lost). Eviction on a steering
+  message, mid-run, is now a recorded decision. Eviction checks `minSavedTokens` against the `maxItems` results one
+  call asks about, not all the old ones (it could ask about a batch too small to pass), and a cache miss on a request
+  sent to another model than the agent's (the route hook) is priced at that model's cache-read price from the catalog
+  (it counted reading as free).
+
 - **Decision-model compaction** (Sprint 18, CORE-111; D-097; `docs/context.md`): the `compact` decision hook lets a
   classifier plan compaction message by message: keep, summarize or drop each message or tool group older than the
   recent tail, in batched calls. Summaries come from the Summary compactor, one call per run, or the digest. The plan

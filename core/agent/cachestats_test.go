@@ -113,3 +113,42 @@ func TestUsageEventsReportCacheMisses(t *testing.T) {
 		t.Errorf("agent_end waste %+v", end)
 	}
 }
+
+// A total miss on a model other than the agent's (a request the route hook sent elsewhere) is priced
+// at that model's cache-read price from the catalog, not as if reading were free.
+func TestCacheMissOnAnotherModelUsesTheCatalog(t *testing.T) {
+	i64 := func(n int64) *int64 { return &n }
+	usage := func(in, read int64) contract.UsagePatch {
+		return contract.UsagePatch{InputTokens: i64(in), OutputTokens: i64(5), CacheReadTokens: i64(read)}
+	}
+	info := larptest.DefaultModel
+	info.Provider, info.ID = "anthropic", "not-in-the-catalog"
+	info.Pricing = &contract.ModelPricing{InputPerMTok: 8, CacheReadPerMTok: 4}
+	// claude-fable-5-2's catalog cache-read price is $0.20 per million tokens.
+	p := larptest.NewMockProvider(
+		larptest.Turn().ToolCall("ls", `{}`).UsagePatch(usage(100, 8000)).Build(),
+		larptest.Turn().Model("claude-fable-5-2").Text("done").UsagePatch(usage(8100, 0)).Build(),
+	).WithInfo(info)
+	a, err := agent.New(agent.Options{Provider: p, CWD: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	r, err := a.PromptText(context.Background(), "go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var miss *contract.CacheMiss
+	for e := range r.Events() {
+		if u, ok := e.(*contract.UsageReport); ok && u.CacheMiss != nil {
+			miss = u.CacheMiss
+		}
+	}
+	r.Wait()
+	if miss == nil || miss.MissedTokens != 8100 {
+		t.Fatalf("miss %+v", miss)
+	}
+	if want := 8100 * (8 - 0.2) / 1e6; miss.MissedCost < want-1e-9 || miss.MissedCost > want+1e-9 {
+		t.Errorf("missed cost %v, want %v", miss.MissedCost, want)
+	}
+}

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -13,6 +15,7 @@ import (
 	"github.com/TangerineGlacier/larp/core/compaction"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/decide/classify"
+	"github.com/TangerineGlacier/larp/core/decide/decisionlog"
 	"github.com/TangerineGlacier/larp/core/decide/policy"
 	"github.com/TangerineGlacier/larp/core/larptest"
 	"github.com/TangerineGlacier/larp/core/tool"
@@ -253,5 +256,52 @@ func TestCompactHookThresholds(t *testing.T) {
 	}
 	if (&compactHook{}).decision().DropAt != 0 { // 0 means the compactor's default
 		t.Error("an unset threshold is not left to the default")
+	}
+}
+
+// cancellingClassifier cancels the compaction's context while it is being asked, as a user abort
+// during a compaction does.
+type cancellingClassifier struct{ cancel context.CancelFunc }
+
+func (c cancellingClassifier) Classify(ctx context.Context, _ *contract.ClassifyRequest) (*contract.ClassifyResult, error) {
+	c.cancel()
+	return nil, ctx.Err()
+}
+
+// A compaction cancelled while the classifier is asked is recorded as aborted, in either mode, and
+// recording it does not panic (it used to dereference a missing plan).
+func TestCompactHookAborted(t *testing.T) {
+	var msgs contract.Messages
+	for range 6 {
+		msgs = append(msgs,
+			&contract.UserMessage{Content: contract.Blocks{&contract.TextBlock{Text: "a request that is long enough"}}},
+			&contract.AssistantMessage{Content: contract.Blocks{&contract.TextBlock{Text: "a reply that is long enough"}}})
+	}
+	in := contract.CompactionInput{Messages: msgs, EstimatedTokens: 1000}
+	for _, mode := range []policy.Mode{policy.ModeOn, policy.ModeShadow} {
+		t.Run(string(mode), func(t *testing.T) {
+			sess := newMemorySession(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			h := &compactHook{d: Deps{
+				Hook: policy.HookCompact, Policy: policy.HookPolicy{Mode: mode, Tiers: []string{"mock"}},
+				Classifier: cancellingClassifier{cancel}, Log: decisionlog.New(sess),
+				Compaction: compaction.Settings{KeepRecentTokens: 1},
+				Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+			}}
+			prep := &contract.CompactionPrep{Compactor: &compaction.Digest{KeepRecentTokens: 1}}
+			if err := h.prepare(ctx, prep); err != nil {
+				t.Fatal(err)
+			}
+			// In shadow mode the digest compacts first; the cancel cuts the shadow decision short.
+			_, _ = prep.Compactor.Compact(ctx, in)
+			ds := decisions(t, sess)
+			if len(ds) != 1 {
+				t.Fatalf("%d decision records, want 1", len(ds))
+			}
+			if r := ds[0].Record; r.Action != "aborted" || r.Acted {
+				t.Errorf("record: action %q, acted %v; want aborted, not acted", r.Action, r.Acted)
+			}
+		})
 	}
 }
