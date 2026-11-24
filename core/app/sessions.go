@@ -7,17 +7,22 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/TangerineGlacier/larp/core/agent"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/execenv"
 	"github.com/TangerineGlacier/larp/core/session"
+	"github.com/TangerineGlacier/larp/core/subagent"
 )
 
 // Sessions lists the sessions of the working directory, most recently updated first.
 func (r *Runtime) Sessions(ctx context.Context) ([]contract.SessionSummary, error) {
-	return r.store.List(ctx, contract.ListFilter{CWD: r.env.CWD()})
+	list, err := r.store.List(ctx, contract.ListFilter{CWD: r.env.CWD()})
+	// The sessions of subagents are linked from their parent's and are not offered as sessions to
+	// continue.
+	return slices.DeleteFunc(list, func(s contract.SessionSummary) bool { return subagent.IsChildSession(s.Name) }), err
 }
 
 // NewSession starts a new, empty session on the current model.
@@ -141,7 +146,7 @@ func (r *Runtime) SetSessionName(ctx context.Context, name string) error {
 }
 
 // SessionUsage adds up the usage of every assistant message on the current branch, including
-// messages compaction has since summarized.
+// messages compaction has since summarized, and that of the subagents it started.
 func (r *Runtime) SessionUsage() contract.Usage {
 	var total contract.Usage
 	path, err := r.Session().PathTo("")
@@ -149,15 +154,17 @@ func (r *Runtime) SessionUsage() contract.Usage {
 		return total
 	}
 	for _, e := range path {
-		me, ok := e.(*contract.MessageEntry)
-		if !ok {
+		var u *contract.Usage
+		if c, ok := subagent.EntryOf(e); ok {
+			u = &c.Usage // a subagent's work is part of the session's cost
+		} else if me, ok := e.(*contract.MessageEntry); ok {
+			if am, ok := me.Message.(*contract.AssistantMessage); ok {
+				u = am.Usage
+			}
+		}
+		if u == nil {
 			continue
 		}
-		am, ok := me.Message.(*contract.AssistantMessage)
-		if !ok || am.Usage == nil {
-			continue
-		}
-		u := am.Usage
 		total.InputTokens += u.InputTokens
 		total.OutputTokens += u.OutputTokens
 		total.CacheReadTokens += u.CacheReadTokens
@@ -194,14 +201,16 @@ func (r *Runtime) switchTo(ctx context.Context, s contract.Session, resumed bool
 	opts := r.opts
 	opts.Session = s
 	opts.Files = execenv.NewTracker()
+	reg, err := r.newToolRegistry()
+	if err != nil {
+		return err
+	}
+	opts.Tools = reg
 	opts.SeqStart = old.LastSeq()
 	opts.Provider, opts.Thinking = old.Provider(), old.Thinking()
 	opts.Messages = nil
 
-	var (
-		a   *agent.Agent
-		err error
-	)
+	var a *agent.Agent
 	notice := ""
 	if resumed {
 		own := opts

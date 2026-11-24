@@ -1448,3 +1448,53 @@ repositories is rarely large enough; with eager counts it evicted three times, a
 **Tradeoffs.** One session per task and setup, with turn counts varying by half between setups on the same task, is a
 first look, not a measurement; a hook could help on longer sessions with larger output, and shadow mode keeps
 collecting the records to show it. Keeping both off by default delays any saving they would bring there.
+
+### D-100 Subagents run under the permission layer, in pi's shape (CORE-127, CORE-128, 2026-11-24)
+
+**Context.** The `subagents-branch` (two commits, 2026-11-22) added a `task` tool that runs child agents and four background-job
+tools. They were built on `core/approval`, which D-089 removed, with a second approval system of their own: a "supervisor"
+model that answered ALLOW or DENY for a child's writes. Children had every tool, their sessions were not saved, and the tool
+took `{description, prompt}`, not the arguments of pi's own `subagent` example extension
+(`packages/coding-agent/examples/extensions/subagent`), so sessions and agent files could not move between pi and larp.
+PLAN S1 asks for read-only children first, a session file per child linked from the parent's, and a model chosen by tier.
+
+**Decision.**
+- **One approval system.** The permission layer judges every call of every agent. A child gets the parent's layer through
+  `Layer.ForChild`: the same mode, rules, hard deny rules and classifier. The supervisor is dropped. The `subagent` call
+  itself is never asked about (each call the child makes is), and a deny rule for it still blocks it.
+- **Questions reach the person through the parent's approver** (`ToolContext.Approver`, `TaskOptions.Approver`), titled
+  `Subagent <name>: …`. Where the parent has none (print mode), the child's asks are refused as the parent's are.
+- **Grants.** A child starts with the parent's "always allow" grants, read from the parent's session entries; what its own
+  answers add is the child's alone. The classifier is shown the parent's user messages as what the user asked, not the
+  child's first message, which the parent's model wrote.
+- **Agents are pi's:** Markdown files in `$LARP_HOME/agents` and `.larp/agents` (front matter `name`, `description`,
+  `tools`, `model`; body is the prompt). Project agents need the person's approval once per session. The one built-in
+  agent is a read-only `scout`, which a call without an agent runs; an agent that may write says so by naming write tools
+  or no tools at all.
+- **The tool is pi's `subagent`:** `{agent, task}`, `{tasks}` (up to 8, four at a time) or `{chain}` (`{previous}`).
+  Read-only agents run side by side and anything that can write runs alone. `cwd` is refused. One level: a child has no
+  `subagent` tool.
+- **Sessions.** Each child writes a session of its own, named `subagent: …`, with `parentSession` set, left out of
+  `/resume` and `--continue`. The parent records a `larp.subagent` entry per child (session, outcome, usage), and the
+  child's usage counts in the parent's totals (the footer and `get_session_stats`).
+- **Children get the decision layer and the cache breakpoints**, and an agent's `model` may name a tier
+  (`tier:small`), resolved through `models.tiers`.
+- **Background jobs** keep their four tools. `bg_start` is analysed and judged exactly as `bash` is (a `bash(...)` rule
+  covers it, in allow and deny); `bg_output`, `bg_list` and `bg_kill` only read or stop the agent's own jobs and never ask.
+  They are a separate ticket (CORE-128) from the subagent tool (CORE-127).
+- **The runner is injected.** `subagent` takes a `contract.TaskRunner` (`headless.RunTask`) rather than importing
+  `headless`, which shares `app`'s package rank, so `app` wires subagents once for `larp` and its TUI.
+
+**Tradeoffs.**
+- A child's `evict`, `compact`, `escalate` and `route` hooks apply to it. A cheap child that `route` moves to a stronger
+  tier costs more than its agent file asked; all four are shadow by default (D-099), so this is for when they are turned on.
+- The agent's tool registry is now one per agent: `/new` used to reuse one, which fails once an extension adds tools.
+- `larp-rpc` does not offer the tool yet (it does not build its agent through `app`); it counts child usage in
+  `get_session_stats` for sessions that have it.
+- No view of a running child in the TUI beyond the progress lines in the tool's output and the dialog title.
+- Children share the parent's model object, so they follow its `/model` choice at their start, not a later one.
+- **PLAN S1 changed to match.** It said a `task` tool with `{description, tools, read_only}`, read-only children at first, and
+  the same errgroup as other tools. Now: pi's `subagent` tool, children that may write but run alone (a lock on the parent's
+  tree, not a worktree; this answers the plan's open question for now), one approval system, and the three decision hooks
+  (difficulty score, tool shortlist, "should this be delegated") not built. Still open: `larp-rpc` (TUI-012), a TUI view of
+  a running child, worktrees for parallel writers (F1), Windows.

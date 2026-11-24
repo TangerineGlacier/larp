@@ -67,7 +67,7 @@ larp/
     │   ├── extension.go          Extension, ExtensionAPI, hook types
     │   ├── session.go            SessionHeader, SessionEntry, Session, SessionStore
     │   ├── compaction.go         Compactor, CompactionInput, CompactionResult
-    │   ├── headless.go           TaskOptions, TaskResult
+    │   ├── headless.go           TaskOptions, TaskResult, TaskRunner
     │   ├── rpc.go                RPC command/response/event line types
     │   └── version.go            const ContractVersion
     ├── event/                    Bus: Subscribe, Events (iter.Seq), Chan; seq/ts stamping
@@ -92,6 +92,8 @@ larp/
     ├── compaction/               token estimation, cut points, Digest and Summary compactors
     ├── extension/                hook runner
     ├── headless/                 RunTask
+    ├── subagent/                 the subagent tool: pi's single, parallel and chain modes, agent files, children under the parent's permission layer (D-100)
+    ├── background/               bg_start, bg_output, bg_list, bg_kill: shell jobs that die with their agent
     ├── app/                      the larp binary's composition root: settings, credentials, session, agent, model, permission and decision layers (D-088, D-089)
     ├── rpc/                      JSON-lines server (stdin/stdout)
     ├── teabridge/                Bubble Tea adapter (the ONLY core package importing bubbletea)
@@ -111,8 +113,8 @@ A package may import only core packages in a strictly lower layer:
 | 0 | `contract` |
 | 1 | `event`, `execenv`, `larptest`, `catalog` (pi's models, embedded), `auth` (credentials), `decide/policy`, `internal/...` helpers (`bashparse`, …) |
 | 2 | `tool`, `execenv/docker`, `bifrostx` (the only importer of Bifrost, D-061), `decide/classify`, `decide/decisionlog` |
-| 3 | `tool/builtin`, `prompt`, `compaction`, `extension`, `session`, `permission`, the hook packages (`decide/permission`, …) |
-| 4 | `agent`, `settings`, `decide` |
+| 3 | `tool/builtin`, `prompt`, `compaction`, `extension`, `session`, `permission`, `background`, the hook packages (`decide/permission`, …) |
+| 4 | `agent`, `settings`, `decide`, `subagent` (takes the headless runner as a `TaskRunner`, so it does not import it) |
 | 5 | `headless`, `teabridge`, `app` (the binary's composition root; no UI) |
 | 6 | `rpc`, `examples/extensions/...` (example extension libraries), `cmd/larp/internal/...` (larp's TUI) |
 | 7 | `cmd/...`, other `examples/...`, `internal/archtest`, `internal/cmd/...` |

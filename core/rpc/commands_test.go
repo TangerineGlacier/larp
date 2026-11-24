@@ -15,6 +15,7 @@ import (
 	"github.com/TangerineGlacier/larp/core/execenv"
 	"github.com/TangerineGlacier/larp/core/larptest"
 	"github.com/TangerineGlacier/larp/core/session"
+	"github.com/TangerineGlacier/larp/core/subagent"
 )
 
 var registerCmdOnce sync.Once
@@ -643,5 +644,36 @@ func TestSessionStatsCacheWaste(t *testing.T) {
 	st := call[contract.SessionStats](t, c, map[string]any{"type": "get_session_stats"})
 	if st.CacheWaste == nil || st.CacheWaste.MissCount != 1 || st.CacheWaste.MissedTokens != 9000 {
 		t.Errorf("waste %+v", st.CacheWaste)
+	}
+}
+
+// recordsASubagent appends the entry a subagent tool leaves in its parent's session, as the tool
+// does during a run.
+type recordsASubagent struct{ once sync.Once }
+
+func (*recordsASubagent) Name() string { return "records-a-subagent" }
+func (r *recordsASubagent) Setup(api contract.ExtensionAPI) error {
+	api.PrepareRequest(func(ctx context.Context, _ *contract.RequestState) error {
+		var err error
+		r.once.Do(func() {
+			data, _ := json.Marshal(subagent.Child{Agent: "scout", Task: "look", EndReason: "completed", Usage: contract.Usage{InputTokens: 1000, OutputTokens: 50, TotalTokens: 1050}})
+			err = api.AppendEntry(ctx, subagent.EntryType, data)
+		})
+		return err
+	})
+	return nil
+}
+
+// get_session_stats counts what subagents used as part of the session.
+func TestSessionStatsIncludeSubagents(t *testing.T) {
+	i64 := func(n int64) *int64 { return &n }
+	p := larptest.NewMockProvider(larptest.Turn().Text("done").UsagePatch(contract.UsagePatch{InputTokens: i64(100), OutputTokens: i64(5)}).Build())
+	c := startServer(t, Options{Provider: p, Extensions: []contract.Extension{&recordsASubagent{}}})
+	c.next()
+	c.response(c.send(map[string]any{"type": "prompt", "message": "go"}))
+	c.until(contract.EventAgentEnd)
+	st := call[contract.SessionStats](t, c, map[string]any{"type": "get_session_stats"})
+	if st.Tokens.Input != 1100 || st.Tokens.Output != 55 {
+		t.Errorf("tokens %+v, want the subagent's 1000 and 50 included", st.Tokens)
 	}
 }

@@ -1,6 +1,7 @@
 package contract
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -33,11 +34,21 @@ type TaskOptions struct {
 	// Persist writes a JSONL session (under $LARP_HOME) when true; otherwise the session
 	// is kept in memory.
 	Persist bool
+	// Session is the session the run writes to, for a caller that keeps it (a subagent's session
+	// is linked from its parent's). It takes the place of Persist; nil means Persist decides.
+	Session Session
+	// Approver answers the questions the extensions' BeforeToolCall hooks ask (a permission
+	// layer's Ask). nil means no one can be asked, and such calls are refused.
+	Approver Approver
 	// OnEvent is called for every event as it happens, in addition to collection.
 	OnEvent func(Event)
 	// Logger receives engine diagnostics; nil discards them.
 	Logger *slog.Logger
 }
+
+// TaskRunner runs one task to completion, as headless.RunTask does. The subagent tool takes one, so
+// that it need not import the engine's headless runner.
+type TaskRunner func(ctx context.Context, opts TaskOptions) TaskResult
 
 // TaskResult is the outcome of headless.RunTask.
 type TaskResult struct {

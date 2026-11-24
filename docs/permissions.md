@@ -231,6 +231,14 @@ the models called `read`. With D-085 (outside paths are at least `external`, cre
 project that a prompt injection asked for are still allowed (a git hook, a CI workflow, a `postinstall` script). Keep
 `ask` if those matter to you.
 
+## Subagents and background jobs
+
+The layer judges every call of every agent (`docs/subagents.md`). A subagent runs under the same layer as its parent, with
+the parent's mode and grants, and its questions come to the same dialog marked `Subagent <name>:`; the `subagent` tool
+call itself is never asked about, since each call the child makes is. `bg_start` is analysed and judged as `bash` is (a
+rule for `bash(…)` allows or denies it too), and `bg_output`, `bg_list` and `bg_kill`, which only read or stop the agent's
+own jobs, are never asked about. A deny rule still blocks any of them.
+
 ## Writing your own gate
 
 A `BeforeToolCall` hook can return `BeforeDecision{Ask: …}` to put a question to the user, or `Block` to refuse

@@ -3091,6 +3091,10 @@ Updated at the end of each sprint: done, slipped, re-estimates, velocity.
 | T2 | 19 | 13 so far (TUI-008…010) | in progress: TUI-007, TUI-011 | Editor, sessions and footer done 2026-11-21 (below). TUI-006 dropped: the Gemini hang was an API key problem. |
 | T3 | 16 | | | |
 
+**Backlog (in no sprint):** [CORE-126](tickets/CORE-126.md) (escalate a stuck run, 3), [CORE-127](tickets/CORE-127.md)
+(subagents, PLAN S1, 8: built on the `subagents-branch`, ported onto the permission layer and pi's shape in D-100; open:
+`larp-rpc`, a TUI view of children) and [CORE-128](tickets/CORE-128.md) (background jobs, 3: done, to be its own PR).
+
 ### Sprint 0 review (2026-10-22)
 
 **Done:** all 9 tickets. 4 packages have tests. Coverage: contract 99.2%, larptest 99.2%, archtest 90.4%,

@@ -62,8 +62,10 @@ func RunTask(ctx context.Context, opts contract.TaskOptions) contract.TaskResult
 			opts.Logger.Warn(msg)
 		}
 	}})
-	var sess contract.Session
-	if opts.Persist {
+	sess := opts.Session
+	if sess != nil {
+		res.SessionID = sess.Header().ID
+	} else if opts.Persist {
 		home, err := session.DefaultHome()
 		if err != nil {
 			return fail(err)
@@ -77,6 +79,7 @@ func RunTask(ctx context.Context, opts contract.TaskOptions) contract.TaskResult
 	a, err := agent.New(agent.Options{
 		Provider: opts.Provider, Tools: reg, Env: env, Files: execenv.NewTracker(), CWD: env.CWD(), Session: sess,
 		SystemBuilder: system.Build, MaxTurns: maxTurns, Logger: opts.Logger, Extensions: opts.Extensions,
+		Approver: opts.Approver,
 	})
 	if err != nil {
 		return fail(err)

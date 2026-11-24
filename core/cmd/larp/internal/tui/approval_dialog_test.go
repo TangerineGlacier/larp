@@ -279,3 +279,14 @@ func TestHumanDuration(t *testing.T) {
 		}
 	}
 }
+
+// A command run in the background is shown as a command, as bash is.
+func TestPreviewOfABackgroundCommand(t *testing.T) {
+	got := previewCall("bg_start", []byte(`{"command":"npm run dev\nnpm test"}`))
+	if got.Summary != "bg_start" || len(got.Lines) != 2 || got.Lines[0] != "npm run dev" {
+		t.Errorf("preview %+v", got)
+	}
+	if got := previewCall("bash", []byte(`{"command":"ls"}`)); got.Summary != "bash" {
+		t.Errorf("bash preview %+v", got)
+	}
+}

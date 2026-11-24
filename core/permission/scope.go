@@ -93,7 +93,7 @@ func (l *Layer) prepare(c Call, scope []string) Call {
 			c.Sensitive = append(c.Sensitive, abs)
 		}
 	}
-	if c.ToolName == "bash" {
+	if isShell(c.ToolName) {
 		a := bashparse.Analyze(commandOf(c.Args), bashparse.WithCWD(c.CWD), bashparse.WithHome(l.home))
 		mark := func(p *bashparse.PathRef) {
 			if p == nil || p.Unknown || p.Abs == "" {

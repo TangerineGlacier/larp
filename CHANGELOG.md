@@ -5,6 +5,19 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **Subagents and background jobs** (CORE-127, CORE-128; D-100; `docs/subagents.md`; from the `subagents-branch`, ported
+  onto the permission layer): the `subagent` tool, pi's: one agent and task, several side by side (up to 8, four at a
+  time) or a chain with `{previous}`, run by child agents with their own context that return a final report and a usage
+  line. Agents are Markdown files in `$LARP_HOME/agents` and `.larp/agents` (project ones need your approval once per
+  session) with a read-only built-in `scout` as the default; an agent can name a tier as its model. Children run under
+  the parent's permission layer (mode, rules, grants, classifier), their questions come to your dialog titled
+  `Subagent <name>:`, and they never get the tool themselves. Each child writes a session of its own that names the
+  parent's (left out of `/resume` and `-c`), and its cost counts in the parent's totals. `bg_start`, `bg_output`,
+  `bg_list` and `bg_kill` run shell commands in the background; `bg_start` is judged as `bash` is. New:
+  `ToolContext.Approver`, `TaskOptions.Approver` and `Session`, `contract.TaskRunner`, `permission.Layer.ForChild`.
+  Fixed on the way: `/new` reused one tool registry, which fails once an extension adds tools. `larp-rpc` does not offer
+  the tool yet.
+
 - **TUI fixes after the TUI-track merge:** a paste goes to the open input (the `/login` key prompt, a picker's filter)
   instead of the editor behind it, and nowhere while an approval question is open; switching to `auto` without a
   classifier set up says that it asks like `ask` mode.

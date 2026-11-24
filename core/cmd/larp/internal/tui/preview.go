@@ -24,12 +24,12 @@ type callPreview struct {
 // previewCall describes a call to a built-in tool; any other tool shows its arguments.
 func previewCall(tool string, args json.RawMessage) callPreview {
 	switch tool {
-	case "bash":
+	case "bash", "bg_start":
 		var a struct {
 			Command string `json:"command"`
 		}
 		if json.Unmarshal(args, &a) == nil {
-			return callPreview{Summary: "bash", Lines: capLines(lines(a.Command))}
+			return callPreview{Summary: tool, Lines: capLines(lines(a.Command))}
 		}
 	case "write":
 		var a struct {

@@ -237,3 +237,67 @@ func TestRunTaskPersist(t *testing.T) {
 		t.Errorf("persisted %d messages", len(msgs))
 	}
 }
+
+// asksBash asks about every bash call, as a permission layer would.
+type asksBash struct{}
+
+func (asksBash) Name() string { return "asks-bash" }
+func (asksBash) Setup(api contract.ExtensionAPI) error {
+	api.BeforeToolCall(func(_ context.Context, c contract.ToolCallInfo) (contract.BeforeDecision, error) {
+		if c.ToolName != "bash" {
+			return contract.BeforeDecision{}, nil
+		}
+		return contract.BeforeDecision{Ask: &contract.ApprovalRequest{Title: "Run it?"}}, nil
+	})
+	return nil
+}
+
+// TaskOptions.Approver answers the questions the extensions ask; without one, a call that asks
+// is refused.
+func TestRunTaskApprover(t *testing.T) {
+	run := func(ap contract.Approver) (contract.TaskResult, *contract.ToolResultMessage) {
+		p := larptest.NewMockProvider(
+			larptest.Turn().ToolCall("bash", `{"command":"echo hi"}`).Build(),
+			larptest.Turn().Text("ok").Build(),
+		)
+		res := RunTask(context.Background(), contract.TaskOptions{Prompt: "go", CWD: tempDir(t), Provider: p, Extensions: []contract.Extension{asksBash{}}, Approver: ap})
+		if res.EndReason != contract.EndCompleted {
+			t.Fatalf("%+v", res)
+		}
+		return res, res.Messages[2].(*contract.ToolResultMessage)
+	}
+	var asked []string
+	_, tr := run(contract.ApproverFunc(func(_ context.Context, req contract.ApprovalRequest) (contract.ApprovalResponse, error) {
+		asked = append(asked, req.Title)
+		return contract.ApprovalResponse{Choice: contract.AllowOnce}, nil
+	}))
+	if tr.IsError || len(asked) != 1 || asked[0] != "Run it?" {
+		t.Errorf("approved: %+v, asked %q", tr, asked)
+	}
+	_, tr = run(contract.ApproverFunc(func(context.Context, contract.ApprovalRequest) (contract.ApprovalResponse, error) {
+		return contract.ApprovalResponse{Choice: contract.Deny}, nil
+	}))
+	if !tr.IsError {
+		t.Errorf("denied: %+v", tr)
+	}
+	if _, tr = run(nil); !tr.IsError || !strings.Contains(tr.Content.Text(), "no one can be asked") {
+		t.Errorf("no approver: %+v", tr)
+	}
+}
+
+// TaskOptions.Session is the session the run writes to, for a caller that keeps it.
+func TestRunTaskUsesTheSessionItIsGiven(t *testing.T) {
+	sess, err := session.NewMemory(session.Options{}).Create(context.Background(), contract.CreateOptions{CWD: tempDir(t), ParentSession: "parent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := larptest.NewMockProvider(larptest.Turn().Text("kept").Build())
+	res := RunTask(context.Background(), contract.TaskOptions{Prompt: "remember me", CWD: tempDir(t), Provider: p, Session: sess, Persist: true})
+	if res.EndReason != contract.EndCompleted || res.SessionID != sess.Header().ID {
+		t.Fatalf("%+v", res)
+	}
+	msgs, _, _ := sess.BuildContext()
+	if len(msgs) != 3 || msgs[2].(*contract.AssistantMessage).Content.Text() != "kept" {
+		t.Errorf("the given session holds %d messages", len(msgs))
+	}
+}

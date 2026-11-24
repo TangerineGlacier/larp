@@ -20,7 +20,7 @@ field-level details. Changes follow the policy in [`SPRINT_PLAN.md` §4](SPRINT_
 | `Extension`, hooks | `extension.go` | extension authors (e.g. caching) | core |
 | `Session`, `SessionStore`, entries | `session.go` | core (`session` package) | core, TUI/web UI via RPC |
 | `Compactor` | `compaction.go` | core (defaults), anyone | core |
-| `TaskOptions`, `TaskResult` | `headless.go` | core (`headless.RunTask`) | benchmarking |
+| `TaskOptions`, `TaskResult`, `TaskRunner` | `headless.go` | core (`headless.RunTask`) | benchmarking, the subagent tool |
 | RPC lines, `AgentState` | `rpc.go` (+ [rpc.md](rpc.md)) | core (`rpc` package) | web UI |
 
 ## Messages
@@ -537,6 +537,6 @@ these docs).
 | `Question`, `Questions`, `QuestionType`, `ChoiceQuestion`, `ScoreQuestion`, `BoolQuestion`, `BoolCriteria` | classifier.go | Classifier question union, self-decoding map, discriminator and variants |
 | `Answer`, `Answers`, `ChoiceAnswer`, `ScoreAnswer`, `BoolAnswer` | classifier.go | Classifier answer union, self-decoding map and variants |
 | `AnswerSource` | classifier.go | Which backend of a tiered classifier answered a question |
-| `TaskOptions`, `TaskResult` | headless.go | `headless.RunTask` input and output |
+| `TaskOptions`, `TaskResult`, `TaskRunner` | headless.go | `headless.RunTask` input and output; `TaskRunner` is its function type, which the subagent tool takes |
 | `RPCCommand`, `RPCReady`, `RPCResponse`, `RPCEventLine`, `RPCOutLine` | rpc.go | RPC protocol lines (pi's command and response shape; events are written bare) |
 | `AgentState` | rpc.go | Agent snapshot (`get_state`) |

@@ -11,6 +11,7 @@ import (
 	"github.com/TangerineGlacier/larp/core/catalog"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/session"
+	"github.com/TangerineGlacier/larp/core/subagent"
 	"github.com/TangerineGlacier/larp/core/tool/builtin"
 )
 
@@ -196,6 +197,10 @@ func (s *server) stats() contract.SessionStats {
 			add(&e.Usage)
 		case *contract.CompactionEntry:
 			add(e.Usage)
+		case *contract.CustomEntry:
+			if c, ok := subagent.EntryOf(e); ok {
+				add(&c.Usage) // a subagent's cost is part of the session's
+			}
 		case *contract.MessageEntry:
 			st.TotalMessages++
 			switch m := e.Message.(type) {

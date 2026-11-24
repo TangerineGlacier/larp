@@ -310,10 +310,10 @@ type grantEntry struct {
 	Rule string `json:"rule"`
 }
 
-// Setup implements contract.Extension: it restores the session's grants and registers the hook.
-func (l *Layer) Setup(api contract.ExtensionAPI) error {
-	st := &session{}
-	for _, raw := range api.CustomEntries(GrantEntryType) {
+// grantsOf reads the grants recorded in a session's GrantEntryType custom entries.
+func (l *Layer) grantsOf(entries []json.RawMessage) []Rule {
+	var out []Rule
+	for _, raw := range entries {
 		var g grantEntry
 		if err := json.Unmarshal(raw, &g); err != nil {
 			l.log.Warn("ignoring a permission grant that cannot be read", "err", err)
@@ -324,11 +324,59 @@ func (l *Layer) Setup(api contract.ExtensionAPI) error {
 			l.log.Warn("ignoring a permission grant that cannot be read", "err", err)
 			continue
 		}
-		st.add(r)
+		out = append(out, r)
+	}
+	return out
+}
+
+// Setup implements contract.Extension: it restores the session's grants and registers the hook.
+func (l *Layer) Setup(api contract.ExtensionAPI) error {
+	return l.setup(api, nil, nil)
+}
+
+// ForChild returns the extension for an agent that another agent's tool starts (a subagent): this
+// layer, so the mode, the rules and the classifier are the same, with the parent's grants
+// (parentGrants: its GrantEntryType entries) to begin with. What the child's person answers "always
+// allow" to is the child's alone; it does not reach the parent. The classifier is shown parentUser,
+// the parent's user messages, as what the user asked: the child's own first message is text the
+// parent's model wrote.
+func (l *Layer) ForChild(parentGrants []json.RawMessage, parentUser []string) contract.Extension {
+	return childLayer{l: l, grants: l.grantsOf(parentGrants), user: parentUser}
+}
+
+// childLayer is the Layer as a child agent's extension.
+type childLayer struct {
+	l      *Layer
+	grants []Rule
+	user   []string
+}
+
+// Name implements contract.Extension; a child has no other permission layer, so the name is the same.
+func (childLayer) Name() string { return "permission" }
+
+// Setup implements contract.Extension: the layer's setup, seeded with the parent's grants.
+func (c childLayer) Setup(api contract.ExtensionAPI) error {
+	return c.l.setup(api, c.grants, c.user)
+}
+
+// UserMessages returns the text of the last few messages the user wrote, oldest first, as the
+// classifier is shown them (see ForChild).
+func UserMessages(msgs contract.Messages) []string { return userMessages(msgs) }
+
+// setup builds one agent's state: seed grants, then those its own session recorded. fixedUser,
+// when set, is what the classifier is told the user asked, whatever the agent's own messages say.
+func (l *Layer) setup(api contract.ExtensionAPI, seed []Rule, fixedUser []string) error {
+	st := &session{}
+	st.add(seed...)
+	st.add(l.grantsOf(api.CustomEntries(GrantEntryType))...)
+	if fixedUser != nil {
+		st.setMessages(fixedUser)
 	}
 	// The classifier is shown the user's latest messages; they are read where the conversation is.
 	api.PrepareRequest(func(_ context.Context, rs *contract.RequestState) error {
-		st.setMessages(userMessages(rs.Messages))
+		if fixedUser == nil {
+			st.setMessages(userMessages(rs.Messages))
+		}
 		return nil
 	})
 	api.BeforeToolCall(func(ctx context.Context, call contract.ToolCallInfo) (contract.BeforeDecision, error) {
@@ -338,6 +386,28 @@ func (l *Layer) Setup(api contract.ExtensionAPI) error {
 }
 
 var readTools = []string{"read", "grep", "find", "ls"}
+
+// Tools of the subagent and background packages that the layer treats specially. The names are
+// repeated here, since neither package may be imported by this one.
+const (
+	// delegateTool starts child agents. It is never asked about: every call a child makes goes
+	// through this layer too, so the person is asked about the changes, and not twice.
+	delegateTool = "subagent"
+	// bgStartTool runs a shell command in the background: judged exactly as bash is.
+	bgStartTool = "bg_start"
+)
+
+// ownJobTools only read or stop the background jobs of the agent that calls them.
+var ownJobTools = []string{"bg_output", "bg_list", "bg_kill"}
+
+// isShell reports whether a tool runs a shell command, which is analysed and judged as bash.
+func isShell(tool string) bool { return tool == "bash" || tool == bgStartTool }
+
+// ruleCovers reports whether a rule written for ruleTool applies to calls of tool: a rule for
+// bash covers every tool that runs shell commands.
+func ruleCovers(ruleTool, tool string) bool {
+	return ruleTool == tool || (ruleTool == "bash" && isShell(tool))
+}
 
 // check decides one call: hard deny, then allow, then the mode.
 func (l *Layer) check(ctx context.Context, api contract.ExtensionAPI, st *session, info contract.ToolCallInfo) contract.BeforeDecision {
@@ -450,7 +520,7 @@ func (l *Layer) denied(c Call) string {
 		source string
 	}{{l.deny, "the permissions settings"}, {l.projectDeny, "the project's settings"}} {
 		for _, r := range set.rules {
-			if r.Tool != c.ToolName {
+			if !ruleCovers(r.Tool, c.ToolName) {
 				continue
 			}
 			if len(r.Prefix) == 0 || (c.Bash != nil && slices.ContainsFunc(c.Bash.Commands, func(cmd bashparse.Command) bool { return r.matches(words(cmd)) })) {
@@ -460,7 +530,7 @@ func (l *Layer) denied(c Call) string {
 		}
 	}
 	switch c.ToolName {
-	case "bash":
+	case "bash", bgStartTool:
 		if why := hardDeny(c.Bash, pathScope{cwd: filepath.Clean(c.CWD), home: l.home}); why != "" {
 			return "Blocked: " + why + ". L.A.R.P. refuses this in every permission mode. " +
 				"Choose a narrower command, or ask the user to run it themselves."
@@ -480,10 +550,13 @@ func (l *Layer) allowed(c Call, grants []Rule) bool {
 	rules := append(slices.Clone(l.allow), grants...)
 	// A rule for the whole tool allows every call of it, even one that cannot be analysed:
 	// whoever wrote it chose that. Deny rules were checked first.
-	if slices.ContainsFunc(rules, func(r Rule) bool { return r.Tool == c.ToolName && len(r.Prefix) == 0 }) {
+	if slices.ContainsFunc(rules, func(r Rule) bool { return ruleCovers(r.Tool, c.ToolName) && len(r.Prefix) == 0 }) {
 		return true
 	}
-	if c.ToolName == "bash" {
+	if c.ToolName == delegateTool || slices.Contains(ownJobTools, c.ToolName) {
+		return true
+	}
+	if isShell(c.ToolName) {
 		return l.bashAllowed(c.Bash, rules)
 	}
 	if slices.Contains(readTools, c.ToolName) {
@@ -542,6 +615,9 @@ func (l *Layer) ask(api contract.ExtensionAPI, st *session, c Call, grants []Rul
 		cmd := commandOf(c.Args)
 		uncovered, why := l.bashVerdict(c.Bash, append(slices.Clone(l.allow), grants...))
 		req.Title = "Run a shell command?"
+		if c.ToolName == bgStartTool {
+			req.Title = "Run a shell command in the background?"
+		}
 		req.Message = cmd
 		if reason == "" {
 			reason = why

@@ -4,6 +4,7 @@
     "github.com/TangerineGlacier/larp/core/agent": 90,
     "github.com/TangerineGlacier/larp/core/app": 80,
     "github.com/TangerineGlacier/larp/core/auth": 80,
+    "github.com/TangerineGlacier/larp/core/background": 80,
     "github.com/TangerineGlacier/larp/core/bifrostx": 85,
     "github.com/TangerineGlacier/larp/core/cache": 90,
     "github.com/TangerineGlacier/larp/core/catalog": 90,
@@ -37,6 +38,7 @@
     "github.com/TangerineGlacier/larp/core/rpc": 90,
     "github.com/TangerineGlacier/larp/core/session": 90,
     "github.com/TangerineGlacier/larp/core/settings": 90,
+    "github.com/TangerineGlacier/larp/core/subagent": 85,
     "github.com/TangerineGlacier/larp/core/teabridge": 90,
     "github.com/TangerineGlacier/larp/core/tool": 90,
     "github.com/TangerineGlacier/larp/core/tool/builtin": 90

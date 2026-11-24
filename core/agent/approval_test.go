@@ -551,3 +551,41 @@ func TestOffers(t *testing.T) {
 		}
 	}
 }
+
+// A tool can hand the agent's Approver to the agents it starts (subagents): ToolContext.Approver is
+// the Approver at the time of the call, and nil when there is none.
+func TestToolContextCarriesTheApprover(t *testing.T) {
+	var seen []contract.Approver
+	spy := tool.New(contract.ToolSpec{Name: "spy", Description: "records its context", InputSchema: json.RawMessage(`{"type":"object"}`)},
+		func(_ context.Context, _ struct{}, tc *contract.ToolContext) (contract.ToolResult, error) {
+			seen = append(seen, tc.Approver)
+			return tool.Text("ok"), nil
+		})
+	reg, err := tool.NewRegistry(spy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := larptest.NewMockProvider(
+		larptest.Turn().ToolCall("spy", `{}`).Build(), larptest.Turn().Text("one").Build(),
+		larptest.Turn().ToolCall("spy", `{}`).Build(), larptest.Turn().Text("two").Build(),
+	)
+	ap := &recordingApprover{}
+	a, err := New(Options{Provider: p, Tools: reg, CWD: t.TempDir(), Approver: ap})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	for i, want := range []contract.Approver{ap, nil} {
+		if i == 1 {
+			a.SetApprover(nil)
+		}
+		r, err := a.PromptText(context.Background(), "go")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Wait()
+		if len(seen) != i+1 || seen[i] != want {
+			t.Fatalf("run %d: tool saw %v, want %v", i+1, seen, want)
+		}
+	}
+}

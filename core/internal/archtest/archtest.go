@@ -52,6 +52,7 @@ var ranks = map[string]int{
 	"tool/builtin":   3,
 	"prompt":         3,
 	"compaction":     3,
+	"background":     3, // background-job tools (contract and tool only)
 	"extension":      3,
 	"permission":     3, // modes, rules and grants for tool calls (CORE-101); settings embeds its Config
 	"session":        3,
@@ -74,6 +75,7 @@ var ranks = map[string]int{
 	"rpc":                 6,
 	"cmd":                 7,
 	"cmd/larp/internal":   6, // larp's front ends (the TUI), imported by its main (D-088)
+	"subagent":            4, // the subagent tool; takes the headless runner as a TaskRunner, so it does not import it
 	"examples":            7,
 	"examples/extensions": 6, // example extension libraries, used by the demo binaries
 	"internal/archtest":   7, // test-only tooling, may look at everything

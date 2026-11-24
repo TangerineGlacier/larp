@@ -21,6 +21,7 @@ import (
 
 	"github.com/TangerineGlacier/larp/core/agent"
 	"github.com/TangerineGlacier/larp/core/auth"
+	"github.com/TangerineGlacier/larp/core/background"
 	"github.com/TangerineGlacier/larp/core/bifrostx"
 	"github.com/TangerineGlacier/larp/core/catalog"
 	"github.com/TangerineGlacier/larp/core/compaction"
@@ -33,6 +34,7 @@ import (
 	"github.com/TangerineGlacier/larp/core/prompt"
 	"github.com/TangerineGlacier/larp/core/session"
 	"github.com/TangerineGlacier/larp/core/settings"
+	"github.com/TangerineGlacier/larp/core/subagent"
 	"github.com/TangerineGlacier/larp/core/tool"
 	"github.com/TangerineGlacier/larp/core/tool/builtin"
 )
@@ -78,6 +80,9 @@ type Config struct {
 	// no one can answer, and such calls are refused (print mode without --approve-tty). The TUI
 	// sets its own on the agent once its program exists (agent.SetApprover).
 	Approver contract.Approver
+	// RunTask runs a subagent's task; pass headless.RunTask. Nil means the agent has no subagent
+	// tool. The app cannot import the headless runner itself.
+	RunTask contract.TaskRunner
 }
 
 // Runtime is an assembled agent and what its front end may change while it runs. It is safe for
@@ -179,7 +184,10 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	opts.Extensions = append(opts.Extensions, r.perms, layer)
+	opts.Extensions = append(opts.Extensions, r.perms, layer, background.New(background.Options{}))
+	if cfg.RunTask != nil {
+		opts.Extensions = append(opts.Extensions, subagent.New(r.subagentOptions(cfg.RunTask, layer, logger)))
+	}
 	if b := r.settings.CacheBreakpoints(); b != nil {
 		opts.Extensions = append(opts.Extensions, b) // last: it marks the request that is sent
 	}
@@ -197,6 +205,46 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 	r.skills = prompt.DiscoverSkills(ctx, contract.PromptContext{Env: r.env, CWD: r.env.CWD(), GlobalDir: r.home},
 		func(msg string) { logger.Warn(msg) })
 	return r, nil
+}
+
+// subagentOptions wires the subagent tool to the runtime: children run on the parent's model, or the
+// model their agent names (a tier included), under the parent's permission layer, the decision
+// layer and the cache breakpoints, and write sessions of their own that name the parent's.
+func (r *Runtime) subagentOptions(run contract.TaskRunner, layer *decide.Layer, logger *slog.Logger) subagent.Options {
+	return subagent.Options{
+		Run:      run,
+		Home:     r.home,
+		Provider: func() contract.Provider { return r.Agent().Provider() },
+		Resolve: func(ref string) (contract.Provider, error) {
+			c, err := r.resolver().Pick(ref, r.settings)
+			if err != nil {
+				return nil, err
+			}
+			if !r.hasKey(c.Model.Provider) {
+				return nil, &NeedKeyError{Provider: c.Model.Provider, EnvVar: bifrostx.EnvVar(c.Model.Provider)}
+			}
+			return contract.OpenProvider(c.Model.Provider, c.Model.ID)
+		},
+		Inherit: func(p subagent.Parent) []contract.Extension {
+			exts := []contract.Extension{r.perms.ForChild(p.CustomEntries(permission.GrantEntryType), permission.UserMessages(p.Messages)), layer}
+			if b := r.settings.CacheBreakpoints(); b != nil {
+				exts = append(exts, b)
+			}
+			return exts
+		},
+		NewSession: func(ctx context.Context, cwd, name string) (contract.Session, error) {
+			s, err := r.store.Create(ctx, contract.CreateOptions{CWD: cwd, ParentSession: r.parentRef(ctx, r.Session())})
+			if err != nil {
+				return nil, err
+			}
+			if _, err := s.Append(ctx, &contract.SessionInfoEntry{Name: name}); err != nil {
+				return nil, err
+			}
+			return s, nil
+		},
+		Builtin: builtin.Options{AllowWritesOutsideCWD: r.settings.PermissionConfig().AllowWritesOutsideCWD},
+		Logger:  logger,
+	}
 }
 
 // Close ends the agent's session, removing its file when nothing was said in it.
@@ -285,7 +333,7 @@ func openSession(ctx context.Context, cfg Config, home, cwd string) (store contr
 		// The newest session with something in it: one opened and left without a word is no
 		// conversation to continue.
 		for _, sum := range list {
-			if !emptySummary(sum) {
+			if !emptySummary(sum) && !subagent.IsChildSession(sum.Name) {
 				s, err = jsonl.Open(ctx, sum.ID)
 				return jsonl, s, true, err
 			}
@@ -296,8 +344,14 @@ func openSession(ctx context.Context, cfg Config, home, cwd string) (store contr
 	return jsonl, s, false, err
 }
 
+// newToolRegistry returns a registry of the built-in tools. Every agent has its own, since the
+// extensions that add tools (subagent, background jobs) do so in each agent's setup.
+func (r *Runtime) newToolRegistry() (*tool.Registry, error) {
+	return tool.NewRegistry(builtin.All(builtin.Options{AllowWritesOutsideCWD: r.settings.PermissionConfig().AllowWritesOutsideCWD})...)
+}
+
 func (r *Runtime) agentOptions(cfg Config) (agent.Options, error) {
-	reg, err := tool.NewRegistry(builtin.All(builtin.Options{AllowWritesOutsideCWD: r.settings.PermissionConfig().AllowWritesOutsideCWD})...)
+	reg, err := r.newToolRegistry()
 	if err != nil {
 		return agent.Options{}, err
 	}

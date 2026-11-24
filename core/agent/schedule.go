@@ -125,7 +125,7 @@ func (a *Agent) prepare(ctx context.Context, r *Run, turn int, i int, c *contrac
 	live := &atomic.Bool{}
 	live.Store(true)
 	tc := &contract.ToolContext{
-		CWD: a.opts.CWD, Env: a.opts.Env, Files: a.opts.Files, Model: r.model, ToolCallID: c.ID,
+		CWD: a.opts.CWD, Env: a.opts.Env, Files: a.opts.Files, Model: r.model, ToolCallID: c.ID, Approver: a.currentApprover(),
 		Update: func(u contract.ToolUpdate) {
 			if live.Load() {
 				a.emit(r, &contract.ToolExecutionUpdate{ToolCallID: c.ID, ToolName: c.Name, Update: u})

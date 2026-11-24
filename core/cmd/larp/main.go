@@ -45,6 +45,7 @@ import (
 	"github.com/TangerineGlacier/larp/core/cmd/larp/internal/tui"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/decide/policy"
+	"github.com/TangerineGlacier/larp/core/headless"
 	"github.com/TangerineGlacier/larp/core/session"
 	"github.com/TangerineGlacier/larp/core/settings"
 )
@@ -251,7 +252,7 @@ func run(ctx context.Context, f flags, args []string, stdin io.Reader, piped boo
 	cfg := app.Config{
 		Home: f.home, CWD: f.cwd, Model: f.model, Thinking: contract.ThinkingLevel(f.thinking), Mock: f.mock,
 		Continue: f.cont, Resume: f.resume, NoSession: f.noSession, MaxTurns: f.maxTurns, MaxOutputTokens: f.maxOutput, Compactor: f.compactor,
-		Logger: logger, Interactive: !f.print, PermissionMode: f.permissionMode,
+		Logger: logger, Interactive: !f.print, PermissionMode: f.permissionMode, RunTask: headless.RunTask,
 	}
 	if f.approveTTY {
 		// Print mode reads piped stdin as the message, so questions go to the terminal itself.

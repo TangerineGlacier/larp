@@ -23,6 +23,13 @@ fixtures that carry it.
 
 ### Additions (no migration needed)
 
+- **Subagents** (CORE-127, D-100): `ToolContext.Approver`, the `Approver` of the agent running the tool (nil when it has
+  none), so a tool that starts other agents hands them the same person to ask; `TaskOptions.Approver` and
+  `TaskOptions.Session` (the session a run writes to, in place of `Persist`); and `TaskRunner`, the function type of
+  `headless.RunTask`. The `larp.subagent` custom session entry (`agent`, `task`, `session`, `model`, `endReason`,
+  `toolCalls`, `durationMs`, `usage`, `error`) links a parent's session to a child's and carries the child's usage. Code
+  that does not set or read them sees no change.
+
 - **Replaceable compactor** (CORE-111): `CompactionPrep.Compactor`, the compactor of this compaction, which starts as the
   agent's own and which a `BeforeCompact` hook may wrap or replace. Hooks that do not touch it see no change.
   Decision records carry an optional `detail` (hook-specific JSON); the compact hook puts both plans there.
