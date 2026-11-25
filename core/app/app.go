@@ -375,7 +375,11 @@ func openSession(ctx context.Context, cfg Config, home, cwd string) (store contr
 		s, err = jsonl.OpenFile(ctx, cfg.Resume)
 		return jsonl, s, true, err
 	case cfg.Resume != "":
-		s, err = jsonl.Open(ctx, cfg.Resume)
+		id, err := findSession(ctx, jsonl, cwd, cfg.Resume)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		s, err = jsonl.Open(ctx, id)
 		return jsonl, s, true, err
 	case cfg.Continue:
 		list, err := jsonl.List(ctx, contract.ListFilter{CWD: cwd})

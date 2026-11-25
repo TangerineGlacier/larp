@@ -3,7 +3,6 @@ package tui
 import (
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -16,6 +15,10 @@ import (
 func (m *tuiModel) busy(err error) bool {
 	if errors.Is(err, agent.ErrBusy) || (err == nil && m.running) {
 		m.fail("sessions can change once the agent is idle (esc aborts)")
+		return true
+	}
+	if m.bash != nil { // its result is recorded in this session's conversation
+		m.fail("sessions can change once the shell command has ended (esc stops it)")
 		return true
 	}
 	return false
@@ -84,29 +87,12 @@ func (m *tuiModel) openSessionPicker(atStart bool) {
 	m.layout()
 }
 
-// resume switches to the session with this ID (or ID prefix).
-func (m *tuiModel) resume(id string) tea.Cmd {
-	if list, err := m.rt.Sessions(m.ctx); err == nil {
-		var matches []string
-		for _, s := range list {
-			if s.ID == id {
-				matches = []string{s.ID}
-				break
-			}
-			if strings.HasPrefix(s.ID, id) {
-				matches = append(matches, s.ID)
-			}
-		}
-		switch len(matches) {
-		case 0:
-			m.fail("no session " + id + " in this directory (/resume lists them)")
-			return nil
-		case 1:
-			id = matches[0]
-		default:
-			m.status = fmt.Sprintf("%q matches %d sessions; type more of the ID", id, len(matches))
-			return nil
-		}
+// resume switches to the session with this ID, name or ID prefix.
+func (m *tuiModel) resume(ref string) tea.Cmd {
+	id, err := m.rt.FindSession(m.ctx, ref)
+	if err != nil {
+		m.fail(err.Error() + " (/resume lists them)")
+		return nil
 	}
 	if id == m.rt.Session().Header().ID {
 		m.status = "already in this session"

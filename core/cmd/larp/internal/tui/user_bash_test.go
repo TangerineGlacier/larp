@@ -181,3 +181,40 @@ func TestParseUserBash(t *testing.T) {
 		}
 	}
 }
+
+// TestUserBashBlocksSessionChanges: while a "!" command runs, the session cannot change (its
+// result would be recorded in a closed agent and lost) and /larp and /compact do not start a run,
+// as a plain prompt does not.
+func TestUserBashBlocksSessionChanges(t *testing.T) {
+	needShell(t)
+	defer verifyNoLeaks(t)
+	p := larptest.NewMockProvider(larptest.Turn().Text("ok").Build())
+	rt := newRuntime(t, p, "")
+	m := newTUIModel(context.Background(), rt, nil)
+	defer m.close()
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	submit(m, "hi")
+	drainRun(t, m)
+	agent := m.agent
+	submit(m, "!sleep 0.3; echo done")
+	for _, cmd := range []string{"/new", "/resume", "/fork", "/larp", "/compact"} {
+		submit(m, cmd)
+		if m.agent != agent || m.running || m.picker != nil || !strings.Contains(m.status, "shell command") {
+			t.Errorf("%s during a ! command: running=%v picker=%v status %q", cmd, m.running, m.picker != nil, m.status)
+		}
+		m.picker = nil
+	}
+	finishBash(t, m)
+	if !strings.Contains(m.status, "the model sees it") {
+		t.Errorf("after the command: %q", m.status)
+	}
+	var recorded bool
+	for _, msg := range m.agent.Messages() {
+		if b, ok := msg.(*contract.BashExecutionMessage); ok && strings.Contains(b.Output, "done") {
+			recorded = true
+		}
+	}
+	if !recorded {
+		t.Error("the command was not recorded")
+	}
+}

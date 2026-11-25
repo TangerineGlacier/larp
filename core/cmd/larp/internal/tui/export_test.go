@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -125,4 +126,18 @@ func runBatch(cmd tea.Cmd) []tea.Msg {
 		out = append(out, runBatch(sub)...)
 	}
 	return out
+}
+
+// TestExportPathHome: "/export ~" writes in the home directory, not to a file named "~".
+func TestExportPathHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	m := newTUIModel(context.Background(), newRuntime(t, larptest.NewMockProvider(), ""), nil)
+	defer m.close()
+	for _, arg := range []string{"~", "~/"} {
+		path, err := m.exportPath(arg, nil, time.Now())
+		if err != nil || filepath.Dir(path) != home {
+			t.Errorf("exportPath(%q) = %q, %v; want a file in %s", arg, path, err, home)
+		}
+	}
 }

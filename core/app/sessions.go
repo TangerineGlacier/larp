@@ -28,6 +28,59 @@ func (r *Runtime) Sessions(ctx context.Context) ([]contract.SessionSummary, erro
 	return slices.DeleteFunc(list, func(s contract.SessionSummary) bool { return subagent.IsChildSession(s.Name) }), err
 }
 
+// FindSession returns the ID of the session that ref names: a session ID, else the name a
+// session of the working directory was given (/name; the newest one when the name was reused),
+// else a prefix of one of its IDs that no other session shares.
+func (r *Runtime) FindSession(ctx context.Context, ref string) (string, error) {
+	return findSession(ctx, r.store, r.env.CWD(), ref)
+}
+
+func findSession(ctx context.Context, store contract.SessionStore, cwd, ref string) (string, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return "", errors.New("no session given")
+	}
+	list, err := store.List(ctx, contract.ListFilter{CWD: cwd})
+	if err != nil {
+		return "", err
+	}
+	list = slices.DeleteFunc(list, func(s contract.SessionSummary) bool { return subagent.IsChildSession(s.Name) })
+	for _, s := range list {
+		if s.ID == ref {
+			return s.ID, nil
+		}
+	}
+	// A full ID of a session of another directory still opens, as it always has.
+	if !strings.ContainsAny(ref, `/\*?[`) {
+		if s, err := store.Open(ctx, ref); err == nil {
+			return s.Header().ID, nil
+		}
+	}
+	for _, s := range list { // newest first, so a reused name finds its latest session
+		if s.Name == ref {
+			return s.ID, nil
+		}
+	}
+	for _, s := range list {
+		if strings.EqualFold(s.Name, ref) {
+			return s.ID, nil
+		}
+	}
+	var matches []string
+	for _, s := range list {
+		if strings.HasPrefix(s.ID, ref) {
+			matches = append(matches, s.ID)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return "", fmt.Errorf("no session %s in this directory (by name or ID)", ref)
+	case 1:
+		return matches[0], nil
+	}
+	return "", fmt.Errorf("%q matches %d session IDs; give more of the ID", ref, len(matches))
+}
+
 // NewSession starts a new, empty session on the current model.
 func (r *Runtime) NewSession(ctx context.Context) error {
 	if err := r.idle(); err != nil {

@@ -34,7 +34,7 @@ func init() {
 		{"permissions", "[ask|auto|off|save]", "which tool calls ask first (⇧tab cycles; save makes it the default)", (*tuiModel).cmdPermissions, "Permissions"},
 		{"approvals", "", "list the always-allow rules; remove a saved one", (*tuiModel).cmdApprovals, "Permissions"},
 		{"thinking", "[level]", "set the thinking level: off, minimal, low, medium, high (ctrl+t cycles)", (*tuiModel).cmdThinking, "Model"},
-		{"resume", "[session-id]", "pick a session of this directory to continue", (*tuiModel).cmdResume, "Session"},
+		{"resume", "[name|id]", "pick a session of this directory to continue", (*tuiModel).cmdResume, "Session"},
 		{"new", "", "start a new session", (*tuiModel).cmdNew, "Session"},
 		{"fork", "", "branch a new session from an earlier message", (*tuiModel).cmdFork, "Session"},
 		{"name", "<text>", "name this session", (*tuiModel).cmdName, "Session"},
@@ -241,6 +241,10 @@ func (m *tuiModel) cmdCopy(args string) tea.Cmd {
 func (m *tuiModel) cmdCompact(args string) tea.Cmd {
 	if m.running {
 		m.fail("compaction can run once the agent is idle (esc aborts)")
+		return nil
+	}
+	if m.bash != nil {
+		m.fail("a shell command is still running (esc stops it)")
 		return nil
 	}
 	if len(m.agent.Messages()) == 0 {

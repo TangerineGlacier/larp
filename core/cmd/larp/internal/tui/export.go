@@ -33,7 +33,7 @@ func (m *tuiModel) cmdExport(args string) tea.Cmd {
 	}
 	now := time.Now()
 	text := export.Markdown(m.exportHeader(msgs, now), msgs)
-	if args == "clipboard" {
+	if strings.EqualFold(args, "clipboard") {
 		copyFn := m.copyFn
 		lines := strings.Count(text, "\n")
 		return tea.Batch(tea.SetClipboard(text), func() tea.Msg {
@@ -74,9 +74,9 @@ func (m *tuiModel) exportPath(args string, msgs contract.Messages, now time.Time
 	if args == "" {
 		return filepath.Join(m.cwd(), name), nil
 	}
-	if strings.HasPrefix(args, "~/") {
+	if args == "~" || strings.HasPrefix(args, "~/") {
 		if home, err := os.UserHomeDir(); err == nil {
-			args = filepath.Join(home, args[2:])
+			args = filepath.Join(home, strings.TrimPrefix(args[1:], "/"))
 		}
 	}
 	path := args

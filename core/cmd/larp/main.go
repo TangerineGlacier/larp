@@ -146,7 +146,7 @@ func newRootCmd(stdin io.Reader, piped bool, stdout, stderr io.Writer, code *int
 	fl.StringVar(&f.thinking, "thinking", "", "thinking level: off, minimal, low, medium, high, xhigh or max")
 	fl.StringVarP(&f.cwd, "cwd", "C", ".", "working directory for the agent's tools")
 	fl.BoolVarP(&f.cont, "continue", "c", false, "continue the most recent session in the working directory")
-	fl.StringVarP(&f.resume, "resume", "r", "", "resume a session by ID or .jsonl path; without one, choose from this directory's sessions")
+	fl.StringVarP(&f.resume, "resume", "r", "", "resume a session by name, ID (or ID prefix) or .jsonl path; without one, choose from this directory's sessions")
 	fl.BoolVar(&f.noSession, "no-session", false, "do not save the session")
 	fl.StringVar(&f.home, "home", "", "L.A.R.P. home for sessions and settings (default $LARP_HOME or ~/.larp)")
 	fl.IntVar(&f.maxTurns, "max-turns", 0, "maximum turns per message (0 = default)")

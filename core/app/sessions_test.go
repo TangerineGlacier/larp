@@ -210,3 +210,38 @@ func TestEmptySessionsAreDiscarded(t *testing.T) {
 		t.Errorf("--continue opened %s, want the named session %s", got, named)
 	}
 }
+
+// TestResumeByName: --resume and /resume take a session's name or an ID prefix, not only its ID.
+func TestResumeByName(t *testing.T) {
+	ctx := context.Background()
+	home, cwd := t.TempDir(), t.TempDir()
+	rt := open(t, Config{Home: home, CWD: cwd, Provider: larptest.NewMockProvider()})
+	named := rt.Session().Header().ID
+	saySomething(t, rt)
+	if err := rt.SetSessionName(ctx, "my-feature"); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.NewSession(ctx); err != nil {
+		t.Fatal(err)
+	}
+	other := rt.Session().Header().ID
+	saySomething(t, rt)
+	for _, ref := range []string{named, "my-feature", "MY-FEATURE", named[:8]} {
+		if id, err := rt.FindSession(ctx, ref); err != nil || id != named {
+			t.Errorf("FindSession(%q) = %q, %v; want %q", ref, id, err, named)
+		}
+	}
+	if id, err := rt.FindSession(ctx, other); err != nil || id != other {
+		t.Errorf("FindSession(other) = %q, %v", id, err)
+	}
+	if _, err := rt.FindSession(ctx, "nope"); err == nil {
+		t.Error("FindSession(nope) found a session")
+	}
+	rt.Close()
+
+	// larp --resume <name>
+	rt2 := open(t, Config{Home: home, CWD: cwd, Provider: larptest.NewMockProvider(), Resume: "my-feature"})
+	if got := rt2.Session().Header().ID; got != named {
+		t.Errorf("Resume by name opened %q, want %q", got, named)
+	}
+}

@@ -20,6 +20,10 @@ func (m *tuiModel) cmdLarp(args string) tea.Cmd {
 		m.fail("/larp can run once the agent is idle (esc aborts)")
 		return nil
 	}
+	if m.bash != nil {
+		m.fail("a shell command is still running (esc stops it)")
+		return nil
+	}
 	// The file goes in the working directory: at the repository root that is the root, and in a
 	// subdirectory it is that part's own file (read with the root's), where larp may write by
 	// default (writes outside the working directory are refused unless settings allow them).
