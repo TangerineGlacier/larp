@@ -38,6 +38,8 @@ func init() {
 		{"fork", "", "branch a new session from an earlier message", (*tuiModel).cmdFork},
 		{"name", "<text>", "name this session", (*tuiModel).cmdName},
 		{"copy", "[n]", "copy code block n (default: the last one)", (*tuiModel).cmdCopy},
+		{"expand", "", "show every tool output, diff and thinking block whole (ctrl+o: the latest)", (*tuiModel).cmdExpand},
+		{"collapse", "", "fold them back to one line each", (*tuiModel).cmdCollapse},
 		{"quit", "", "leave larp (also /exit, :q, ctrl+c)", func(m *tuiModel, _ string) tea.Cmd { return m.quit() }},
 		{"exit", "", "", func(m *tuiModel, _ string) tea.Cmd { return m.quit() }},
 	}
@@ -46,6 +48,13 @@ func init() {
 // commandLike matches text that is meant as a command ("/name" or "/name args"), not a path such as
 // "/usr/bin/env" or a skill invocation.
 var commandLike = regexp.MustCompile(`^/([a-z][a-z-]*)(\s|$)`)
+
+// keepsScroll reports whether text is a command that changes the transcript in place (/expand,
+// /collapse), so the reader keeps their place instead of jumping to the bottom.
+func keepsScroll(text string) bool {
+	sub := commandLike.FindStringSubmatch(text)
+	return sub != nil && (sub[1] == "expand" || sub[1] == "collapse")
+}
 
 // runCommand runs text as a slash command. ok is false for text that is a message for the model.
 func (m *tuiModel) runCommand(text string) (cmd tea.Cmd, ok bool) {
@@ -84,7 +93,7 @@ func (m *tuiModel) cmdHelp(string) tea.Cmd {
 	}
 	b.WriteString("\n  /skill:<name> [args]                       send a skill's instructions")
 	b.WriteString("\nKeys: enter send (steer while working) · ⇧enter or ^j new line · ⌥enter queue a follow-up · ↑↓ history ·" +
-		" tab complete · esc abort · ⇧tab permission mode · ^t thinking · ^y copy code · pgup/pgdn scroll")
+		" tab complete · esc abort · ^o expand the latest output · ⇧tab permission mode · ^t thinking · ^y copy code · pgup/pgdn scroll")
 	m.appendInfo(b.String())
 	return nil
 }

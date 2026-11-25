@@ -182,6 +182,7 @@ func (m *tuiModel) switched(prefill string) tea.Cmd {
 	m.blocks, m.codeBlocks = nil, nil
 	clear(m.activeTools)
 	clear(m.toolArgs)
+	clear(m.toolOut)
 	m.stream.Reset()
 	m.think.reset()
 	m.last, m.state, m.phase = blockNone, stateReady, ""

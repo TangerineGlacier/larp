@@ -88,9 +88,10 @@ type tuiModel struct {
 	codeBlocks  []codeBlock
 	copyFn      func(string) error
 	stream      strings.Builder
-	think       thinking                   // the streaming message's reasoning (TUI-018)
-	activeTools map[string]*block          // a running tool call's progress line
-	toolArgs    map[string]json.RawMessage // a running tool call's arguments (a new file's diff)
+	think       thinking                    // the streaming message's reasoning (TUI-018)
+	activeTools map[string]*block           // a running tool call's progress line
+	toolArgs    map[string]json.RawMessage  // a running tool call's arguments (a new file's diff)
+	toolOut     map[string]*strings.Builder // a running tool call's latest output (TUI-019)
 	pendingMsgs []string
 	md          *markdownRenderer
 	last        lastKind
@@ -118,6 +119,7 @@ func newTUIModel(ctx context.Context, rt *app.Runtime, initial []string) *tuiMod
 		spin:        spinner.New(spinner.WithSpinner(spinner.MiniDot), spinner.WithStyle(lipgloss.NewStyle().Foreground(colTool))),
 		activeTools: make(map[string]*block),
 		toolArgs:    make(map[string]json.RawMessage),
+		toolOut:     make(map[string]*strings.Builder),
 		copyFn:      clipboard.WriteAll,
 		md:          newMarkdownRenderer(76),
 		pendingMsgs: append([]string(nil), initial...),
@@ -205,9 +207,8 @@ func (m *tuiModel) seedHistory(msgs contract.Messages) {
 			}
 		case *contract.ToolResultMessage:
 			m.startAssistantBlock()
-			isErr, summary := msg.IsError, msg.ToolName+": "+firstLine(msg.Content.Text())
-			diff := diffFor(msg.ToolName, args[msg.ToolCallID], msg.Details)
-			m.add(kindPlain, func(w int) string { return renderToolResult(isErr, summary, 0, diff, w) })
+			r := contract.ToolResult{Content: msg.Content, Details: msg.Details, IsError: msg.IsError}
+			m.addToolResult(newToolResult(msg.ToolName, args[msg.ToolCallID], r, msg.DurationMs), nil)
 		}
 	}
 }
@@ -326,6 +327,9 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case "ctrl+y":
 			return m, m.copyCodeBlock(0)
+		case "ctrl+o":
+			m.toggleLatest()
+			return m, nil
 		case "pgup", "pgdown":
 			var cmd tea.Cmd
 			m.view, cmd = m.view.Update(msg)
@@ -372,7 +376,9 @@ func (m *tuiModel) handleSubmit() tea.Cmd {
 	m.editor.setValue("")
 	m.editor.menu = nil
 	m.editor.remember(text)
-	m.view.GotoBottom() // whatever comes next belongs at the bottom
+	if !keepsScroll(text) {
+		m.view.GotoBottom() // whatever comes next belongs at the bottom
+	}
 	if cmd, ok := m.runCommand(text); ok {
 		return cmd
 	}
@@ -457,27 +463,28 @@ func (m *tuiModel) apply(e contract.Event) {
 		m.add(kindPlain, func(w int) string { return renderToolStart(name, args, w) })
 		m.activeTools[e.ToolCallID] = m.add(kindPlain, func(w int) string { return renderToolProgress("", w) })
 		m.toolArgs[e.ToolCallID] = args
+		m.toolOut[e.ToolCallID] = &strings.Builder{}
 	case *contract.ToolExecutionUpdate:
 		if b, ok := m.activeTools[e.ToolCallID]; ok {
-			out := e.Update.Chunk
-			if out == "" {
-				out = e.Update.Message
-			}
-			if preview := lastNonEmptyLine(out); preview != "" {
+			if buf := m.toolOut[e.ToolCallID]; buf != nil && e.Update.Chunk != "" {
+				buf.WriteString(e.Update.Chunk)
+				if buf.Len() > progressKeep { // only the latest lines are shown
+					tail := buf.String()[buf.Len()-progressKeep/2:]
+					buf.Reset()
+					buf.WriteString(tail)
+				}
+				lines := lastLines(buf.String(), progressLines)
+				b.set(func(w int) string { return renderToolProgressLines(lines, w) })
+			} else if preview := lastNonEmptyLine(e.Update.Message); preview != "" {
 				b.set(func(w int) string { return renderToolProgress(preview, w) })
 			}
 		}
 	case *contract.ToolExecutionEnd:
-		isErr, summary, ms := e.Result.IsError, firstLine(e.Result.Content.Text()), e.DurationMs
-		diff := diffFor(e.ToolName, m.toolArgs[e.ToolCallID], e.Result.Details)
+		tr := newToolResult(e.ToolName, m.toolArgs[e.ToolCallID], e.Result, e.DurationMs)
 		delete(m.toolArgs, e.ToolCallID)
-		end := func(w int) string { return renderToolResult(isErr, summary, ms, diff, w) }
-		if b, ok := m.activeTools[e.ToolCallID]; ok {
-			b.set(end)
-			delete(m.activeTools, e.ToolCallID)
-		} else {
-			m.add(kindPlain, end)
-		}
+		delete(m.toolOut, e.ToolCallID)
+		m.addToolResult(tr, m.activeTools[e.ToolCallID])
+		delete(m.activeTools, e.ToolCallID)
 	case *contract.MessageEnd:
 		switch msg := e.Message.(type) {
 		case *contract.UserMessage:
@@ -516,6 +523,7 @@ func (m *tuiModel) apply(e contract.Event) {
 		m.steering, m.followUp = 0, 0
 		clear(m.activeTools)
 		clear(m.toolArgs)
+		clear(m.toolOut)
 		switch e.Reason {
 		case contract.EndAborted:
 			m.state = stateAborted
@@ -734,6 +742,8 @@ func (m *tuiModel) View() tea.View {
 		hints = keyHints("tab", "complete", "↑↓", "choose", "esc", "close")
 	case m.running:
 		hints = keyHints("enter", "steer", "⌥enter", "follow-up", "esc", "abort", "⇧tab", "permissions")
+	case m.hasCollapsible():
+		hints = keyHints("enter", "send", "^o", "expand", "/help", "commands", "⇧tab", "permissions")
 	default:
 		hints = keyHints("enter", "send", "⇧enter", "newline", "/help", "commands", "⇧tab", "permissions")
 	}
