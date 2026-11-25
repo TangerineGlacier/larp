@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/TangerineGlacier/larp/core/cache"
 	"github.com/TangerineGlacier/larp/core/compaction"
@@ -68,6 +69,14 @@ type PromptCache struct {
 	TTL string `json:"ttl,omitempty"`
 	// Messages marks the newest message too, so the conversation so far is reused (default true).
 	Messages *bool `json:"messages,omitempty"`
+	// Warm keeps the cached prefix warm while the user is idle (CORE-115); off unless set.
+	Warm *PromptCacheWarm `json:"warm,omitempty"`
+}
+
+// PromptCacheWarm is the "promptCache.warm" object: cache warming is on when MaxSpendUSD is above 0.
+type PromptCacheWarm struct {
+	// MaxSpendUSD is the most one session's refreshes may cost, in US dollars.
+	MaxSpendUSD float64 `json:"maxSpendUsd"`
 }
 
 // Models is the "models" object of the settings file.
@@ -137,6 +146,9 @@ func Load(home string) (Settings, error) {
 			}
 		}
 	}
+	if c := s.PromptCache; c != nil && c.Warm != nil && c.Warm.MaxSpendUSD < 0 {
+		return Settings{}, fmt.Errorf("settings: %s: promptCache.warm.maxSpendUsd %v is negative", path, c.Warm.MaxSpendUSD)
+	}
 	if c := s.PromptCache; c != nil && c.TTL != "5m" && c.TTL != "1h" && c.TTL != "" {
 		return Settings{}, fmt.Errorf("settings: %s: promptCache.ttl %q is not 5m or 1h", path, c.TTL)
 	}
@@ -180,6 +192,20 @@ func (s Settings) CacheBreakpoints() *cache.Breakpoints {
 		}
 	}
 	return b
+}
+
+// CacheWarmer returns the extension that keeps the cached prefix warm, or nil when warming is not
+// set (promptCache.warm.maxSpendUsd) or breakpoints are off. Register it after CacheBreakpoints.
+func (s Settings) CacheWarmer() *cache.Warmer {
+	c := s.PromptCache
+	if c == nil || c.Warm == nil || c.Warm.MaxSpendUSD <= 0 || s.CacheBreakpoints() == nil {
+		return nil
+	}
+	w := &cache.Warmer{MaxSpend: c.Warm.MaxSpendUSD}
+	if c.TTL == "1h" {
+		w.TTL = time.Hour
+	}
+	return w
 }
 
 // DecideBackends returns the classifier backends the settings define, by name. It is nil

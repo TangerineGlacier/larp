@@ -23,6 +23,7 @@ import (
 	"github.com/TangerineGlacier/larp/core/auth"
 	"github.com/TangerineGlacier/larp/core/background"
 	"github.com/TangerineGlacier/larp/core/bifrostx"
+	"github.com/TangerineGlacier/larp/core/cache"
 	"github.com/TangerineGlacier/larp/core/catalog"
 	"github.com/TangerineGlacier/larp/core/compaction"
 	"github.com/TangerineGlacier/larp/core/contract"
@@ -92,6 +93,7 @@ type Config struct {
 type Runtime struct {
 	home     string
 	settings settings.Settings
+	warmer   *cache.Warmer // nil when cache warming is off
 	creds    *auth.Store
 	env      *execenv.Local
 	sess     contract.Session
@@ -197,6 +199,9 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 	if b := r.settings.CacheBreakpoints(); b != nil {
 		opts.Extensions = append(opts.Extensions, b) // last: it marks the request that is sent
 	}
+	if r.warmer = r.settings.CacheWarmer(); r.warmer != nil {
+		opts.Extensions = append(opts.Extensions, r.warmer) // after the breakpoints: it repeats the hinted request
+	}
 	opts.Approver = cfg.Approver
 	r.opts = opts // the template for the agents of later sessions (see sessions.go)
 
@@ -280,6 +285,14 @@ func (r *Runtime) Env() contract.ExecEnv { return r.env }
 
 // Home returns the L.A.R.P. home directory.
 func (r *Runtime) Home() string { return r.home }
+
+// UserActive tells the cache warmer the user is typing, so another request is likely (CORE-115).
+// It does nothing when warming is off.
+func (r *Runtime) UserActive() {
+	if r.warmer != nil {
+		r.warmer.Active()
+	}
+}
 
 // Skills returns the skills found for the working directory.
 func (r *Runtime) Skills() []prompt.Skill { return r.skills }

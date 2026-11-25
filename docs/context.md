@@ -20,6 +20,22 @@ them. They are on by default (D-094). `$LARP_HOME/settings.json` turns them off 
 `ttl` is `5m` (the default) or `1h`; a longer one costs more to write. `messages: false` leaves the newest message
 unmarked.
 
+### Keeping the cache warm
+
+Off by default. With a spend limit, larp keeps the cached prefix alive while you are likely to send another message
+(CORE-115, D-106):
+
+```json
+{"promptCache": {"warm": {"maxSpendUsd": 0.05}}}
+```
+
+Shortly before the cache would expire (30 seconds before the `ttl`), larp sends the last request again with a one-token
+answer, which reads the prefix and so renews it. It does so only while you have been idle for less than the `ttl`, counted
+from the end of the last run or from your last keypress in the TUI, never during a run, and only while what it spent
+plus the cost of its last refresh stays within `maxSpendUsd` for the session. Each refresh is recorded as a
+`larp.cache_warm` entry with its usage and cost. `larp-rpc` does not warm yet: it has no way to hear that the user is
+typing.
+
 ### Seeing the cache work
 
 Each `usage` event, `agent_end` and `get_session_stats` carry the numbers (CORE-114, D-095, `docs/events.md`):

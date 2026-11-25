@@ -1616,3 +1616,21 @@ resumed session lists the same without asking. Afterwards the list only grows: a
 `/skill:<name>` is added. `/skill:<name>` itself reads skills from discovery, not from the prompt, so it works for every
 skill, listed or not. A backend that is down keeps every skill and the next user request asks again. Shadow by default:
 it records what it would keep and changes nothing.
+
+### D-106 Cache warming is a spend-limited extension that repeats the last request while the next one is likely (CORE-115, 2026-11-25)
+
+**Context.** pi's `cache-warmer.ts` decides with pi-ai's cache economics (expected savings against a continuation
+probability) and writes a `cache_warm` usage entry. Neither the economics helpers nor a way for extensions to write usage
+entries exist in larp.
+
+**Decision.** `cache.Warmer`, off unless `promptCache.warm.maxSpendUsd` is above 0 (and breakpoints are on), registered
+after `cache.Breakpoints`. Its `TransformContext` hook keeps a copy of each request as sent (with the cache hints) and
+schedules a refresh `ttl - 30s` later (`ttl` from `promptCache.ttl`); a newer request replaces the schedule. The refresh
+sends that request again with `MaxOutputTokens: 1`, then schedules the next. Instead of pi's economics, a simpler rule:
+it sends only when the user has been idle for less than the TTL (since the last `agent_end`, or the host's last
+`Warmer.Active` call: the TUI calls `Runtime.UserActive` on every editor key), when no run is going on, and when what was
+spent plus the previous refresh's cost stays within the limit, so the limit is never knowingly passed. Without word from
+the host that means at most one refresh per idle stretch. Each refresh writes a `larp.cache_warm` custom entry with the
+provider, model and usage (cost from the provider, else the catalog price); the cache miss detector's `Warm` method is not
+fed yet. `larp-rpc` does not warm: the RPC protocol has no "user is typing" signal (a later ticket can add one). Tested
+with a fake clock.

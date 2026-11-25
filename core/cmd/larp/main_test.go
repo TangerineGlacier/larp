@@ -394,7 +394,8 @@ func TestDecisionLayerWiring(t *testing.T) {
 		t.Errorf("bad policy: %+v", r)
 	}
 
-	// A hook that is on but has no implementation yet is reported and changes nothing.
+	// A configured hook in shadow mode runs and changes nothing. Every hook has an implementation
+	// now (the tools hook since CORE-117), so none is reported as missing.
 	home = t.TempDir()
 	if err := os.WriteFile(filepath.Join(home, "hooks.json"), []byte(`{"hooks":{"tools":{"mode":"shadow","tiers":["local"]}}}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -406,8 +407,8 @@ func TestDecisionLayerWiring(t *testing.T) {
 	if r.err != nil || r.code != 0 || !strings.Contains(r.out, `"type":"agent_end"`) {
 		t.Fatalf("run with a configured hook: %+v", r)
 	}
-	if !strings.Contains(r.errOut, "configured but not implemented") {
-		t.Errorf("no warning for the hook without an implementation:\n%s", r.errOut)
+	if strings.Contains(r.errOut, "configured but not implemented") {
+		t.Errorf("the tools hook was reported as missing:\n%s", r.errOut)
 	}
 
 	// A tier that names no backend is an error, as in --show-policy.
