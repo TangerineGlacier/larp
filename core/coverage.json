@@ -9,6 +9,7 @@
     "github.com/TangerineGlacier/larp/core/cache": 90,
     "github.com/TangerineGlacier/larp/core/catalog": 90,
     "github.com/TangerineGlacier/larp/core/cmd/larp": 80,
+    "github.com/TangerineGlacier/larp/core/cmd/larp-bench": 80,
     "github.com/TangerineGlacier/larp/core/cmd/larp-rpc": 85,
     "github.com/TangerineGlacier/larp/core/cmd/larp/internal/tui": 80,
     "github.com/TangerineGlacier/larp/core/compaction": 90,

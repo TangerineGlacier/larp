@@ -1,0 +1,15 @@
+package task
+
+// Max returns the largest number in nums, or 0 if it is empty.
+func Max(nums []int) int {
+	if len(nums) == 0 {
+		return 0
+	}
+	best := nums[0]
+	for _, n := range nums {
+		if n > best {
+			best = n
+		}
+	}
+	return best
+}
