@@ -77,6 +77,24 @@ func TestModelPickerHidesSnapshots(t *testing.T) {
 			t.Fatalf("dated snapshot shown by default: %s", it.value)
 		}
 	}
+	m.openModelPicker("")
+	p = m.picker
+	deprecated := 0
+	for _, o := range m.rt.Models() {
+		if o.Status == "deprecated" {
+			deprecated++
+		}
+	}
+	for _, it := range p.shown {
+		if !it.header && !it.current && strings.Contains(it.note, "deprecated") {
+			t.Errorf("deprecated model shown: %s", it.value)
+		}
+	}
+	if deprecated == 0 {
+		t.Error("the catalog marks no model deprecated; the check above proves nothing")
+	}
+	m.openModelPicker("haiku-4-5")
+	p = m.picker
 	if p.hiddenN == 0 || !strings.Contains(plain(p.view()), "tab shows") {
 		t.Errorf("no hint about hidden models (%d):\n%s", p.hiddenN, plain(p.view()))
 	}

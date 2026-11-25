@@ -72,6 +72,10 @@ type Config struct {
 	// Interactive means a missing model is not fatal: the runtime starts without one and
 	// Runtime.Notice says how to choose one.
 	Interactive bool
+	// FetchModels refreshes the model catalog from models.dev in the background when the cached
+	// copy is over an hour old (D-101), unless LARP_NO_MODELS_FETCH is set. The cached copy is
+	// read either way. Close stops the fetch.
+	FetchModels bool
 	// PermissionMode is the starting permission mode ("ask", "auto" or "off"); "" means the
 	// settings' permissions.mode, else ask. The permission layer judges every tool call in every
 	// front end; a call it asks about goes to Approver.
@@ -103,8 +107,9 @@ type Runtime struct {
 	store contract.SessionStore
 	opts  agent.Options // the agent options of the first session, reused by later ones
 
-	mu       sync.Mutex             // guards agent, sess and thinking
-	thinking contract.ThinkingLevel // the level asked for, re-applied (and clamped) on every model switch
+	stopFetch func()                 // cancels the models.dev refresh and waits for it; nil when none runs
+	mu        sync.Mutex             // guards agent, sess and thinking
+	thinking  contract.ThinkingLevel // the level asked for, re-applied (and clamped) on every model switch
 }
 
 // Open assembles a Runtime.
@@ -140,6 +145,7 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 	if r.creds, err = UseCredentials(r.home); err != nil {
 		return nil, err
 	}
+	r.useCatalog()
 	cwd := cfg.CWD
 	if cwd == "" {
 		cwd = "."
@@ -204,6 +210,9 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 	}
 	r.skills = prompt.DiscoverSkills(ctx, contract.PromptContext{Env: r.env, CWD: r.env.CWD(), GlobalDir: r.home},
 		func(msg string) { logger.Warn(msg) })
+	if cfg.FetchModels {
+		r.fetchCatalog(ctx) // last: nothing below can fail and leave it running
+	}
 	return r, nil
 }
 
@@ -249,8 +258,46 @@ func (r *Runtime) subagentOptions(run contract.TaskRunner, layer *decide.Layer, 
 
 // Close ends the agent's session, removing its file when nothing was said in it.
 func (r *Runtime) Close() {
+	if r.stopFetch != nil {
+		r.stopFetch()
+	}
 	r.Agent().Close()
 	discardIfEmpty(r.Session(), r.logger)
+}
+
+// catalogOptions are where the models.dev copy is cached and which providers it keeps.
+func (r *Runtime) catalogOptions() catalog.Options {
+	return catalog.Options{CacheDir: filepath.Join(r.home, "cache"), Providers: bifrostx.Providers()}
+}
+
+// useCatalog overlays the cached models.dev copy on the model catalog (D-101). A copy that cannot
+// be read is ignored: the embedded catalog stays.
+func (r *Runtime) useCatalog() {
+	if err := catalog.Use(r.catalogOptions()); err != nil {
+		r.logger.Debug("model catalog: cached models.dev copy ignored", "err", err)
+	}
+}
+
+// fetchCatalog refreshes the cached models.dev copy in the background when it is stale. A failure
+// (offline, an error reply) keeps the cached or embedded copy. Close stops it.
+func (r *Runtime) fetchCatalog(ctx context.Context) {
+	opts := r.catalogOptions()
+	if catalog.FetchDisabled() || !catalog.Stale(opts) {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		changed, err := catalog.Refresh(ctx, opts)
+		switch {
+		case err != nil && ctx.Err() == nil:
+			r.logger.Debug("model catalog: models.dev refresh failed; using the cached or embedded copy", "err", err)
+		case changed:
+			r.logger.Debug("model catalog: refreshed from models.dev", "source", catalog.DevSource())
+		}
+	}()
+	r.stopFetch = func() { cancel(); <-done }
 }
 
 // Agent returns the agent. Front ends drive it directly (Prompt, Steer, Abort, …).

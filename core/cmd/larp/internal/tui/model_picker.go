@@ -15,9 +15,9 @@ import (
 )
 
 // The model picker (/model, TUI-025): the models of the providers that have a key first, grouped
-// by provider under a heading that says where the key comes from; the recent models above them;
-// dated snapshots and previews hidden until tab; aligned columns; the selected model's details
-// and thinking level under the list.
+// by provider under a heading that says where the key comes from, newest first; the recent models
+// above them; deprecated models, dated snapshots and previews hidden until tab; aligned columns;
+// the selected model's details and thinking level under the list.
 
 // recentGroup is the section of recently used models.
 const recentGroup = "Recent"
@@ -25,8 +25,9 @@ const recentGroup = "Recent"
 // maxRecentShown caps the Recent section.
 const maxRecentShown = 5
 
-// hiddenModelID matches models the picker hides until tab: dated snapshots of an alias
-// ("-20251001", "-2025-10-01"), previews, experiments and special-purpose variants.
+// hiddenModelID matches models the picker hides until tab (as well as the ones models.dev marks
+// as deprecated): dated snapshots of an alias ("-20251001", "-2025-10-01"), previews,
+// experiments and special-purpose variants.
 var hiddenModelID = regexp.MustCompile(`-\d{8}$|-\d{4}-\d{2}-\d{2}$|preview|-exp(-|$)|customtools|computer-use|deep-research`)
 
 // openModelPicker opens the model picker, optionally pre-filtered.
@@ -100,11 +101,14 @@ func modelItem(o app.ModelOption, group string) pickItem {
 	if info.SupportsImages {
 		caps += " ▣"
 	}
+	if o.Status == "alpha" || o.Status == "beta" {
+		name += " (" + o.Status + ")"
+	}
 	return pickItem{
 		value: o.Ref(), label: name, ready: o.Ready, current: o.Current, group: group,
 		cols:   []string{name, id, ctxShort(info.ContextWindow), priceShort(info.Pricing), caps},
 		note:   modelNote(o),
-		hidden: hiddenModelID.MatchString(info.ID) && !o.Current,
+		hidden: (o.Status == "deprecated" || hiddenModelID.MatchString(info.ID)) && !o.Current,
 		search: strings.ToLower(o.Ref() + " " + name),
 		fuzzy:  []string{compact(info.ID), compact(name)},
 		model:  &info,
@@ -133,6 +137,12 @@ func modelNote(o app.ModelOption) string {
 	}
 	if info.MaxOutputTokens > 0 {
 		parts = append(parts, thousands(info.MaxOutputTokens)+" max output")
+	}
+	if o.ReleaseDate != "" {
+		parts = append(parts, "released "+o.ReleaseDate)
+	}
+	if o.Status != "" {
+		parts = append(parts, o.Status)
 	}
 	if pr := info.Pricing; pr != nil && (pr.InputPerMTok > 0 || pr.OutputPerMTok > 0) {
 		price := fmt.Sprintf("$%.2f in / $%.2f out per Mtok", pr.InputPerMTok, pr.OutputPerMTok)

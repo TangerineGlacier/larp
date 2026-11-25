@@ -80,6 +80,10 @@ defaults (`actions.auto.<tier>`, `thresholds.intent_mismatch`, `floors`), and th
 mode would have done while `ask` acts. The classifier sees the call, the command's analysis and your last few messages,
 never tool output or the model's own text (D-082).
 
+The models larp knows come from [models.dev](https://models.dev) over pi's catalog (D-101): a snapshot built in, the
+copy cached in `$LARP_HOME/cache`, and a background refresh by the TUI when that copy is an hour old. The request
+carries nothing about you; `LARP_NO_MODELS_FETCH=1` turns it off and `LARP_MODELS_URL` points at a mirror.
+
 The model is `--model` (`provider/id`, a bare id or part of one, with an optional `:thinking-level`), else the resumed
 session's, else `$LARP_HOME/settings.json`, else pi's default for the first provider with a key. Each response may use
 the model's whole output limit unless `--max-output-tokens` or `maxOutputTokens` in `settings.json` caps it; OpenRouter

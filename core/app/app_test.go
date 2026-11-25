@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"go.uber.org/goleak"
 
@@ -460,5 +464,57 @@ func saySomething(t *testing.T, rt *Runtime) {
 		ID: "u-test", Timestamp: 1, Content: contract.Blocks{&contract.TextBlock{Text: "hello"}},
 	}}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestModelsFetchedFromModelsDev(t *testing.T) {
+	noKeys(t)
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte(`{"anthropic": {"models": {"claude-app-test": {"name": "App Test", "release_date": "2099-01-01",
+			"modalities": {"input": ["text"], "output": ["text"]}, "limit": {"context": 1000, "output": 100}}}}}`))
+	}))
+	defer srv.Close()
+	t.Setenv("LARP_MODELS_URL", srv.URL)
+	home := t.TempDir()
+
+	// Off unless asked for, and off with LARP_NO_MODELS_FETCH.
+	open(t, Config{Home: home, Provider: larptest.NewMockProvider()}).Close()
+	t.Setenv("LARP_NO_MODELS_FETCH", "1")
+	open(t, Config{Home: home, Provider: larptest.NewMockProvider(), FetchModels: true}).Close()
+	if hits.Load() != 0 {
+		t.Fatalf("fetched %d times while off", hits.Load())
+	}
+
+	// On: fetched in the background, cached, and in the model list newest first.
+	t.Setenv("LARP_NO_MODELS_FETCH", "")
+	rt := open(t, Config{Home: home, Provider: larptest.NewMockProvider(), FetchModels: true})
+	cached := filepath.Join(home, "cache", "models.dev.json")
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(cached); err == nil {
+			break
+		}
+	}
+	rt.Close() // would cancel a fetch still under way: quitting never waits for the network
+	if hits.Load() != 1 {
+		t.Fatalf("fetched %d times", hits.Load())
+	}
+	if _, err := os.Stat(filepath.Join(home, "cache", "models.dev.json")); err != nil {
+		t.Fatalf("not cached: %v", err)
+	}
+	t.Setenv("ANTHROPIC_API_KEY", "sk-test")
+	rt = open(t, Config{Home: home, Provider: larptest.NewMockProvider(), FetchModels: true})
+	if hits.Load() != 1 {
+		t.Error("a fresh cache was fetched again")
+	}
+	var anthropic []ModelOption
+	for _, m := range rt.Models() {
+		if m.Info.Provider == "anthropic" {
+			anthropic = append(anthropic, m)
+		}
+	}
+	if len(anthropic) == 0 || anthropic[0].Info.ID != "claude-app-test" || anthropic[0].ReleaseDate != "2099-01-01" {
+		t.Errorf("newest first: %+v", anthropic[:min(2, len(anthropic))])
 	}
 }
