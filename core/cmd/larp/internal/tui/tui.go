@@ -68,6 +68,8 @@ type tuiModel struct {
 	env   contract.ExecEnv
 	done  chan struct{} // closed when the program ends
 
+	warnings *Warnings // the engine's warnings, for the status bar (TUI-007); nil in tests
+
 	// approver sends the permission layer's questions to the program; each session's agent gets it.
 	approver contract.Approver
 	// dialogs are the approval questions waiting for an answer; the first one is shown.
@@ -149,8 +151,10 @@ func (m *tuiModel) refreshStats() {
 }
 
 // Run runs the TUI on rt until the person quits. initial messages are sent in turn, as if typed.
-func Run(ctx context.Context, rt *app.Runtime, initial []string) error {
+// warnings, if not nil, carries the engine's warnings to the status bar.
+func Run(ctx context.Context, rt *app.Runtime, initial []string, warnings *Warnings) error {
 	m := newTUIModel(ctx, rt, initial)
+	m.warnings = warnings
 	defer m.close()
 	p := tea.NewProgram(m)
 	// The agent was built before the program existed: questions from the permission layer and the
@@ -229,7 +233,7 @@ func renderNoResult(width int) string {
 
 // Init implements tea.Model: it starts the event wait and sends the first message.
 func (m *tuiModel) Init() tea.Cmd {
-	cmds := []tea.Cmd{m.next(), textarea.Blink}
+	cmds := []tea.Cmd{m.next(), textarea.Blink, m.waitWarnings()}
 	if len(m.pendingMsgs) > 0 {
 		msg := m.pendingMsgs[0]
 		m.pendingMsgs = m.pendingMsgs[1:]
@@ -251,6 +255,10 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.keyEntry.setWidth(msg.Width)
 		m.refresh() // every block re-renders for the new width
 		return m, nil
+
+	case warningsMsg:
+		m.showWarnings(msg)
+		return m, m.waitWarnings()
 
 	case clipboardCopiedMsg:
 		if msg.err != nil {

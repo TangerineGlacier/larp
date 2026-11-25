@@ -245,6 +245,18 @@ func run(ctx context.Context, f flags, args []string, stdin io.Reader, piped boo
 		// console even when the output goes elsewhere.
 		return errors.New(`the interactive UI needs a terminal: run larp in one, or use print mode (larp -p "your task")`)
 	}
+	var warnings *tui.Warnings
+	if !f.print {
+		// The TUI draws on the terminal: logs go to a file, warnings also to the status bar (TUI-007).
+		file, path, err := openLog(f.home)
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		warnings = tui.NewWarnings(path)
+		handler := log.NewWithOptions(file, log.Options{Level: level, Prefix: "larp", ReportTimestamp: true})
+		logger = slog.New(warnTee{Handler: handler, warn: warnings.Add})
+	}
 	messages, err := readMessages(args, stdin, piped, f.print)
 	if err != nil {
 		return err
@@ -269,7 +281,7 @@ func run(ctx context.Context, f flags, args []string, stdin io.Reader, piped boo
 	}
 	defer rt.Close()
 	if !f.print {
-		return tui.Run(ctx, rt, messages)
+		return tui.Run(ctx, rt, messages, warnings)
 	}
 	return printMode(ctx, rt, f.mode, messages, stdout, stderr)
 }
@@ -361,4 +373,58 @@ func report(mode string, res agent.RunResult, stdout, stderr io.Writer) error {
 		}
 	}
 	return nil
+}
+
+// maxLogBytes is how large larp.log grows before it is moved to larp.log.1.
+const maxLogBytes = 5 << 20
+
+// openLog opens $LARP_HOME/logs/larp.log for appending, first moving it to larp.log.1 (replacing
+// the one there) when it is over maxLogBytes.
+func openLog(home string) (*os.File, string, error) {
+	if home == "" {
+		var err error
+		if home, err = session.DefaultHome(); err != nil {
+			return nil, "", err
+		}
+	}
+	dir := filepath.Join(home, "logs")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, "", fmt.Errorf("log: %w", err)
+	}
+	path := filepath.Join(dir, "larp.log")
+	if st, err := os.Stat(path); err == nil && st.Size() > maxLogBytes {
+		_ = os.Rename(path, path+".1")
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, "", fmt.Errorf("log: %w", err)
+	}
+	return f, path, nil
+}
+
+// warnTee is a log handler that also hands each warning (and error) to warn, as one line.
+type warnTee struct {
+	slog.Handler
+	warn func(string)
+}
+
+func (h warnTee) Handle(ctx context.Context, r slog.Record) error {
+	if r.Level >= slog.LevelWarn {
+		var b strings.Builder
+		b.WriteString(r.Message)
+		r.Attrs(func(a slog.Attr) bool {
+			fmt.Fprintf(&b, " %s=%v", a.Key, a.Value)
+			return true
+		})
+		h.warn(b.String())
+	}
+	return h.Handler.Handle(ctx, r)
+}
+
+func (h warnTee) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return warnTee{Handler: h.Handler.WithAttrs(attrs), warn: h.warn}
+}
+
+func (h warnTee) WithGroup(name string) slog.Handler {
+	return warnTee{Handler: h.Handler.WithGroup(name), warn: h.warn}
 }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -628,5 +629,52 @@ func TestPrintJSONReportsCacheStats(t *testing.T) {
 	want := contract.CacheStats{PromptTokens: 2000, ReadTokens: 900, WriteTokens: 900, HitRatio: 0.45}
 	if end.Cache == nil || *end.Cache != want {
 		t.Errorf("agent_end cache %+v, want %+v", end.Cache, want)
+	}
+}
+
+func TestOpenLogRotates(t *testing.T) {
+	home := t.TempDir()
+	f, path, err := openLog(home)
+	if err != nil || path != filepath.Join(home, "logs", "larp.log") {
+		t.Fatalf("openLog: %q %v", path, err)
+	}
+	if _, err := f.WriteString(strings.Repeat("x", maxLogBytes+1)); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	f, _, err = openLog(home) // over the limit: moved to larp.log.1, a new one started
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if st, err := os.Stat(path + ".1"); err != nil || st.Size() <= maxLogBytes {
+		t.Errorf("rotated file: %v", err)
+	}
+	if st, err := os.Stat(path); err != nil || st.Size() != 0 {
+		t.Errorf("new log: %v", err)
+	}
+	t.Setenv("LARP_HOME", t.TempDir())
+	if f, p, err := openLog(""); err != nil || !strings.HasPrefix(p, os.Getenv("LARP_HOME")) {
+		t.Errorf("default home: %q %v", p, err)
+	} else {
+		f.Close()
+	}
+}
+
+func TestWarnTee(t *testing.T) {
+	var buf strings.Builder
+	var warned []string
+	logger := slog.New(warnTee{Handler: slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}), warn: func(s string) { warned = append(warned, s) }})
+	logger.Debug("quiet")
+	logger.Info("also quiet")
+	logger.With("skill", "x").Warn("bad skill", "line", 3)
+	logger.WithGroup("g").Error("broken")
+	if len(warned) != 2 || warned[0] != "bad skill skill=x line=3" && warned[0] != "bad skill line=3" || warned[1] != "broken" {
+		t.Errorf("warned %q", warned)
+	}
+	for _, want := range []string{"quiet", "also quiet", "bad skill", "broken"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("log lacks %q:\n%s", want, buf.String())
+		}
 	}
 }
