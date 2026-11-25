@@ -1603,3 +1603,16 @@ answer, a missing one or a backend that is down leaves the result alone, and eve
 
 In shadow mode (the default) it classifies and records only. The error text comes from the tool, so an injection could
 steer the class; the worst it can do is add a note or repeat a call that is safe to repeat.
+
+### D-105 The skills hook lists only the skills a session may need, chosen once and only added to (CORE-118, 2026-11-25)
+
+**Decision.** `hooks.skills` (a builder in `decide`) works on the "skills" section `prompt.Build` writes (pi's
+`<available_skills>` XML). When it lists more skills than `thresholds.count` (default 20; a count, not a probability),
+the session's first user request asks one Bool per skill (`skill:<name>`, with its description cut to 300 characters)
+whether the request and the work that follows may need it; a skill at or above `thresholds.include` (default 0.5), or
+without an answer, is kept. Acting, the hook rewrites the skills section of every request to list only the kept skills,
+the same way each time so the prompt cache holds, and saves the choice as a `larp.skills_selection` custom entry, so a
+resumed session lists the same without asking. Afterwards the list only grows: a skill the user invokes with
+`/skill:<name>` is added. `/skill:<name>` itself reads skills from discovery, not from the prompt, so it works for every
+skill, listed or not. A backend that is down keeps every skill and the next user request asks again. Shadow by default:
+it records what it would keep and changes nothing.
