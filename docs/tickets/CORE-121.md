@@ -8,8 +8,8 @@ Measure D3: does the shortlist keep the right tools and save tokens?
 
 ## Acceptance criteria
 
-- [ ] With 30+ deferred tools (MCP and synthetic): recall of the tools the task needed, tokens saved, pass rate vs all tools declared
-- [ ] Results in the Sprint 20 review
+- [x] With 30+ deferred tools (MCP and synthetic): recall of the tools the task needed, tokens saved, pass rate vs all tools declared (`core/mcp/tooleval_test.go`)
+- [x] Results in the Sprint 20 review (run 1: `core/mcp/testdata/tooleval/REPORT.md`, local Qwen3 8B)
 
 ## Details
 
