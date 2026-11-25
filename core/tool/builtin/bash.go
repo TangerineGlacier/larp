@@ -338,14 +338,28 @@ func (s *streamer) stop() {
 // to stop it, and the result then reports Cancelled. An error means the command could not be
 // started at all.
 func RunUserBash(ctx context.Context, env contract.ExecEnv, command string) (contract.BashResult, error) {
+	return RunUserBashStream(ctx, env, command, nil)
+}
+
+// RunUserBashStream is RunUserBash that also passes each chunk of output (stdout and stderr, as
+// they arrive) to onOutput, for a front end that shows the command running. onOutput may be nil;
+// it is called from one goroutine per stream, so it must be safe for concurrent use.
+func RunUserBashStream(ctx context.Context, env contract.ExecEnv, command string, onOutput func(chunk []byte)) (contract.BashResult, error) {
 	if env == nil {
 		return contract.BashResult{}, errNoEnv
 	}
 	out := &capture{ctx: ctx, env: env}
+	write := out.write
+	if onOutput != nil {
+		write = func(chunk []byte) {
+			out.write(chunk)
+			onOutput(chunk)
+		}
+	}
 	res, err := env.Exec(ctx, contract.ExecSpec{Shell: command}, contract.ExecOptions{
 		Env:      bashEnv,
-		OnStdout: out.write,
-		OnStderr: out.write,
+		OnStdout: write,
+		OnStderr: write,
 	})
 	if err != nil {
 		out.discard()

@@ -115,12 +115,13 @@ type tuiModel struct {
 	state         tuiState
 	running       bool
 	quitting      bool
-	pickSession   bool // open the /resume list at start (Options.PickSession)
-	manualCompact bool // a /compact is under way: its result goes in the transcript (TUI-029)
-	compactNoted  bool // the engine explained the /compact's outcome (skipped, failed)
-	compactFrom   int  // the context's tokens when the compaction under way started
-	quitArm       int  // a ctrl+c's generation until quitWindow passes; 0 when none is pending
-	quitGen       int  // the last generation given, so a late disarm does not end a newer press
+	pickSession   bool      // open the /resume list at start (Options.PickSession)
+	bash          *userBash // a running "!" command (TUI-028)
+	manualCompact bool      // a /compact is under way: its result goes in the transcript (TUI-029)
+	compactNoted  bool      // the engine explained the /compact's outcome (skipped, failed)
+	compactFrom   int       // the context's tokens when the compaction under way started
+	quitArm       int       // a ctrl+c's generation until quitWindow passes; 0 when none is pending
+	quitGen       int       // the last generation given, so a late disarm does not end a newer press
 }
 
 // quitWindow is how long after a ctrl+c another one quits.
@@ -140,9 +141,12 @@ func (m *tuiModel) interrupt() tea.Cmd {
 	}
 	m.quitGen++
 	m.quitArm = m.quitGen
-	if m.running && m.agent.Abort() {
+	switch {
+	case m.running && m.agent.Abort():
 		m.status = "aborting... " + quitHint
-	} else {
+	case m.stopUserBash():
+		m.status = "stopping the command... " + quitHint
+	default:
 		m.status = quitHint
 	}
 	gen := m.quitGen
@@ -223,6 +227,10 @@ func Run(ctx context.Context, rt *app.Runtime, opts Options) error {
 
 // close stops the event subscription. It may be called more than once.
 func (m *tuiModel) close() {
+	if b := m.bash; b != nil { // a "!" command must not outlive the program
+		b.cancel()
+		<-b.done
+	}
 	m.sub.Close()
 	select {
 	case <-m.done:
@@ -275,6 +283,8 @@ func (m *tuiModel) seedHistory(msgs contract.Messages) {
 				m.add(kindPlain, func(w int) string { return renderToolStart(name, a, w) })
 				slots[tc.ID] = m.add(kindPlain, renderNoResult)
 			}
+		case *contract.BashExecutionMessage:
+			m.appendUserBash(msg)
 		case *contract.ToolResultMessage:
 			m.startAssistantBlock()
 			r := contract.ToolResult{Content: msg.Content, Details: msg.Details, IsError: msg.IsError}
@@ -346,6 +356,13 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case warningsMsg:
 		m.showWarnings(msg)
 		return m, m.waitWarnings()
+
+	case userBashOutputMsg:
+		return m, m.userBashOutput(msg)
+
+	case userBashDoneMsg:
+		m.userBashDone(msg)
+		return m, nil
 
 	case externalEditorDoneMsg:
 		m.externalEditorDone(msg)
@@ -430,7 +447,7 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil // clicks and motion: nothing to do
 
 	case spinner.TickMsg:
-		if !m.running {
+		if !m.running && m.bash == nil {
 			return m, nil
 		}
 		var cmd tea.Cmd
@@ -493,6 +510,8 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.String() == "esc" && m.running {
 			m.agent.Abort()
 			m.status = "aborting..."
+		} else if msg.String() == "esc" {
+			m.stopUserBash()
 		}
 		return m, nil
 	case tea.PasteMsg:
@@ -530,6 +549,13 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *tuiModel) handleSubmit() tea.Cmd {
 	text := strings.TrimSpace(m.editor.value())
 	if text == "" && len(m.editor.images) == 0 {
+		return nil
+	}
+	if _, _, ok := parseUserBash(text); ok {
+		return m.runUserBash(text)
+	}
+	if m.bash != nil && !isCommand(text) {
+		m.fail("a shell command is still running (esc stops it)")
 		return nil
 	}
 	if text != "" && isCommand(text) {
@@ -990,6 +1016,12 @@ func (m *tuiModel) View() tea.View {
 		hints = keyHints("tab", "complete", "↑↓", "choose", "esc", "close")
 	case m.running:
 		hints = keyHints("enter", "steer", "⌥enter", "follow-up", "esc", "abort", "⇧tab", "permissions")
+	case m.bash != nil:
+		hints = keyHints("esc", "stop the command", "^c", "stop")
+	case strings.HasPrefix(m.editor.value(), "!!"):
+		hints = keyHints("enter", "run in the shell", "", "the model will not see it")
+	case strings.HasPrefix(m.editor.value(), "!"):
+		hints = keyHints("enter", "run in the shell", "", "the model sees it next turn", "!!", "keep it from the model")
 	case m.hasCollapsible():
 		hints = keyHints("enter", "send", "^o", "expand", "/help", "commands", "⇧tab", "permissions")
 	default:

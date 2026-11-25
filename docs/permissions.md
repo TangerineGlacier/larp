@@ -240,6 +240,13 @@ call itself is never asked about, since each call the child makes is. `bg_start`
 rule for `bash(…)` allows or denies it too), and `bg_output`, `bg_list` and `bg_kill`, which only read or stop the agent's
 own jobs, are never asked about. A deny rule still blocks any of them.
 
+## Commands you run yourself (`!`)
+
+A `!command` typed in the TUI (TUI-028), or the RPC `bash` command, is not a tool call: you typed it, so the layer does
+not judge it, deny rules included, and nothing asks. It runs in the working directory with the bash tool's environment
+and output limits, without a timeout (esc or ctrl+c stops it). Its command and output join the conversation, so the
+model sees them next turn; `!!command` keeps them from the model.
+
 ## Writing your own gate
 
 A `BeforeToolCall` hook can return `BeforeDecision{Ask: …}` to put a question to the user, or `Block` to refuse

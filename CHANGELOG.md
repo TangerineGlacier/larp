@@ -5,6 +5,12 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **`!command` runs a shell command from the prompt** (TUI-028): in the working directory, with the bash tool's
+  environment and output limits, without a model turn; it shows like a bash call (last lines while running, then a
+  folded summary with the exit code; ctrl+o expands) and joins the conversation, so the model sees it next turn.
+  `!!command` keeps it from the model. esc or ctrl+c stops it. Not judged by the permission layer: you typed it.
+  New: `builtin.RunUserBashStream`.
+
 - **`/larp [notes]`** (TUI-031, larp's `/init`): asks the model to explore the repository read-only and write a short,
   specific `AGENTS.md` in the working directory (or improve the `AGENTS.md` / `CLAUDE.md` there), with your notes; the
   write is asked about as usual, and the file is in the system prompt from the next message on.

@@ -28,6 +28,8 @@ var keyBindings = []keyBinding{
 	{"tab", "complete a command or its argument", "Editing"},
 	{"esc", "close a menu; abort the run", "Editing"},
 	{"^g", "write the prompt in $EDITOR", "Editing"},
+	{"!cmd", "run a shell command; the model sees it next turn", "Shell"},
+	{"!!cmd", "run one the model does not see", "Shell"},
 	{"⇧tab", "cycle the permission mode", "Agent"},
 	{"^t", "cycle the thinking level", "Agent"},
 	{"^o", "expand or collapse the latest output", "View"},

@@ -9,6 +9,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -349,6 +350,24 @@ func TestRunUserBash(t *testing.T) {
 	}
 	if _, err := RunUserBash(ctx, nil, "true"); err == nil {
 		t.Error("no environment accepted")
+	}
+}
+
+// TestRunUserBashStream: the output also reaches the callback as it arrives, stdout and stderr.
+func TestRunUserBashStream(t *testing.T) {
+	needShell(t)
+	te := newEnv(t)
+	var mu sync.Mutex
+	var seen strings.Builder
+	res, err := RunUserBashStream(context.Background(), te.tc.Env, "echo out; echo err >&2", func(chunk []byte) {
+		mu.Lock()
+		defer mu.Unlock()
+		seen.Write(chunk)
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if err != nil || !strings.Contains(seen.String(), "out") || !strings.Contains(seen.String(), "err") || res.Output == "" {
+		t.Errorf("streamed %q, result %+v, %v", seen.String(), res, err)
 	}
 }
 

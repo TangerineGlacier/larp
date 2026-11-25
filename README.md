@@ -45,7 +45,7 @@ or **n** (deny, with an optional note to the model). ⇧tab or `/permissions ask
 session, and `/permissions save` makes it the default. `/larp` writes the project's `AGENTS.md`; `/resume`, `/new`, `/fork`, `/name`, `/compact` and `/export` manage sessions
 (grants stay with the session they were given in), and `/thinking` (or ctrl+t) sets the thinking level. shift+enter
 adds a line, ↑/↓ recall earlier prompts, and `/` opens a completion menu. esc or ctrl+c stops a run; ctrl+c twice
-quits; ctrl+g writes the prompt in `$EDITOR`. `/help` lists the rest.
+quits; ctrl+g writes the prompt in `$EDITOR`; `!command` runs a shell command (`!!` keeps it from the model). `/help` lists the rest.
 
 Skills (the Agent Skills format) are found in `$LARP_HOME/skills` and `.agents/skills` from the repository root down
 to the working directory; the model sees their names and descriptions and reads a skill with `read` when it needs it,
