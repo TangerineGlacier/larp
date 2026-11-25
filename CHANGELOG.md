@@ -5,6 +5,10 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **`larp --resume` without a session ID** (TUI-027): opens the TUI on the list of this directory's sessions, as
+  `/resume` does, and choosing one resumes it; `--resume <id>` (or `-r`, or a `.jsonl` path) resumes it directly as
+  before. Without an ID it refuses print mode, `--continue`, `--no-session` and a message on the command line.
+
 - **ctrl+c stops the run; twice quits** (TUI-026): the first ctrl+c stops the run (an open approval question is
   cancelled) and leaves larp open, saying "press ctrl+c again to quit"; a second within 2 s quits.
 

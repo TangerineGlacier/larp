@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -38,7 +39,7 @@ func larp(t *testing.T, home, stdin string, args ...string) result {
 	var out, errOut bytes.Buffer
 	code := 0
 	cmd := newRootCmd(strings.NewReader(stdin), stdin != "", &out, &errOut, &code)
-	cmd.SetArgs(append([]string{"--home", home}, args...))
+	cmd.SetArgs(resumeArgs(append([]string{"--home", home}, args...)))
 	cmd.SetOut(&errOut)
 	cmd.SetErr(&errOut)
 	err := cmd.ExecuteContext(context.Background())
@@ -198,6 +199,10 @@ func TestFlagErrors(t *testing.T) {
 		"no key":             {"-p", "hi"},
 		"typo":               {"-p", "--model", "anthropic/claude-sonet-5-5", "hi"},
 		"bad resume":         {"-p", "-r", "does-not-exist", "hi"},
+		"pick in print mode": {"-p", "--mock", hello, "hi", "--resume"},
+		"pick + continue":    {"-c", "-r", "--mock", hello},
+		"pick + no-session":  {"--no-session", "--resume", "--mock", hello},
+		"pick + message":     {"--mock", hello, "hi", "-r"},
 		"bad permission":     {"-p", "--permission-mode", "risky", "--mock", hello, "hi"},
 		"approve-tty in TUI": {"--approve-tty", "--mock", hello, "hi"},
 	}
@@ -675,6 +680,39 @@ func TestWarnTee(t *testing.T) {
 	for _, want := range []string{"quiet", "also quiet", "bad skill", "broken"} {
 		if !strings.Contains(buf.String(), want) {
 			t.Errorf("log lacks %q:\n%s", want, buf.String())
+		}
+	}
+}
+
+// TestResumeArgs: a bare --resume or -r (last, or before another flag) means "choose"; one
+// followed by a value keeps it; arguments after "--" are left alone.
+func TestResumeArgs(t *testing.T) {
+	pick := "--resume=" + pickSession
+	cases := []struct{ in, want []string }{
+		{[]string{"--resume"}, []string{pick}},
+		{[]string{"-r", "-m", "x"}, []string{pick, "-m", "x"}},
+		{[]string{"--resume", "abc"}, []string{"--resume", "abc"}},
+		{[]string{"-r", "abc", "hi"}, []string{"-r", "abc", "hi"}},
+		{[]string{"--resume=abc"}, []string{"--resume=abc"}},
+		{[]string{"hi", "--", "-r"}, []string{"hi", "--", "-r"}},
+	}
+	for _, c := range cases {
+		if got := resumeArgs(c.in); !slices.Equal(got, c.want) {
+			t.Errorf("resumeArgs(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// TestPickSessionErrors: the bare --resume's refusals say why.
+func TestPickSessionErrors(t *testing.T) {
+	home := t.TempDir()
+	for args, want := range map[string]string{
+		"-p --mock " + hello + " hi --resume": "needs the interactive UI",
+		"--mock " + hello + " hi -r":          "cannot take a message",
+	} {
+		r := larp(t, home, "", append(strings.Fields(args), "-C", t.TempDir())...)
+		if r.err == nil || !strings.Contains(r.err.Error(), want) {
+			t.Errorf("%s: %v, want %q", args, r.err, want)
 		}
 	}
 }

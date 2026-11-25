@@ -53,7 +53,9 @@ import (
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := 0
-	err := fang.Execute(ctx, newRootCmd(io.Reader(os.Stdin), stdinPiped(), os.Stdout, os.Stderr, &code), fang.WithVersion(contract.ContractVersion))
+	cmd := newRootCmd(io.Reader(os.Stdin), stdinPiped(), os.Stdout, os.Stderr, &code)
+	cmd.SetArgs(resumeArgs(os.Args[1:]))
+	err := fang.Execute(ctx, cmd, fang.WithVersion(contract.ContractVersion))
 	stop()
 	switch {
 	case err != nil:
@@ -61,6 +63,26 @@ func main() {
 	case code != 0:
 		os.Exit(code)
 	}
+}
+
+// pickSession is --resume's value when it is given none: the interactive UI opens with the list
+// of the directory's sessions to choose from, as Claude Code's --resume does.
+const pickSession = "\x00pick"
+
+// resumeArgs gives a bare --resume (or -r) the value pickSession, so the flag keeps taking a
+// session as its next argument ("-r <id>") and may also be given without one: last, or before
+// another flag. Arguments after "--" are left alone.
+func resumeArgs(args []string) []string {
+	out := slices.Clone(args)
+	for i, a := range out {
+		if a == "--" {
+			break
+		}
+		if (a == "--resume" || a == "-r") && (i == len(out)-1 || strings.HasPrefix(out[i+1], "-")) {
+			out[i] = "--resume=" + pickSession
+		}
+	}
+	return out
 }
 
 // stdoutIsTerminal reports whether stdout is a terminal, where the interactive UI draws. A
@@ -124,7 +146,7 @@ func newRootCmd(stdin io.Reader, piped bool, stdout, stderr io.Writer, code *int
 	fl.StringVar(&f.thinking, "thinking", "", "thinking level: off, minimal, low, medium, high, xhigh or max")
 	fl.StringVarP(&f.cwd, "cwd", "C", ".", "working directory for the agent's tools")
 	fl.BoolVarP(&f.cont, "continue", "c", false, "continue the most recent session in the working directory")
-	fl.StringVarP(&f.resume, "resume", "r", "", "resume a session by ID or .jsonl path")
+	fl.StringVarP(&f.resume, "resume", "r", "", "resume a session by ID or .jsonl path; without one, choose from this directory's sessions")
 	fl.BoolVar(&f.noSession, "no-session", false, "do not save the session")
 	fl.StringVar(&f.home, "home", "", "L.A.R.P. home for sessions and settings (default $LARP_HOME or ~/.larp)")
 	fl.IntVar(&f.maxTurns, "max-turns", 0, "maximum turns per message (0 = default)")
@@ -234,6 +256,20 @@ func run(ctx context.Context, f flags, args []string, stdin io.Reader, piped boo
 	case f.approveTTY && !f.print:
 		return errors.New("--approve-tty is for print mode (-p); the interactive terminal UI asks in its own dialog")
 	}
+	pick := f.resume == pickSession
+	if pick {
+		switch {
+		case f.print:
+			return errors.New("--resume without a session ID needs the interactive UI: give print mode (-p) a session ID or .jsonl path")
+		case f.cont:
+			return errors.New("use either --continue or --resume, not both")
+		case f.noSession:
+			return errors.New("--no-session cannot continue or resume a session")
+		case len(args) > 0 || piped:
+			return errors.New("--resume without a session ID cannot take a message: choose the session first, or give its ID (--resume <id> \"message\")")
+		}
+		f.resume = "" // a new session until one is chosen; it is saved only once something is said
+	}
 	if f.showPolicy {
 		return showPolicy(f, stdout)
 	}
@@ -281,7 +317,7 @@ func run(ctx context.Context, f flags, args []string, stdin io.Reader, piped boo
 	}
 	defer rt.Close()
 	if !f.print {
-		return tui.Run(ctx, rt, messages, warnings)
+		return tui.Run(ctx, rt, tui.Options{Initial: messages, Warnings: warnings, PickSession: pick})
 	}
 	return printMode(ctx, rt, f.mode, messages, stdout, stderr)
 }

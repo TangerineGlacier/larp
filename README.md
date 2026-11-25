@@ -33,6 +33,8 @@ larp -p "fix the failing test"                       # prints the final answer
 larp -p --model sonnet:high --mode json "…"          # every event as a JSON line
 git diff | larp -p "review this diff"                # piped input joins the first message
 larp -c -p "now update the docs"                     # continue the latest session in this directory
+larp --resume                                        # choose a session of this directory to resume
+larp --resume <id>                                   # resume one by ID (or .jsonl path)
 ```
 
 Without `-p`, `larp` opens the interactive TUI. `/model` picks a model, and `/login <provider>` stores an API key in
@@ -42,7 +44,8 @@ edit's `-`/`+` lines) and you answer **y** (allow once), **a** (allow always: th
 or **n** (deny, with an optional note to the model). ⇧tab or `/permissions ask|auto|off` changes the mode for the
 session, and `/permissions save` makes it the default. `/resume`, `/new`, `/fork` and `/name` manage sessions
 (grants stay with the session they were given in), and `/thinking` (or ctrl+t) sets the thinking level. shift+enter
-adds a line, ↑/↓ recall earlier prompts, and `/` opens a completion menu. `/help` lists the rest.
+adds a line, ↑/↓ recall earlier prompts, and `/` opens a completion menu. esc or ctrl+c stops a run; ctrl+c twice
+quits. `/help` lists the rest.
 
 Skills (the Agent Skills format) are found in `$LARP_HOME/skills` and `.agents/skills` from the repository root down
 to the working directory; the model sees their names and descriptions and reads a skill with `read` when it needs it,

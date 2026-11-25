@@ -44,16 +44,23 @@ func (m *tuiModel) cmdResume(args string) tea.Cmd {
 	if args != "" {
 		return m.resume(args)
 	}
+	m.openSessionPicker(false)
+	return nil
+}
+
+// openSessionPicker lists the directory's sessions to resume. atStart (larp --resume) leaves out
+// the current session while nothing has been said in it: it is the one larp has just opened.
+func (m *tuiModel) openSessionPicker(atStart bool) {
 	list, err := m.rt.Sessions(m.ctx)
 	if err != nil {
 		m.appendError("resume", err.Error())
-		return nil
+		return
 	}
 	cur := m.rt.Session().Header().ID
 	now := time.Now()
 	var items []pickItem
 	for _, s := range list {
-		if s.ID != cur && s.MessageCount == 0 && s.Name == "" && s.ParentSession == "" {
+		if (s.ID != cur || atStart) && s.MessageCount == 0 && s.Name == "" && s.ParentSession == "" {
 			continue // opened and left without a word: nothing to resume
 		}
 		label := s.Name
@@ -71,11 +78,10 @@ func (m *tuiModel) cmdResume(args string) tea.Cmd {
 	}
 	if len(items) == 0 {
 		m.fail("no earlier sessions in this directory yet")
-		return nil
+		return
 	}
 	m.picker = newPicker(pickSession, "Resume a session", items, m.width, m.view.Height())
 	m.layout()
-	return nil
 }
 
 // resume switches to the session with this ID (or ID prefix).

@@ -109,14 +109,15 @@ type tuiModel struct {
 	last         lastKind
 	chatted      bool // something was said in this session: the start screen gives way
 
-	width    int
-	height   int
-	status   string
-	state    tuiState
-	running  bool
-	quitting bool
-	quitArm  int // a ctrl+c's generation until quitWindow passes; 0 when none is pending
-	quitGen  int // the last generation given, so a late disarm does not end a newer press
+	width       int
+	height      int
+	status      string
+	state       tuiState
+	running     bool
+	quitting    bool
+	pickSession bool // open the /resume list at start (Options.PickSession)
+	quitArm     int  // a ctrl+c's generation until quitWindow passes; 0 when none is pending
+	quitGen     int  // the last generation given, so a late disarm does not end a newer press
 }
 
 // quitWindow is how long after a ctrl+c another one quits.
@@ -190,11 +191,22 @@ func (m *tuiModel) refreshStats() {
 	m.ctxUsage = m.agent.ContextUsage()
 }
 
-// Run runs the TUI on rt until the person quits. initial messages are sent in turn, as if typed.
-// warnings, if not nil, carries the engine's warnings to the status bar.
-func Run(ctx context.Context, rt *app.Runtime, initial []string, warnings *Warnings) error {
-	m := newTUIModel(ctx, rt, initial)
-	m.warnings = warnings
+// Options says how Run starts.
+type Options struct {
+	// Initial messages are sent in turn, as if typed.
+	Initial []string
+	// Warnings, if not nil, carries the engine's warnings to the status bar.
+	Warnings *Warnings
+	// PickSession opens the list of the directory's sessions to resume, as /resume does
+	// (larp --resume without a session ID).
+	PickSession bool
+}
+
+// Run runs the TUI on rt until the person quits.
+func Run(ctx context.Context, rt *app.Runtime, opts Options) error {
+	m := newTUIModel(ctx, rt, opts.Initial)
+	m.warnings = opts.Warnings
+	m.pickSession = opts.PickSession
 	defer m.close()
 	p := tea.NewProgram(m)
 	// The agent was built before the program existed: questions from the permission layer and the
@@ -279,6 +291,10 @@ func (m *tuiModel) Init() tea.Cmd {
 	cmds := []tea.Cmd{m.next(), textarea.Blink, m.waitWarnings()}
 	if _, forced := forcedTheme(); !forced {
 		cmds = append(cmds, tea.RequestBackgroundColor) // dark or light palette (TUI-016)
+	}
+	if m.pickSession {
+		m.pickSession = false
+		m.openSessionPicker(true)
 	}
 	if len(m.pendingMsgs) > 0 {
 		msg := m.pendingMsgs[0]

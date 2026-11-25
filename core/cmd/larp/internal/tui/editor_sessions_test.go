@@ -384,3 +384,43 @@ func TestTabCompletesWithoutRunning(t *testing.T) {
 		t.Errorf("filter placeholder cut:\n%s", plain(m.picker.view())[:200])
 	}
 }
+
+// TestStartWithTheSessionPicker: larp --resume without a session ID opens the /resume list at
+// start; choosing one resumes it. With no earlier session it says so and the new one stays.
+func TestStartWithTheSessionPicker(t *testing.T) {
+	defer verifyNoLeaks(t)
+	rt := newRuntime(t, larptest.NewMockProvider(larptest.Turn().Text("earlier answer").Build()), "")
+
+	empty := newTUIModel(context.Background(), rt, nil)
+	empty.pickSession = true
+	empty.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	empty.Init()
+	if empty.picker != nil || empty.status != "no earlier sessions in this directory yet" {
+		t.Errorf("no sessions: picker %v, status %q", empty.picker != nil, empty.status)
+	}
+
+	submit(empty, "earlier question")
+	drainRun(t, empty)
+	earlier := rt.Session().Header().ID
+	submit(empty, "/new")
+	empty.close()
+
+	m := newTUIModel(context.Background(), rt, nil)
+	defer m.close()
+	m.pickSession = true
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	m.Init()
+	if m.picker == nil || m.picker.kind != pickSession || len(m.picker.all) != 1 || m.picker.all[0].value != earlier {
+		t.Fatalf("picker at start: %+v", m.picker)
+	}
+	if view := plain(m.View().Content); !strings.Contains(view, "Resume a session") || !strings.Contains(view, "earlier question") {
+		t.Errorf("view:\n%s", view)
+	}
+	m.Update(press("enter"))
+	if rt.Session().Header().ID != earlier {
+		t.Fatal("choosing the session did not resume it")
+	}
+	if view := plain(m.View().Content); !strings.Contains(view, "earlier answer") {
+		t.Errorf("transcript after resuming:\n%s", view)
+	}
+}
