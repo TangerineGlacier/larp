@@ -3577,8 +3577,13 @@ the conformance suite gains question lines), TUI-013 narrower "allow always" rul
 (D-102), TUI-014 custom OpenAI-compatible providers.
 
 **Not done:** saving allow rules to a project's `.larp/settings.json` (TUI-013): refused by D-102, a project file can only
-deny. TUI-005's live check on a real model and the T2 goal (a full working day in the TUI) need a person and a key.
-CI has not run on the branch (it is local, and GitHub Actions was blocked by billing on 2026-11-24).
+deny. The T2 goal (a full working day in the TUI) needs a person. CI has not run on the branch (it is local, and GitHub Actions was blocked by billing on 2026-11-24).
+
+**Live check (TUI-005, re-run 2026-11-25 on the T3/T4 TUI):** `openrouter/openrouter/free`, $0, three runs, all
+passed: no model at start, `/login` stores the key and opens the picker, `/model` switches, the dialog shows the real
+diff, a denied edit leaves the file unchanged, an allowed one applies. The first run found that a denied call only told
+the model "denied": the free model retried the edit about ten times. A deny without a note now also tells it to stop and
+ask (TUI-004's "the model is told to wait"); after that the model stopped and asked every time.
 
 **Found and fixed along the way:** `/model` and other commands jumped to the bottom after running (the image port had
 moved the jump), an empty-session leak on every launch (fixed earlier on `tui/aesthetics`), larp-rpc's context eval

@@ -172,6 +172,17 @@ func TestAskDenyBlocksTheCallAndTellsTheModel(t *testing.T) {
 	larptest.AssertConsistent(t, a.Messages())
 }
 
+// TestDeniedMessage: a deny without a note tells the model to stop and ask; a note is passed on
+// instead.
+func TestDeniedMessage(t *testing.T) {
+	if got := deniedMessage("edit", ""); got != "The user denied this edit call. Do not retry it or do the same another way: stop and ask the user how to go on." {
+		t.Errorf("no note: %q", got)
+	}
+	if got := deniedMessage("edit", "use the staging copy"); got != "The user denied this edit call. The user says: use the staging copy" {
+		t.Errorf("note: %q", got)
+	}
+}
+
 func TestAskWithoutApproverBlocks(t *testing.T) {
 	larptest.CheckNoLeaks(t)
 	var gotBy contract.ApprovalBy

@@ -5,6 +5,11 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **A denied call tells the model to stop and ask** (TUI-004, found by the TUI-005 re-run): a deny without a note was
+  reported to the model only as "The user denied this edit call.", and a weaker model retried it, or the same change by
+  another tool, again and again. It now adds "Do not retry it or do the same another way: stop and ask the user how to
+  go on." A deny with a note passes the note on as before.
+
 - **Subagents and background jobs** (CORE-127, CORE-128; D-100; `docs/subagents.md`; from the `subagents-branch`, ported
   onto the permission layer): the `subagent` tool, pi's: one agent and task, several side by side (up to 8, four at a
   time) or a chain with `{previous}`, run by child agents with their own context that return a final report and a usage
