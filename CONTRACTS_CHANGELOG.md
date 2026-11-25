@@ -2,7 +2,7 @@
 
 Changes to the teammate-facing contracts of the core engine: the `contract` package, the event semantics in
 [`docs/events.md`](docs/events.md), the RPC protocol in [`docs/rpc.md`](docs/rpc.md), and the session file format.
-`contract.ContractVersion` matches the latest entry (`2.0.0`). It is sent in every `agent_start` event and in the RPC `ready`
+`contract.ContractVersion` matches the latest entry (`2.1.0`). It is sent in every `agent_start` event and in the RPC `ready`
 line.
 
 ## Policy (summary of SPRINT_PLAN §4)
@@ -16,10 +16,13 @@ line.
 No breaking changes in the last two days of a sprint, and none after `1.0.0-rc.1` without every teammate's
 agreement. Every change under `core/contract/` needs an entry here.
 
-## 2.1.0 (unreleased; Phase 3, decision layer)
+## 2.1.0 (2026-11-25; Phase 3, decision layer)
 
-Additive only. `ContractVersion` stays `2.0.0` until Phase 3 closes (CORE-122), when it moves to `2.1.0` with the
-fixtures that carry it.
+Additive only. `ContractVersion` is `2.1.0` since Phase 3 closed (CORE-122); the recorded streams in
+`core/larptest/testdata/streams` carry it. Sprints 19 and 20 (`tool_search`, MCP, the tools, skills and errors hooks,
+cache warming) changed nothing under `core/contract/`: they use deferred tools, `PrepareRequest`, `AfterToolCall`,
+`TransformContext` and custom entries as they were. Their custom entries are `larp.skills_selection` (D-105) and
+`larp.cache_warm` (D-106), and the tools, skills and errors hooks write `larp.decision` records like the others.
 
 ### Additions (no migration needed)
 
