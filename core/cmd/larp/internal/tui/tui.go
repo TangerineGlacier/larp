@@ -7,6 +7,7 @@ package tui
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image/color"
 	"os"
@@ -199,8 +200,11 @@ func (m *tuiModel) seedHistory(msgs contract.Messages) {
 	for _, msg := range msgs {
 		switch msg := msg.(type) {
 		case *contract.UserMessage:
-			if text := msg.Content.Text(); text != "" {
-				m.appendUser(text)
+			text, n := msg.Content.Text(), imageCount(msg.Content)
+			if text != "" || n > 0 {
+				m.appendUser(text, n)
+			}
+			if text != "" {
 				m.editor.remember(text)
 			}
 		case *contract.AssistantMessage:
@@ -307,6 +311,17 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.dropApproval(msg.ToolCallID, why)
 		return m, nil
 
+	case imagePastedMsg:
+		switch {
+		case msg.att != nil:
+			m.addAttachment(msg.att)
+		case errors.Is(msg.err, errNoClipboardImage):
+			m.status = "nothing to paste: the clipboard holds no image"
+		case msg.err != nil:
+			m.status = "image: " + msg.err.Error()
+		}
+		return m, nil
+
 	case subMsg:
 		if msg.gen != m.gen {
 			return m, nil // from the subscription of a session switched away from
@@ -404,10 +419,17 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		case m.picker != nil:
 			return m, m.pickerInput(msg)
+		case strings.TrimSpace(msg.Content) == "":
+			// cmd+v with an image and no text on the clipboard pastes nothing: read the image (TUI-022).
+			return m, readClipboardImage(false)
+		}
+		if paths := imagePaths(msg.Content, m.cwd()); paths != nil {
+			m.attachFiles(paths) // a dragged-in image file
+			return m, nil
 		}
 	}
 
-	// Anything else (a paste, the cursor's blink) is the editor's.
+	// Anything else (a text paste, the cursor's blink) is the editor's.
 	var cmd tea.Cmd
 	before := m.editor.value()
 	m.editor.ta, cmd = m.editor.ta.Update(msg)
@@ -419,26 +441,41 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m *tuiModel) handleSubmit() tea.Cmd {
 	text := strings.TrimSpace(m.editor.value())
-	if text == "" {
+	if text == "" && len(m.editor.images) == 0 {
 		return nil
 	}
+	if text != "" {
+		if cmd, ok := m.runCommand(text); ok {
+			m.editor.setValue("")
+			m.editor.menu = nil
+			m.editor.remember(text)
+			if !keepsScroll(text) {
+				m.view.GotoBottom()
+			}
+			return cmd // attached images wait for the next message
+		}
+	}
+	if len(m.editor.images) > 0 {
+		if p := m.agent.Provider(); p != nil && !p.Info().SupportsImages {
+			m.status = p.Info().ID + " cannot see images: /model to switch, or backspace to drop them"
+			return nil
+		}
+	}
+	images := m.takeImages()
 	m.editor.setValue("")
 	m.editor.menu = nil
-	m.editor.remember(text)
-	if !keepsScroll(text) {
-		m.view.GotoBottom() // whatever comes next belongs at the bottom
+	if text != "" {
+		m.editor.remember(text)
 	}
-	if cmd, ok := m.runCommand(text); ok {
-		return cmd
-	}
+	m.view.GotoBottom() // whatever comes next belongs at the bottom
 	if m.running {
-		if _, _, err := m.agent.Steer(m.ctx, contract.Blocks{&contract.TextBlock{Text: text}}); err != nil {
+		if _, _, err := m.agent.Steer(m.ctx, withImages(text, images)); err != nil {
 			m.appendError("steer error", err.Error())
 			m.refresh()
 		}
 		return nil
 	}
-	m.sendPrompt(text)
+	m.sendPrompt(text, images...)
 	if m.running {
 		return m.spin.Tick
 	}
@@ -454,7 +491,7 @@ func (m *tuiModel) queueFollowUp() tea.Cmd {
 	m.editor.setValue("")
 	m.editor.menu = nil
 	m.editor.remember(text)
-	if _, _, err := m.agent.FollowUp(m.ctx, contract.Blocks{&contract.TextBlock{Text: text}}); err != nil {
+	if _, _, err := m.agent.FollowUp(m.ctx, withImages(text, m.takeImages())); err != nil {
 		m.appendError("follow-up error", err.Error())
 		m.refresh()
 		return nil
@@ -463,17 +500,40 @@ func (m *tuiModel) queueFollowUp() tea.Cmd {
 	return nil
 }
 
-func (m *tuiModel) sendPrompt(text string) {
-	expanded, err := m.rt.Expand(m.ctx, text)
-	if err != nil {
-		m.appendError("skill error", err.Error())
-		m.refresh()
-		return
+// takeImages empties the editor's attachments, returning them.
+func (m *tuiModel) takeImages() []*attachment {
+	images := m.editor.images
+	m.editor.images = nil
+	return images
+}
+
+// withImages is a message's content: its text, then its images.
+func withImages(text string, images []*attachment) contract.Blocks {
+	var c contract.Blocks
+	if text != "" {
+		c = append(c, &contract.TextBlock{Text: text})
+	}
+	for _, a := range images {
+		c = append(c, a.block())
+	}
+	return c
+}
+
+func (m *tuiModel) sendPrompt(text string, images ...*attachment) {
+	expanded := text
+	if text != "" {
+		var err error
+		if expanded, err = m.rt.Expand(m.ctx, text); err != nil {
+			m.appendError("skill error", err.Error())
+			m.editor.images = images // keep them for another try
+			m.refresh()
+			return
+		}
 	}
 	m.running = true
 	m.state = stateWorking
 	m.status = "starting"
-	if _, err := m.agent.PromptText(m.ctx, expanded); err != nil {
+	if _, err := m.agent.Prompt(m.ctx, withImages(expanded, images)); err != nil {
 		m.running = false
 		m.state = stateError
 		m.status = "error"
@@ -537,7 +597,7 @@ func (m *tuiModel) apply(e contract.Event) {
 	case *contract.MessageEnd:
 		switch msg := e.Message.(type) {
 		case *contract.UserMessage:
-			m.appendUser(msg.Content.Text())
+			m.appendUser(msg.Content.Text(), imageCount(msg.Content))
 		case *contract.AssistantMessage:
 			m.stream.Reset()
 			m.think.stop(time.Now())
@@ -598,10 +658,10 @@ func (m *tuiModel) gap() {
 	}
 }
 
-func (m *tuiModel) appendUser(text string) {
+func (m *tuiModel) appendUser(text string, images int) {
 	m.chatted = true
 	m.gap()
-	m.add(kindPlain, func(w int) string { return renderUser(text, w) })
+	m.add(kindPlain, func(w int) string { return renderUser(text, images, w) })
 	m.last = blockUser
 }
 
@@ -741,6 +801,9 @@ func (m *tuiModel) bottom() string {
 	if menu := m.editor.menuView(m.width); menu != "" {
 		parts = append(parts, menu)
 	}
+	if line := m.imagesLine(); line != "" {
+		parts = append(parts, line)
+	}
 	if m.steering+m.followUp > 0 {
 		var q []string
 		if m.steering > 0 {
@@ -840,6 +903,14 @@ func (m *tuiModel) pill() (string, color.Color) {
 		return "ERROR", colErr
 	}
 	return "READY", colOK
+}
+
+// cwd is the working directory, for relative paths in a paste.
+func (m *tuiModel) cwd() string {
+	if m.env != nil {
+		return m.env.CWD()
+	}
+	return "."
 }
 
 // header shows the brand, the session name, the model, the permission mode and the working

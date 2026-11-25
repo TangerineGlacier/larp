@@ -93,7 +93,8 @@ func (m *tuiModel) cmdHelp(string) tea.Cmd {
 	}
 	b.WriteString("\n  /skill:<name> [args]                       send a skill's instructions")
 	b.WriteString("\nKeys: enter send (steer while working) · ⇧enter or ^j new line · ⌥enter queue a follow-up · ↑↓ history ·" +
-		" tab complete · esc abort · ^o expand the latest output · ⇧tab permission mode · ^t thinking · ^y copy code · pgup/pgdn scroll")
+		" tab complete · esc abort · ^o expand the latest output · ⇧tab permission mode · ^t thinking · ^y copy code · pgup/pgdn scroll" +
+		"\nImages: ^v (or ⌘v) pastes one from the clipboard · drag an image file in to attach it · backspace in an empty editor removes the last")
 	m.appendInfo(b.String())
 	return nil
 }

@@ -20,7 +20,7 @@ func longSession(tb testing.TB, n int) *tuiModel {
 	tb.Cleanup(m.close)
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	for i := range n {
-		m.appendUser(fmt.Sprintf("question %d: why does the parser drop the last token?", i))
+		m.appendUser(fmt.Sprintf("question %d: why does the parser drop the last token?", i), 0)
 		m.appendAssistantMarkdown(fmt.Sprintf("Answer %d. The loop stops **one early**:\n\n```go\nfor i := 0; i < len(toks)-1; i++ {\n\temit(toks[i])\n}\n```\n\nUse `i < len(toks)` instead.", i))
 	}
 	m.refresh()

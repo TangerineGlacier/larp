@@ -27,6 +27,8 @@ type editor struct {
 
 	menu    []completion // completions for what is typed, if any
 	menuSel int
+
+	images []*attachment // pasted images, sent with the next message
 }
 
 // completion is one entry of the completion menu.
@@ -39,7 +41,7 @@ type completion struct {
 
 func newEditor() *editor {
 	ta := textarea.New()
-	ta.Placeholder = "Ask anything · / for commands · shift+enter for a new line"
+	ta.Placeholder = "Ask anything · / for commands · shift+enter for a new line · ctrl+v pastes an image"
 	ta.ShowLineNumbers = false
 	ta.CharLimit = 0
 	ta.DynamicHeight = true
@@ -226,6 +228,14 @@ func (m *tuiModel) editorKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		}
 		e.ta.InsertString("\n")
 		return nil, true
+	case "ctrl+v", "super+v":
+		return readClipboardImage(true), true
+	case "backspace":
+		if e.value() == "" && len(e.images) > 0 {
+			e.images = e.images[:len(e.images)-1]
+			m.status = fmt.Sprintf("removed an image (%d left)", len(e.images))
+			return nil, true
+		}
 	case "esc":
 		if len(e.menu) > 0 {
 			e.menu = nil

@@ -115,12 +115,17 @@ func (m *tuiModel) applyBackground(dark bool) bool {
 }
 
 // renderUser renders a user message as a labelled block behind a coloured bar.
-func renderUser(text string, width int) string {
+func renderUser(text string, images, width int) string {
 	bar := tuiUserBar.Render("▌ ")
 	wrap := lipgloss.NewStyle().Width(max(width-2, 10))
 	lines := []string{bar + tuiUserStyle.Render("you")}
-	for _, l := range strings.Split(wrap.Render(text), "\n") {
-		lines = append(lines, bar+strings.TrimRight(l, " "))
+	if text != "" {
+		for _, l := range strings.Split(wrap.Render(text), "\n") {
+			lines = append(lines, bar+strings.TrimRight(l, " "))
+		}
+	}
+	if images > 0 {
+		lines = append(lines, bar+tuiToolStyle.Render("▣ ")+tuiFaintStyle.Render(plural(images, "image")))
 	}
 	return strings.Join(lines, "\n")
 }
