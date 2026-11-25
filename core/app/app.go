@@ -27,7 +27,6 @@ import (
 	"github.com/TangerineGlacier/larp/core/catalog"
 	"github.com/TangerineGlacier/larp/core/compaction"
 	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/decide"
 	"github.com/TangerineGlacier/larp/core/decide/route"
 	"github.com/TangerineGlacier/larp/core/execenv"
 	"github.com/TangerineGlacier/larp/core/larptest"
@@ -172,34 +171,26 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 	if err := r.chooseModel(cfg, &opts, resumed); err != nil {
 		return nil, err
 	}
-	tiers, warnings, err := r.resolver().Tiers(r.settings)
-	if err != nil {
-		return nil, err
-	}
-	for _, w := range warnings {
-		logger.Warn(w)
-	}
-	r.tiers = tiers
-	layer, err := decide.Load(decide.LoadOptions{Home: r.home, Project: cwd, Backends: r.settings.DecideBackends(), Tiers: tiers, Evict: r.settings.EvictionSettings(), Compaction: r.settings.CompactionSettings(), Logger: logger})
-	if err != nil {
-		return nil, err
-	}
-	// The permission layer goes first: a call it refuses never reaches the decision hooks.
-	r.perms, err = permission.Load(permission.LoadOptions{
-		Config: r.settings.PermissionConfig(), Mode: cfg.PermissionMode, Project: cwd, Auto: layer.PermissionDecider(),
-		Secrets: []string{filepath.Join(r.home, auth.FileName)}, Logger: logger,
+	x, err := BuildExtensions(ExtensionConfig{
+		Home: r.home, CWD: cwd, Settings: r.settings, PermissionMode: cfg.PermissionMode, HasKey: r.hasKey,
+		RunTask: cfg.RunTask, ParentProvider: func() contract.Provider { return r.Agent().Provider() },
+		NewSession: func(ctx context.Context, cwd, name string) (contract.Session, error) {
+			s, err := r.store.Create(ctx, contract.CreateOptions{CWD: cwd, ParentSession: r.parentRef(ctx, r.Session())})
+			if err != nil {
+				return nil, err
+			}
+			if _, err := s.Append(ctx, &contract.SessionInfoEntry{Name: name}); err != nil {
+				return nil, err
+			}
+			return s, nil
+		},
+		Logger: logger,
 	})
 	if err != nil {
 		return nil, err
 	}
-	r.bg = background.New(background.Options{})
-	opts.Extensions = append(opts.Extensions, r.perms, layer, r.bg)
-	if cfg.RunTask != nil {
-		opts.Extensions = append(opts.Extensions, subagent.New(r.subagentOptions(cfg.RunTask, layer, logger)))
-	}
-	if b := r.settings.CacheBreakpoints(); b != nil {
-		opts.Extensions = append(opts.Extensions, b) // last: it marks the request that is sent
-	}
+	r.tiers, r.perms, r.bg = x.Tiers, x.Perms, x.Background
+	opts.Extensions = append(opts.Extensions, x.List...)
 	opts.Approver = cfg.Approver
 	r.opts = opts // the template for the agents of later sessions (see sessions.go)
 
@@ -217,46 +208,6 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 		r.fetchCatalog(ctx) // last: nothing below can fail and leave it running
 	}
 	return r, nil
-}
-
-// subagentOptions wires the subagent tool to the runtime: children run on the parent's model, or the
-// model their agent names (a tier included), under the parent's permission layer, the decision
-// layer and the cache breakpoints, and write sessions of their own that name the parent's.
-func (r *Runtime) subagentOptions(run contract.TaskRunner, layer *decide.Layer, logger *slog.Logger) subagent.Options {
-	return subagent.Options{
-		Run:      run,
-		Home:     r.home,
-		Provider: func() contract.Provider { return r.Agent().Provider() },
-		Resolve: func(ref string) (contract.Provider, error) {
-			c, err := r.resolver().Pick(ref, r.settings)
-			if err != nil {
-				return nil, err
-			}
-			if !r.hasKey(c.Model.Provider) {
-				return nil, &NeedKeyError{Provider: c.Model.Provider, EnvVar: bifrostx.EnvVar(c.Model.Provider)}
-			}
-			return contract.OpenProvider(c.Model.Provider, c.Model.ID)
-		},
-		Inherit: func(p subagent.Parent) []contract.Extension {
-			exts := []contract.Extension{r.perms.ForChild(p.CustomEntries(permission.GrantEntryType), permission.UserMessages(p.Messages)), layer}
-			if b := r.settings.CacheBreakpoints(); b != nil {
-				exts = append(exts, b)
-			}
-			return exts
-		},
-		NewSession: func(ctx context.Context, cwd, name string) (contract.Session, error) {
-			s, err := r.store.Create(ctx, contract.CreateOptions{CWD: cwd, ParentSession: r.parentRef(ctx, r.Session())})
-			if err != nil {
-				return nil, err
-			}
-			if _, err := s.Append(ctx, &contract.SessionInfoEntry{Name: name}); err != nil {
-				return nil, err
-			}
-			return s, nil
-		},
-		Builtin: builtin.Options{AllowWritesOutsideCWD: r.settings.PermissionConfig().AllowWritesOutsideCWD},
-		Logger:  logger,
-	}
 }
 
 // Close ends the agent's session, removing its file when nothing was said in it.

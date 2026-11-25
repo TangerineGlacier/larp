@@ -132,6 +132,15 @@ the client is the user: the server writes pi's `extension_ui_request`, and the c
 - **Order.** Questions come one at a time, in tool-call order. The `approval_request` and `approval_resolved` events
   ([events.md](events.md)) report the same asks, for clients that want to show what happened.
 - **Go types:** `RPCExtensionUIRequest` and `RPCExtensionUIResponse`; `RPCOutLine.UIRequest` is a decoded request.
+- **Subagents.** `larp-rpc` builds its extensions with the TUI's (`app.BuildExtensions`, TUI-012), so its agents have the
+  `subagent` tool and the background-job tools (`bg_start`, `bg_output`, `bg_list`, `bg_kill`) too. A child's questions come
+  as ordinary `extension_ui_request` lines whose `title` starts with `Subagent <name>: ` (`Subagent scout #2: ` when one
+  call runs several); answer them as any other. While a child runs, the parent's `tool_execution_update` events carry its
+  progress lines and, as `kind: "details"`, its status (`{"child": {"index", "tag", "task", "state", "turns", "tokens",
+  "lastTool"}}`). Children run on the session's model unless their agent names one; with a JSONL store (the default) they are
+  saved as sessions of their own, named `Subagent <name>: <task>`, which `list_sessions` lists like any other (the TUI hides
+  them from `/resume`); with `--memory` they run unsaved.
+  The conformance scenario `approval.jsonl` answers two questions over a real process boundary.
 
 `AgentState`:
 

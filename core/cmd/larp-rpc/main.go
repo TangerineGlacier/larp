@@ -29,13 +29,11 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/TangerineGlacier/larp/core/app"
-	"github.com/TangerineGlacier/larp/core/auth"
 	_ "github.com/TangerineGlacier/larp/core/bifrostx" // registers the real providers
 	"github.com/TangerineGlacier/larp/core/compaction"
 	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/decide"
+	"github.com/TangerineGlacier/larp/core/headless"
 	"github.com/TangerineGlacier/larp/core/larptest"
-	"github.com/TangerineGlacier/larp/core/permission"
 	"github.com/TangerineGlacier/larp/core/rpc"
 	"github.com/TangerineGlacier/larp/core/session"
 	"github.com/TangerineGlacier/larp/core/settings"
@@ -134,27 +132,22 @@ func serve(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writ
 	if err != nil {
 		return err
 	}
-	tiers, warnings, err := settings.NewResolver(contract.Providers(), usable).Tiers(st)
+	var store contract.SessionStore
+	if !f.memory {
+		store = session.NewJSONL(home, session.Options{})
+	}
+	// The same extensions as the TUI's (TUI-012): the permission and decision layers, background
+	// jobs, subagents (on the session's model, or the one their agent names; saved as sessions of
+	// their own when sessions are), and the cache breakpoints.
+	x, err := app.BuildExtensions(app.ExtensionConfig{
+		Home: home, CWD: cwd, Settings: st, PermissionMode: f.permissionMode, HasKey: usable,
+		RunTask: headless.RunTask, NewSession: childSessions(store), Logger: logger,
+	})
 	if err != nil {
 		return err
 	}
-	for _, w := range warnings {
-		logger.Warn(w)
-	}
-	layer, err := decide.Load(decide.LoadOptions{Home: home, Project: cwd, Backends: st.DecideBackends(), Tiers: tiers, Evict: st.EvictionSettings(), Compaction: cs, Logger: logger})
-	if err != nil {
-		return err
-	}
-	perms, err := permission.Load(permission.LoadOptions{Config: st.PermissionConfig(), Mode: f.permissionMode, Project: cwd, Auto: layer.PermissionDecider(), Secrets: []string{filepath.Join(home, auth.FileName)}, Logger: logger})
-	if err != nil {
-		return err
-	}
-	// The permission layer goes first: a call it refuses never reaches the decision hooks.
-	opts.Extensions = append(opts.Extensions, perms, layer)
-	if b := st.CacheBreakpoints(); b != nil {
-		opts.Extensions = append(opts.Extensions, b) // last: it marks the request that is sent
-	}
-	opts.Permissions = perms
+	opts.Extensions = append(opts.Extensions, x.List...)
+	opts.Permissions = x.Perms
 	if st.PermissionConfig().AllowWritesOutsideCWD {
 		opts.Tools = builtin.All(builtin.Options{AllowWritesOutsideCWD: true})
 	}
@@ -165,9 +158,7 @@ func serve(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writ
 	default:
 		return fmt.Errorf(`--compactor must be "digest" or "summary", not %q`, f.compactor)
 	}
-	if !f.memory {
-		opts.Store = session.NewJSONL(home, session.Options{})
-	}
+	opts.Store = store
 	logger.Debug("serving", "cwd", f.cwd, "model", provider.Info().ID)
 	err = rpc.Serve(ctx, stdin, stdout, opts)
 	if rec != nil {
@@ -177,6 +168,25 @@ func serve(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writ
 		}
 	}
 	return err
+}
+
+// childSessions creates subagents' sessions in store (nil when sessions are kept in memory: the
+// children then run unsaved). An RPC server serves several sessions, so a child's session does
+// not name its parent.
+func childSessions(store contract.SessionStore) func(ctx context.Context, cwd, name string) (contract.Session, error) {
+	if store == nil {
+		return nil
+	}
+	return func(ctx context.Context, cwd, name string) (contract.Session, error) {
+		s, err := store.Create(ctx, contract.CreateOptions{CWD: cwd})
+		if err != nil {
+			return nil, err
+		}
+		if _, err := s.Append(ctx, &contract.SessionInfoEntry{Name: name}); err != nil {
+			return nil, err
+		}
+		return s, nil
+	}
 }
 
 // openProvider opens the model the flags and settings choose, and returns the thinking level for

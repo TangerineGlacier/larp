@@ -1,0 +1,12 @@
+{"send": {"id": "1", "type": "prompt", "message": "write two files"}}
+{"expect": {"type": "response", "id": "1", "command": "prompt", "success": true}}
+{"ask": {"method": "select", "toolName": "bash", "args": {"command": "echo made > made.txt"}}, "answer": {"value": "Allow once"}}
+{"until": {"type": "approval_resolved", "choice": "allow_once", "by": "user"}}
+{"until": {"type": "tool_execution_end", "toolName": "bash", "result": {"isError": false}}}
+{"ask": {"method": "select", "toolName": "bash", "args": {"command": "echo again > again.txt"}}, "answer": {"value": "Deny", "message": "not that one"}}
+{"until": {"type": "approval_resolved", "choice": "deny", "by": "user", "message": "not that one"}}
+{"until": {"type": "tool_execution_end", "toolName": "bash", "result": {"isError": true}}}
+{"until": {"type": "agent_end", "reason": "completed", "turns": 3}}
+{"send": {"id": "2", "type": "shutdown"}}
+{"expect": {"id": "2", "success": true}}
+{"exit": true}
