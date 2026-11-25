@@ -1498,3 +1498,32 @@ PLAN S1 asks for read-only children first, a session file per child linked from 
   tree, not a worktree; this answers the plan's open question for now), one approval system, and the three decision hooks
   (difficulty score, tool shortlist, "should this be delegated") not built. Still open: `larp-rpc` (TUI-012), a TUI view of
   a running child, worktrees for parallel writers (F1), Windows.
+
+### D-101 `tool_search` is pi's, declared only while there are hidden tools, and ranks for the decision layer (CORE-116, 2026-11-25)
+
+**Context.** PLAN D3 hides tools the model rarely needs (MCP tools first) behind a search, as pi's `tool_search` extension
+does (`packages/coding-agent/src/extensions/tool-search/` at `ab74d4624`). Deferred exposure and activation through
+`RequestState.ActiveTools` already exist (D-062); nothing could find a deferred tool yet.
+
+**Decision.**
+- **A port of pi's tool and ranker** in `core/toolsearch`: the same parameters (`query`, `limit`, default 8), description,
+  result text and BM25 ranking (name and namespace fields, exact-name and whole-name rules, schema text through local
+  `$ref`s), with pi's test cases. Loaded tools are declared by a `PrepareRequest` hook from the next request on, appended
+  after the tools already declared, and only ever added, so the cached prefix is kept (D-054).
+- **Declared only while something is hidden.** pi registers `tool_search` inactive and the user turns it on. Here the
+  tool itself has deferred exposure and the hook declares it once a deferred tool is registered, so `larp` and
+  `larp-rpc` include the extension by default and an agent without hidden tools sends exactly the request it sent before.
+  Once declared it stays declared, like any activated tool. `headless.RunTask` adds it only when the caller passes it.
+- **Per agent.** Each agent gets its own state in `Setup`, so a subagent's search does not load tools for its parent.
+  A tool removed between the search and the next request (an MCP server that stopped) is skipped.
+- **Layer 2**, below the decision hooks: it implements `contract.Tool` itself instead of using `tool`, so `decide/tools`
+  (CORE-117) can rank with `toolsearch.Ranker`.
+
+**Differences from pi, on purpose.**
+- **Text without spaces.** pi splits words with `Intl.Segmenter`, which knows Chinese and Thai words. Go has no word
+  segmenter, so runs of Han, kana, Thai, Lao, Khmer and Myanmar are split where the script changes and, when longer than two
+  characters, into overlapping pairs. A query word is still found wherever it occurs; pi's Unicode ranking cases pass
+  unchanged, but `Tokenize` returns pairs for these scripts where pi returns words.
+- **No namespaces yet.** The ranker takes pi's namespace field (name, description, instructions), but `contract.ToolSpec`
+  has none, so `tool_search` leaves it empty. An MCP tool's server is already in its name (`mcp__<server>__<tool>`); CORE-120
+  can pass the server's instructions as the namespace.

@@ -40,6 +40,7 @@ import (
 	"github.com/TangerineGlacier/larp/core/session"
 	"github.com/TangerineGlacier/larp/core/settings"
 	"github.com/TangerineGlacier/larp/core/tool/builtin"
+	"github.com/TangerineGlacier/larp/core/toolsearch"
 )
 
 func main() {
@@ -150,7 +151,7 @@ func serve(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writ
 		return err
 	}
 	// The permission layer goes first: a call it refuses never reaches the decision hooks.
-	opts.Extensions = append(opts.Extensions, perms, layer)
+	opts.Extensions = append(opts.Extensions, perms, layer, toolsearch.New())
 	if b := st.CacheBreakpoints(); b != nil {
 		opts.Extensions = append(opts.Extensions, b) // last: it marks the request that is sent
 	}

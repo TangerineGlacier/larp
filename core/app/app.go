@@ -37,6 +37,7 @@ import (
 	"github.com/TangerineGlacier/larp/core/subagent"
 	"github.com/TangerineGlacier/larp/core/tool"
 	"github.com/TangerineGlacier/larp/core/tool/builtin"
+	"github.com/TangerineGlacier/larp/core/toolsearch"
 )
 
 // Config says how to assemble a Runtime. The zero value is a new, saved session in the current
@@ -184,7 +185,7 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	opts.Extensions = append(opts.Extensions, r.perms, layer, background.New(background.Options{}))
+	opts.Extensions = append(opts.Extensions, r.perms, layer, background.New(background.Options{}), toolsearch.New())
 	if cfg.RunTask != nil {
 		opts.Extensions = append(opts.Extensions, subagent.New(r.subagentOptions(cfg.RunTask, layer, logger)))
 	}

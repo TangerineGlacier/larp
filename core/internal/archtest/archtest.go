@@ -49,6 +49,7 @@ var ranks = map[string]int{
 	"bifrostx":       2, // the Bifrost adapter: contract, catalog and Bifrost (D-061)
 	"larptest":       1,
 	"tool":           2,
+	"toolsearch":     2, // tool_search and its BM25 ranker (CORE-116); decide/tools ranks with it
 	"tool/builtin":   3,
 	"prompt":         3,
 	"compaction":     3,

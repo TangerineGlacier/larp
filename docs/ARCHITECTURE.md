@@ -94,6 +94,7 @@ larp/
     ├── headless/                 RunTask
     ├── subagent/                 the subagent tool: pi's single, parallel and chain modes, agent files, children under the parent's permission layer (D-100)
     ├── background/               bg_start, bg_output, bg_list, bg_kill: shell jobs that die with their agent
+    ├── toolsearch/               tool_search: finds deferred tools (MCP tools) with BM25 and declares the matches (D-101)
     ├── app/                      the larp binary's composition root: settings, credentials, session, agent, model, permission and decision layers (D-088, D-089)
     ├── rpc/                      JSON-lines server (stdin/stdout)
     ├── teabridge/                Bubble Tea adapter (the ONLY core package importing bubbletea)
@@ -112,7 +113,7 @@ A package may import only core packages in a strictly lower layer:
 |---|---|
 | 0 | `contract` |
 | 1 | `event`, `execenv`, `larptest`, `catalog` (pi's models, embedded), `auth` (credentials), `decide/policy`, `internal/...` helpers (`bashparse`, …) |
-| 2 | `tool`, `execenv/docker`, `bifrostx` (the only importer of Bifrost, D-061), `decide/classify`, `decide/decisionlog` |
+| 2 | `tool`, `toolsearch` (tool_search and its ranker, D-101), `execenv/docker`, `bifrostx` (the only importer of Bifrost, D-061), `decide/classify`, `decide/decisionlog` |
 | 3 | `tool/builtin`, `prompt`, `compaction`, `extension`, `session`, `permission`, `background`, the hook packages (`decide/permission`, …) |
 | 4 | `agent`, `settings`, `decide`, `subagent` (takes the headless runner as a `TaskRunner`, so it does not import it) |
 | 5 | `headless`, `teabridge`, `app` (the binary's composition root; no UI) |

@@ -41,7 +41,8 @@
     "github.com/TangerineGlacier/larp/core/subagent": 85,
     "github.com/TangerineGlacier/larp/core/teabridge": 90,
     "github.com/TangerineGlacier/larp/core/tool": 90,
-    "github.com/TangerineGlacier/larp/core/tool/builtin": 90
+    "github.com/TangerineGlacier/larp/core/tool/builtin": 90,
+    "github.com/TangerineGlacier/larp/core/toolsearch": 90
   },
   "unchecked": {
     "github.com/TangerineGlacier/larp/core/examples/tea": "Interactive Bubble Tea program: its event handling is teabridge (gated at 90%); what remains is the terminal main loop, which needs a TTY. Its test drives the model headlessly.",
