@@ -1583,3 +1583,23 @@ there are deferred tools the request does not declare (MCP tools, D-102; `tool_s
   many were not asked about.
 - **Order.** `mcp` now comes before the decision layer in `larp` and `larp-rpc`, so the tools MCP registers for the first
   request are candidates in it.
+
+### D-104 The errors hook classifies failed calls; code acts, and only tools safe to repeat are retried (CORE-119, 2026-11-25)
+
+**Decision.** `hooks.errors` (a builder in `decide`) runs in `AfterToolCall` on failed results (not on aborts). It asks one
+Choice, `class`: `transient`, `usage`, `environment` or `real`, shown the tool's name, its arguments and the error text
+(each cut to 2,000 characters). It acts only on an answer at least `thresholds.sure` confident (default 0.7); an unsure
+answer, a missing one or a backend that is down leaves the result alone, and every case is a decision record (action
+`retry`, `hint:transient`, `hint:usage`, `hint:environment` or `leave`). The actions are code:
+- **transient** → the call runs once more, but only for a tool that is safe to repeat: the built-in `ls`, `find` and
+  `grep`, and tools that implement `decide.RetrySafe` (MCP tools whose server sets `readOnlyHint` or `idempotentHint`). A
+  success replaces the failure with a note; a second failure is noted. Other tools are never repeated, because a
+  "timeout" may have done its work (an email sent, a deploy started): the model is told the failure looks temporary.
+  `read` is not repeated either: the hook cannot reach the agent's file tracker, so a retried read would leave a later
+  edit refused as "never read". The retry gets a tool context with the agent's working directory and environment.
+- **usage** → a note naming the tool's parameters, required ones first.
+- **environment** → a note that other arguments will not fix it and the model should tell the user what is missing.
+- **real** → nothing.
+
+In shadow mode (the default) it classifies and records only. The error text comes from the tool, so an injection could
+steer the class; the worst it can do is add a note or repeat a call that is safe to repeat.

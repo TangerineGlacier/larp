@@ -277,7 +277,8 @@ func (s *server) register(t *sdk.Tool) {
 	if s.cfg.Exposure == ExposureDeferred {
 		spec.Exposure = contract.ExposureDeferred
 	}
-	if err := reg.Add(&mcpTool{spec: spec, srv: s, tool: t.Name}); err != nil {
+	safe := t.Annotations != nil && (t.Annotations.ReadOnlyHint || t.Annotations.IdempotentHint)
+	if err := reg.Add(&mcpTool{spec: spec, srv: s, tool: t.Name, retrySafe: safe}); err != nil {
 		s.m.opts.Logger.Warn(fmt.Sprintf("MCP server %q: tool %q skipped: %v", s.cfg.Name, t.Name, err))
 	}
 }
@@ -358,7 +359,14 @@ type mcpTool struct {
 	spec contract.ToolSpec
 	srv  *server
 	tool string // the name the server knows
+	// retrySafe is the server's word that the tool only reads, or gives the same result when
+	// repeated (its readOnlyHint or idempotentHint).
+	retrySafe bool
 }
+
+// RetrySafe reports whether a call may be repeated after a temporary failure (decide's errors
+// hook retries such calls once).
+func (t *mcpTool) RetrySafe() bool { return t.retrySafe }
 
 // Spec implements contract.Tool.
 func (t *mcpTool) Spec() contract.ToolSpec { return t.spec }

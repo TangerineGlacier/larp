@@ -38,6 +38,10 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	if os.Getenv("LARP_TOOL_EVAL_MODEL") != "" {
+		// The live eval opens real providers, whose Bifrost workers live for the process.
+		os.Exit(m.Run())
+	}
 	larptest.VerifyNoLeaks(m)
 }
 
@@ -562,5 +566,35 @@ func TestServerProcessStopsWhenTheAgentCloses(t *testing.T) {
 	a.Close()
 	if cmd.ProcessState == nil {
 		t.Error("the server process is still running after Close")
+	}
+}
+
+// A tool the server marks read-only or idempotent may be retried after a temporary failure.
+func TestRetrySafeFollowsTheServersHints(t *testing.T) {
+	w := newWorld(t)
+	w.dial = func(ctx context.Context, _ mcp.Server) (sdk.Transport, error) {
+		s := sdk.NewServer(&sdk.Implementation{Name: "hints", Version: "1"}, nil)
+		handler := func(context.Context, *sdk.CallToolRequest, struct{}) (*sdk.CallToolResult, any, error) {
+			return &sdk.CallToolResult{}, nil, nil
+		}
+		sdk.AddTool(s, &sdk.Tool{Name: "read", Description: "Reads.", Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true}}, handler)
+		sdk.AddTool(s, &sdk.Tool{Name: "put", Description: "Puts.", Annotations: &sdk.ToolAnnotations{IdempotentHint: true}}, handler)
+		sdk.AddTool(s, &sdk.Tool{Name: "send", Description: "Sends."}, handler)
+		client, server := sdk.NewInMemoryTransports()
+		ss, err := s.Connect(ctx, server, nil)
+		if err != nil {
+			return nil, err
+		}
+		go func() { _ = ss.Wait() }()
+		return client, nil
+	}
+	w.global(`"h": {"command": "x"}`)
+	run(t, w.agent(larptest.NewMockProvider(larptest.Turn().Text("hi").Build()), true), "go")
+	for name, want := range map[string]bool{"mcp__h__read": true, "mcp__h__put": true, "mcp__h__send": false} {
+		tl, ok := w.reg.Get(name)
+		rs, isRS := tl.(interface{ RetrySafe() bool })
+		if !ok || !isRS || rs.RetrySafe() != want {
+			t.Errorf("%s: registered %v, RetrySafe %v", name, ok, isRS && rs.RetrySafe())
+		}
 	}
 }
