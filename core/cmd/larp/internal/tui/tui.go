@@ -184,16 +184,13 @@ func (m *tuiModel) quit() tea.Cmd {
 	return tea.Quit
 }
 
+// seedHistory renders a session's messages as the live run rendered them (TUI-020): the same
+// labels, reasoning, replies, call lines and results, each result under its call. Durations are
+// the recorded ones; a call that never got a result says so.
 func (m *tuiModel) seedHistory(msgs contract.Messages) {
 	args := map[string]json.RawMessage{} // tool call ID → arguments, for a new file's diff
+	slots := map[string]*block{}         // tool call ID → the line its result goes in
 	for _, msg := range msgs {
-		if am, ok := msg.(*contract.AssistantMessage); ok {
-			for _, b := range am.Content {
-				if tc, ok := b.(*contract.ToolCallBlock); ok {
-					args[tc.ID] = tc.Args
-				}
-			}
-		}
 		switch msg := msg.(type) {
 		case *contract.UserMessage:
 			if text := msg.Content.Text(); text != "" {
@@ -205,12 +202,29 @@ func (m *tuiModel) seedHistory(msgs contract.Messages) {
 			if text := msg.Content.Text(); text != "" {
 				m.appendAssistantMarkdown(text)
 			}
+			for _, b := range msg.Content {
+				tc, ok := b.(*contract.ToolCallBlock)
+				if !ok {
+					continue
+				}
+				args[tc.ID] = tc.Args
+				m.startAssistantBlock()
+				name, a := tc.Name, tc.Args
+				m.add(kindPlain, func(w int) string { return renderToolStart(name, a, w) })
+				slots[tc.ID] = m.add(kindPlain, renderNoResult)
+			}
 		case *contract.ToolResultMessage:
 			m.startAssistantBlock()
 			r := contract.ToolResult{Content: msg.Content, Details: msg.Details, IsError: msg.IsError}
-			m.addToolResult(newToolResult(msg.ToolName, args[msg.ToolCallID], r, msg.DurationMs), nil)
+			m.addToolResult(newToolResult(msg.ToolName, args[msg.ToolCallID], r, msg.DurationMs), slots[msg.ToolCallID])
+			delete(slots, msg.ToolCallID)
 		}
 	}
+}
+
+// renderNoResult is the result line of a call that was never answered (the run was aborted).
+func renderNoResult(width int) string {
+	return tuiFaintStyle.Render("  ⎿ ") + tuiStatusStyle.Render(truncate("no result (the run stopped first)", width-6))
 }
 
 // Init implements tea.Model: it starts the event wait and sends the first message.
