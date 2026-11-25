@@ -41,6 +41,7 @@ func init() {
 		{"compact", "[focus]", "compact the context now; the text says what to keep", (*tuiModel).cmdCompact, "Session"},
 		{"children", "", "list this session's subagents; open one's transcript", (*tuiModel).cmdChildren, "Agents"},
 		{"jobs", "", "list background jobs; show one's output or kill it", (*tuiModel).cmdJobs, "Agents"},
+		{"export", "[path|clipboard]", "save the conversation as Markdown (default: this directory)", (*tuiModel).cmdExport, "Transcript"},
 		{"copy", "[n]", "copy code block n (default: the last one)", (*tuiModel).cmdCopy, "Transcript"},
 		{"expand", "", "show every tool output, diff and thinking block whole (ctrl+o: the latest)", (*tuiModel).cmdExpand, "Transcript"},
 		{"collapse", "", "fold them back to one line each", (*tuiModel).cmdCollapse, "Transcript"},

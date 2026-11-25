@@ -42,7 +42,7 @@ Without `-p`, `larp` opens the interactive TUI. `/model` picks a model, and `/lo
 permission layer decides whether to ask ([`docs/permissions.md`](docs/permissions.md)); when it does, the TUI shows the call (the command, an
 edit's `-`/`+` lines) and you answer **y** (allow once), **a** (allow always: the rule shown, such as `bash(npm test)`)
 or **n** (deny, with an optional note to the model). ⇧tab or `/permissions ask|auto|off` changes the mode for the
-session, and `/permissions save` makes it the default. `/resume`, `/new`, `/fork` and `/name` manage sessions
+session, and `/permissions save` makes it the default. `/resume`, `/new`, `/fork`, `/name`, `/compact` and `/export` manage sessions
 (grants stay with the session they were given in), and `/thinking` (or ctrl+t) sets the thinking level. shift+enter
 adds a line, ↑/↓ recall earlier prompts, and `/` opens a completion menu. esc or ctrl+c stops a run; ctrl+c twice
 quits. `/help` lists the rest.

@@ -5,6 +5,11 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **`/export [path|clipboard]`** (TUI-030): saves the conversation as Markdown (`larp-<name>-<time>.md` in the working
+  directory, or a directory or file named; asks before overwriting), or copies it. Messages, thinking (folded),
+  tool calls and results, edit and write diffs, `!` commands, a compaction's summary and usage; images as a placeholder.
+  The renderer is `core/session/export`.
+
 - **`/compact [focus]`** (TUI-029): compacts the context now, with the text as instructions for what to keep; the
   transcript says how far it shrank (or that everything is recent), esc stops it, and it waits while the agent runs.
 

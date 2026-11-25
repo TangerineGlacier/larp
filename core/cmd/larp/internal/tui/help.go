@@ -132,6 +132,8 @@ func (m *tuiModel) argCompletions(name string) []completion {
 			add(string(mode), describe[mode])
 		}
 		add("save", "make the current mode the default")
+	case "export":
+		add("clipboard", "copy the Markdown instead of writing a file")
 	case "resume":
 		if list, err := m.rt.Sessions(m.ctx); err == nil {
 			for _, s := range list {

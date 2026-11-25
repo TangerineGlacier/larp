@@ -347,6 +347,14 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.showWarnings(msg)
 		return m, m.waitWarnings()
 
+	case exportCopiedMsg:
+		if msg.err != nil {
+			m.status = fmt.Sprintf("copied the conversation via terminal (system clipboard: %v)", msg.err)
+		} else {
+			m.status = fmt.Sprintf("copied the conversation as Markdown (%d lines)", msg.lines)
+		}
+		return m, nil
+
 	case clipboardCopiedMsg:
 		if msg.err != nil {
 			m.status = fmt.Sprintf("copied code #%d via terminal (system clipboard: %v)", msg.index, msg.err)
