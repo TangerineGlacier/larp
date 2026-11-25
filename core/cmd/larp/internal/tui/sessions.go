@@ -181,6 +181,7 @@ func (m *tuiModel) switched(prefill string) tea.Cmd {
 
 	m.blocks, m.codeBlocks = nil, nil
 	clear(m.activeTools)
+	clear(m.toolArgs)
 	m.stream.Reset()
 	m.last, m.state, m.phase = blockNone, stateReady, ""
 	m.steering, m.followUp = 0, 0

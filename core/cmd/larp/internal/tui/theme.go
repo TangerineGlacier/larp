@@ -35,6 +35,13 @@ var (
 	tuiOkStyle     = lipgloss.NewStyle().Foreground(colOK)
 	tuiKeyStyle    = lipgloss.NewStyle().Foreground(colMuted).Bold(true)
 
+	// Diffs (TUI-017): foreground colours only, so they read on any background (TUI-016).
+	tuiDiffAdd    = lipgloss.NewStyle().Foreground(colOK)
+	tuiDiffDel    = lipgloss.NewStyle().Foreground(colErr)
+	tuiDiffCtx    = lipgloss.NewStyle().Foreground(colMuted)
+	tuiDiffGutter = lipgloss.NewStyle().Foreground(colFaint)
+	tuiDiffMeta   = lipgloss.NewStyle().Foreground(colMuted).Italic(true)
+
 	tuiInputFrame = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colAccent).Padding(0, 1)
 	tuiPill       = lipgloss.NewStyle().Foreground(colPillTxt).Bold(true).Padding(0, 1)
 )
@@ -53,9 +60,23 @@ func renderUser(text string, width int) string {
 // assistantLabel heads each assistant reply.
 func assistantLabel() string { return tuiBrandStyle.Render("◆ larp") }
 
-// renderToolStart renders a tool call: its name and a compact form of its arguments.
+// renderToolStart renders a tool call: its name and a compact form of its arguments. edit and
+// write show only their path: what they change is the diff under their result (TUI-017).
 func renderToolStart(name string, args json.RawMessage, width int) string {
 	line := "  " + tuiToolStyle.Render("⏺ ") + tuiToolName.Render(name)
+	if name == "edit" || name == "write" {
+		var a struct {
+			Path  string            `json:"path"`
+			Edits []json.RawMessage `json:"edits"`
+		}
+		if json.Unmarshal(args, &a) == nil && a.Path != "" {
+			shown := a.Path
+			if len(a.Edits) > 1 {
+				shown += fmt.Sprintf(" (%d edits)", len(a.Edits))
+			}
+			return line + "  " + tuiStatusStyle.Render(truncate(shown, width-lipgloss.Width(line)-2))
+		}
+	}
 	if a := compactArgs(args, width-lipgloss.Width(line)-2); a != "" {
 		line += "  " + tuiStatusStyle.Render(a)
 	}

@@ -6,6 +6,7 @@ package tui
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"image/color"
 	"os"
@@ -87,7 +88,8 @@ type tuiModel struct {
 	codeBlocks  []codeBlock
 	copyFn      func(string) error
 	stream      strings.Builder
-	activeTools map[string]*block // a running tool call's progress line
+	activeTools map[string]*block          // a running tool call's progress line
+	toolArgs    map[string]json.RawMessage // a running tool call's arguments (a new file's diff)
 	pendingMsgs []string
 	md          *markdownRenderer
 	last        lastKind
@@ -113,6 +115,7 @@ func newTUIModel(ctx context.Context, rt *app.Runtime, initial []string) *tuiMod
 		editor:      newEditor(),
 		spin:        spinner.New(spinner.WithSpinner(spinner.MiniDot), spinner.WithStyle(lipgloss.NewStyle().Foreground(colTool))),
 		activeTools: make(map[string]*block),
+		toolArgs:    make(map[string]json.RawMessage),
 		copyFn:      clipboard.WriteAll,
 		md:          newMarkdownRenderer(76),
 		pendingMsgs: append([]string(nil), initial...),
@@ -178,7 +181,15 @@ func (m *tuiModel) quit() tea.Cmd {
 }
 
 func (m *tuiModel) seedHistory(msgs contract.Messages) {
+	args := map[string]json.RawMessage{} // tool call ID → arguments, for a new file's diff
 	for _, msg := range msgs {
+		if am, ok := msg.(*contract.AssistantMessage); ok {
+			for _, b := range am.Content {
+				if tc, ok := b.(*contract.ToolCallBlock); ok {
+					args[tc.ID] = tc.Args
+				}
+			}
+		}
 		switch msg := msg.(type) {
 		case *contract.UserMessage:
 			if text := msg.Content.Text(); text != "" {
@@ -192,7 +203,8 @@ func (m *tuiModel) seedHistory(msgs contract.Messages) {
 		case *contract.ToolResultMessage:
 			m.startAssistantBlock()
 			isErr, summary := msg.IsError, msg.ToolName+": "+firstLine(msg.Content.Text())
-			m.add(kindPlain, func(w int) string { return renderToolEnd(isErr, summary, 0, w) })
+			diff := diffFor(msg.ToolName, args[msg.ToolCallID], msg.Details)
+			m.add(kindPlain, func(w int) string { return renderToolResult(isErr, summary, 0, diff, w) })
 		}
 	}
 }
@@ -438,6 +450,7 @@ func (m *tuiModel) apply(e contract.Event) {
 		name, args := e.ToolName, e.Args
 		m.add(kindPlain, func(w int) string { return renderToolStart(name, args, w) })
 		m.activeTools[e.ToolCallID] = m.add(kindPlain, func(w int) string { return renderToolProgress("", w) })
+		m.toolArgs[e.ToolCallID] = args
 	case *contract.ToolExecutionUpdate:
 		if b, ok := m.activeTools[e.ToolCallID]; ok {
 			out := e.Update.Chunk
@@ -450,7 +463,9 @@ func (m *tuiModel) apply(e contract.Event) {
 		}
 	case *contract.ToolExecutionEnd:
 		isErr, summary, ms := e.Result.IsError, firstLine(e.Result.Content.Text()), e.DurationMs
-		end := func(w int) string { return renderToolEnd(isErr, summary, ms, w) }
+		diff := diffFor(e.ToolName, m.toolArgs[e.ToolCallID], e.Result.Details)
+		delete(m.toolArgs, e.ToolCallID)
+		end := func(w int) string { return renderToolResult(isErr, summary, ms, diff, w) }
 		if b, ok := m.activeTools[e.ToolCallID]; ok {
 			b.set(end)
 			delete(m.activeTools, e.ToolCallID)
@@ -491,6 +506,7 @@ func (m *tuiModel) apply(e contract.Event) {
 		m.phase = ""
 		m.steering, m.followUp = 0, 0
 		clear(m.activeTools)
+		clear(m.toolArgs)
 		switch e.Reason {
 		case contract.EndAborted:
 			m.state = stateAborted
