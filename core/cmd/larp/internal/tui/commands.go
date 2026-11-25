@@ -45,6 +45,7 @@ func init() {
 		{"copy", "[n]", "copy code block n (default: the last one)", (*tuiModel).cmdCopy, "Transcript"},
 		{"expand", "", "show every tool output, diff and thinking block whole (ctrl+o: the latest)", (*tuiModel).cmdExpand, "Transcript"},
 		{"collapse", "", "fold them back to one line each", (*tuiModel).cmdCollapse, "Transcript"},
+		{"editor", "", "write the prompt in $VISUAL / $EDITOR (ctrl+g)", (*tuiModel).cmdEditor, "Other"},
 		{"settings", "", "change settings: model, permissions, context, display", (*tuiModel).cmdSettings, "Other"},
 		{"quit", "", "leave larp (also /exit, :q, ctrl+c twice)", func(m *tuiModel, _ string) tea.Cmd { return m.quit() }, "Other"},
 		{"exit", "", "", func(m *tuiModel, _ string) tea.Cmd { return m.quit() }, ""},

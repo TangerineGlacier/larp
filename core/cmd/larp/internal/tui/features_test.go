@@ -413,7 +413,7 @@ func TestTUICommands(t *testing.T) {
 	rt := newRuntime(t, p, "")
 	m := newTUIModel(context.Background(), rt, nil)
 	defer m.close()
-	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 60}) // all of /help on screen
 
 	submit(m, "/help")
 	view := plain(m.View().Content)

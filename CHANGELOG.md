@@ -5,6 +5,10 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **Write the prompt in `$EDITOR`** (TUI-032): ctrl+g or `/editor` opens the prompt in `$VISUAL`, else `$EDITOR`
+  (split as a shell would, so `code --wait` works), else vi / notepad; its text comes back into the prompt when the
+  editor exits. A failing editor leaves the prompt as it was.
+
 - **`/export [path|clipboard]`** (TUI-030): saves the conversation as Markdown (`larp-<name>-<time>.md` in the working
   directory, or a directory or file named; asks before overwriting), or copies it. Messages, thinking (folded),
   tool calls and results, edit and write diffs, `!` commands, a compaction's summary and usage; images as a placeholder.

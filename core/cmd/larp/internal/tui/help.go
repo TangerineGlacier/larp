@@ -27,6 +27,7 @@ var keyBindings = []keyBinding{
 	{"↑ ↓", "history (in a menu: choose)", "Editing"},
 	{"tab", "complete a command or its argument", "Editing"},
 	{"esc", "close a menu; abort the run", "Editing"},
+	{"^g", "write the prompt in $EDITOR", "Editing"},
 	{"⇧tab", "cycle the permission mode", "Agent"},
 	{"^t", "cycle the thinking level", "Agent"},
 	{"^o", "expand or collapse the latest output", "View"},

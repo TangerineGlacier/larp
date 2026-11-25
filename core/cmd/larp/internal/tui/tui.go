@@ -347,6 +347,11 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.showWarnings(msg)
 		return m, m.waitWarnings()
 
+	case externalEditorDoneMsg:
+		m.externalEditorDone(msg)
+		m.layout()
+		return m, nil
+
 	case exportCopiedMsg:
 		if msg.err != nil {
 			m.status = fmt.Sprintf("copied the conversation via terminal (system clipboard: %v)", msg.err)
@@ -475,6 +480,8 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "ctrl+o":
 			m.toggleLatest()
 			return m, nil
+		case "ctrl+g":
+			return m, m.openExternalEditor()
 		case "pgup", "pgdown":
 			var cmd tea.Cmd
 			m.view, cmd = m.view.Update(msg)

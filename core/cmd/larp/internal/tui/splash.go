@@ -78,7 +78,7 @@ func (m *tuiModel) splash(width, height int) string {
 	}
 	parts = append(parts, tuiStatusStyle.Render(truncate("a coding agent for your terminal", width)), "")
 	// As many key hints as fit, in order of use.
-	hints := [][2]string{{"/help", "commands"}, {"/model", "models"}, {"⇧tab", "permissions"}, {"/resume", "sessions"}}
+	hints := [][2]string{{"/help", "commands"}, {"/model", "models"}, {"⇧tab", "permissions"}, {"/resume", "sessions"}, {"^g", "editor"}}
 	for n := len(hints); n > 0; n-- {
 		var flat []string
 		for _, h := range hints[:n] {
