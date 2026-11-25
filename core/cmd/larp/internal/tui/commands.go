@@ -38,6 +38,7 @@ func init() {
 		{"new", "", "start a new session", (*tuiModel).cmdNew, "Session"},
 		{"fork", "", "branch a new session from an earlier message", (*tuiModel).cmdFork, "Session"},
 		{"name", "<text>", "name this session", (*tuiModel).cmdName, "Session"},
+		{"larp", "[notes]", "write or improve the project's AGENTS.md (larp's /init)", (*tuiModel).cmdLarp, "Session"},
 		{"compact", "[focus]", "compact the context now; the text says what to keep", (*tuiModel).cmdCompact, "Session"},
 		{"children", "", "list this session's subagents; open one's transcript", (*tuiModel).cmdChildren, "Agents"},
 		{"jobs", "", "list background jobs; show one's output or kill it", (*tuiModel).cmdJobs, "Agents"},

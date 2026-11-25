@@ -5,6 +5,10 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **`/larp [notes]`** (TUI-031, larp's `/init`): asks the model to explore the repository read-only and write a short,
+  specific `AGENTS.md` in the working directory (or improve the `AGENTS.md` / `CLAUDE.md` there), with your notes; the
+  write is asked about as usual, and the file is in the system prompt from the next message on.
+
 - **Write the prompt in `$EDITOR`** (TUI-032): ctrl+g or `/editor` opens the prompt in `$VISUAL`, else `$EDITOR`
   (split as a shell would, so `code --wait` works), else vi / notepad; its text comes back into the prompt when the
   editor exits. A failing editor leaves the prompt as it was.
