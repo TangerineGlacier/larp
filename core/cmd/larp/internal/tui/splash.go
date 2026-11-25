@@ -29,10 +29,17 @@ var logoStops []string
 const splashNoteWidth = 72
 
 // showSplash reports whether the start screen shows: nothing has been said in this session yet,
-// and no picker covers the transcript.
+// no picker covers the transcript, and larp's notes are short.
 func (m *tuiModel) showSplash() bool {
-	return !m.chatted && m.stream.Len() == 0 && !m.running && m.picker == nil
+	if m.chatted || m.stream.Len() > 0 || m.running || m.picker != nil {
+		return false
+	}
+	// Long notes (/help) need the whole transcript area.
+	return len(m.transcriptLines(min(m.width, splashNoteWidth))) <= splashMaxNoteLines
 }
+
+// splashMaxNoteLines is how many lines of notes fit under the logo; more replace the start screen.
+const splashMaxNoteLines = 8
 
 // renderLogo draws the logo with each column coloured along the gradient.
 func renderLogo() string {

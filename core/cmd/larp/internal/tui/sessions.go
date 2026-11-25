@@ -15,7 +15,7 @@ import (
 // busy reports a session command refused because the agent is working.
 func (m *tuiModel) busy(err error) bool {
 	if errors.Is(err, agent.ErrBusy) || (err == nil && m.running) {
-		m.status = "sessions can change once the agent is idle (esc aborts)"
+		m.fail("sessions can change once the agent is idle (esc aborts)")
 		return true
 	}
 	return false
@@ -70,7 +70,7 @@ func (m *tuiModel) cmdResume(args string) tea.Cmd {
 		items = append(items, pickItem{value: s.ID, label: truncate(label, 60), detail: detail + " · " + shortID(s.ID), ready: true, current: s.ID == cur})
 	}
 	if len(items) == 0 {
-		m.status = "no earlier sessions in this directory yet"
+		m.fail("no earlier sessions in this directory yet")
 		return nil
 	}
 	m.picker = newPicker(pickSession, "Resume a session", items, m.width, m.view.Height())
@@ -93,7 +93,7 @@ func (m *tuiModel) resume(id string) tea.Cmd {
 		}
 		switch len(matches) {
 		case 0:
-			m.status = "no session " + id + " in this directory (/resume lists them)"
+			m.fail("no session " + id + " in this directory (/resume lists them)")
 			return nil
 		case 1:
 			id = matches[0]
@@ -123,7 +123,7 @@ func (m *tuiModel) cmdFork(string) tea.Cmd {
 	}
 	points := m.rt.ForkPoints()
 	if len(points) == 0 {
-		m.status = "nothing to fork from yet"
+		m.fail("nothing to fork from yet")
 		return nil
 	}
 	var items []pickItem
@@ -156,7 +156,7 @@ func (m *tuiModel) cmdName(args string) tea.Cmd {
 		if name := m.rt.SessionName(); name != "" {
 			m.status = "session name: " + name
 		} else {
-			m.status = "usage: /name <text>"
+			m.fail("usage: /name <text>")
 		}
 		return nil
 	}

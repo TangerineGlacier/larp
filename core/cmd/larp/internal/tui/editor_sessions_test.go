@@ -117,13 +117,18 @@ func TestEditorCompletion(t *testing.T) {
 	m.editor.setValue("")
 	typeText(m, "/hel")
 	m.Update(press("enter"))
-	if !strings.Contains(plain(m.View().Content), "Commands:") || m.editor.value() != "" {
+	if !strings.Contains(plain(m.View().Content), "Commands") || m.editor.value() != "" {
 		t.Errorf("enter on /help did not run it: editor %q", m.editor.value())
 	}
-	// Text after a space, or a path, opens no menu.
-	typeText(m, "/model x")
+	// After a space the menu offers the command's arguments (TUI-024); a path opens none.
+	typeText(m, "/thinking h")
+	if len(m.editor.menu) == 0 || m.editor.menu[0].text != "thinking high" {
+		t.Errorf("argument completion: %+v", m.editor.menu)
+	}
+	m.editor.setValue("")
+	typeText(m, "/name some words")
 	if len(m.editor.menu) != 0 {
-		t.Error("menu open after a space")
+		t.Error("menu open for a free-text argument")
 	}
 	m.editor.setValue("")
 	typeText(m, "/usr/")

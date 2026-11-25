@@ -29,6 +29,13 @@ func TestSplashUntilTheFirstMessage(t *testing.T) {
 			}
 		}
 	}
+	// Long notes (/help) take the whole transcript area.
+	submit(m, "/help")
+	if m.showSplash() || !strings.Contains(plain(m.View().Content), "Commands") {
+		t.Error("/help stayed squeezed under the logo")
+	}
+	m.blocks = nil
+	m.refresh()
 	// A picker covers it.
 	m.openModelPicker("")
 	if m.showSplash() {

@@ -189,6 +189,21 @@ func renderInfo(text string, width int) string {
 	return strings.Join(lines, "\n")
 }
 
+// renderNote renders why a command did not run: a warning mark, wrapped to width.
+func renderNote(text string, width int) string {
+	head := tuiToolStyle.Render("⚠ ")
+	wrap := lipgloss.NewStyle().Width(max(width-2, 10))
+	lines := strings.Split(wrap.Render(text), "\n")
+	for i, l := range lines {
+		lead := "  "
+		if i == 0 {
+			lead = head
+		}
+		lines[i] = lead + tuiStatusStyle.Render(strings.TrimRight(l, " "))
+	}
+	return strings.Join(lines, "\n")
+}
+
 // renderError renders an error, wrapped to width.
 func renderError(label, msg string, width int) string {
 	head := "✗ " + label + " "

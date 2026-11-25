@@ -36,7 +36,9 @@ type completion struct {
 	text   string // what is inserted, without the leading "/"
 	args   string // the command's arguments, for the menu
 	help   string
-	direct bool // runs as soon as it is chosen (it takes no arguments)
+	direct bool   // runs as soon as it is chosen (it takes no arguments)
+	arg    bool   // a command's argument ("model anthropic/…"), matched anywhere in the argument
+	group  string // the command's section, shown in the menu
 }
 
 func newEditor() *editor {
@@ -123,15 +125,35 @@ func (e *editor) onLastLine() bool {
 func (e *editor) complete(cands []completion) {
 	v := e.value()
 	e.menu = nil
-	if !strings.HasPrefix(v, "/") || strings.ContainsAny(v, " \n") {
+	if !strings.HasPrefix(v, "/") || strings.Contains(v, "\n") {
 		return
 	}
 	typed := strings.ToLower(v[1:])
+	name, partial, hasArg := strings.Cut(typed, " ")
+	if hasArg && strings.Contains(partial, " ") {
+		return // past the first argument
+	}
+	var starts, contains []completion
 	for _, c := range cands {
-		if strings.HasPrefix(c.text, typed) && c.text != typed {
-			e.menu = append(e.menu, c)
+		switch {
+		case !hasArg && !c.arg:
+			if strings.HasPrefix(c.text, typed) && c.text != typed {
+				starts = append(starts, c)
+			}
+		case hasArg && c.arg:
+			cname, value, _ := strings.Cut(c.text, " ")
+			lv := strings.ToLower(value)
+			switch {
+			case cname != name || lv == partial:
+			case strings.HasPrefix(lv, partial):
+				starts = append(starts, c)
+			case strings.Contains(lv, partial):
+				contains = append(contains, c)
+			}
 		}
 	}
+	starts = append(starts, contains...) // what begins with the typed text first
+	e.menu = starts
 	e.menuSel = min(e.menuSel, max(len(e.menu)-1, 0))
 }
 
@@ -178,8 +200,12 @@ func (e *editor) menuView(width int) string {
 			cursor, style = tuiBrandStyle.Render("❯ "), lipgloss.NewStyle().Bold(true)
 		}
 		line := " " + cursor + style.Render(name)
-		if room := width - lipgloss.Width(line) - 3; c.help != "" && room > 8 {
-			line += "  " + tuiFaintStyle.Render(truncate(c.help, room))
+		help := c.help
+		if c.group != "" {
+			help = c.group + " · " + help
+		}
+		if room := width - lipgloss.Width(line) - 3; help != "" && room > 8 {
+			line += "  " + tuiFaintStyle.Render(truncate(help, room))
 		}
 		rows = append(rows, line)
 	}
@@ -191,12 +217,15 @@ func (e *editor) menuView(width int) string {
 
 // completions are the slash commands and skills the menu offers.
 func (m *tuiModel) completions() []completion {
+	if name, _, ok := strings.Cut(strings.TrimPrefix(m.editor.value(), "/"), " "); ok && strings.HasPrefix(m.editor.value(), "/") {
+		return m.argCompletions(name) // after "/name ": its arguments
+	}
 	var out []completion
 	for _, c := range commands {
-		if c.help == "" {
+		if c.group == "" {
 			continue // aliases such as /exit
 		}
-		out = append(out, completion{text: c.name, args: c.args, help: c.help, direct: c.args == "" || strings.HasPrefix(c.args, "[")})
+		out = append(out, completion{text: c.name, args: c.args, help: c.help, group: c.group, direct: c.args == "" || strings.HasPrefix(c.args, "[")})
 	}
 	for _, s := range m.rt.Skills() {
 		out = append(out, completion{text: "skill:" + s.Name, args: "[args]", help: s.Description})

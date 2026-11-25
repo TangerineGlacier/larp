@@ -444,16 +444,15 @@ func (m *tuiModel) handleSubmit() tea.Cmd {
 	if text == "" && len(m.editor.images) == 0 {
 		return nil
 	}
-	if text != "" {
-		if cmd, ok := m.runCommand(text); ok {
-			m.editor.setValue("")
-			m.editor.menu = nil
-			m.editor.remember(text)
-			if !keepsScroll(text) {
-				m.view.GotoBottom()
-			}
-			return cmd // attached images wait for the next message
+	if text != "" && isCommand(text) {
+		m.editor.setValue("")
+		m.editor.menu = nil
+		m.editor.remember(text)
+		if !keepsScroll(text) {
+			m.view.GotoBottom() // before the command: it may scroll (/help shows its start)
 		}
+		cmd, _ := m.runCommand(text)
+		return cmd // attached images wait for the next message
 	}
 	if len(m.editor.images) > 0 {
 		if p := m.agent.Provider(); p != nil && !p.Info().SupportsImages {
@@ -682,6 +681,13 @@ func (m *tuiModel) appendError(label, msg string) {
 	m.last = blockOther
 }
 
+// appendNote adds a line saying why a command did not run (TUI-024).
+func (m *tuiModel) appendNote(text string) {
+	m.gap()
+	m.add(kindPlain, func(w int) string { return renderNote(text, w) })
+	m.last = blockOther
+}
+
 // appendInfo adds a note from larp itself (command results, hints).
 func (m *tuiModel) appendInfo(text string) {
 	m.gap()
@@ -714,14 +720,14 @@ func (m *tuiModel) copyCodeBlock(index int) tea.Cmd {
 		}
 	}
 	if len(all) == 0 {
-		m.status = "no code blocks to copy"
+		m.fail("no code blocks to copy")
 		return nil
 	}
 	if index == 0 {
 		index = len(all)
 	}
 	if index < 1 || index > len(all) {
-		m.status = fmt.Sprintf("code block #%d not found (1..%d)", index, len(all))
+		m.fail(fmt.Sprintf("code block #%d not found (1..%d)", index, len(all)))
 		return nil
 	}
 	code := all[index-1].code

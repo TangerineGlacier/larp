@@ -127,3 +127,19 @@ func (m *tuiModel) markdown(src string, base int) func(int) string {
 		return out
 	}
 }
+
+// showFromStart scrolls so that b's first line is at the top, when b is taller than the view
+// (/help): its beginning matters more than its end.
+func (m *tuiModel) showFromStart(b *block) {
+	m.refresh()
+	line := 0
+	for _, x := range m.blocks {
+		if x == b {
+			break
+		}
+		line += len(x.viewLines(m.width))
+	}
+	if len(b.viewLines(m.width)) > m.view.Height() {
+		m.view.SetYOffset(line)
+	}
+}

@@ -61,7 +61,7 @@ func (m *tuiModel) cmdThinking(args string) tea.Cmd {
 	}
 	level := contract.ThinkingLevel(strings.ToLower(args))
 	if !contract.ValidThinkingLevel(level) {
-		m.status = "thinking levels: off, minimal, low, medium, high, xhigh, max"
+		m.fail("thinking levels: off, minimal, low, medium, high, xhigh, max")
 		return nil
 	}
 	m.setThinking(level)
@@ -72,7 +72,7 @@ func (m *tuiModel) setThinking(level contract.ThinkingLevel) {
 	got, err := m.agent.SetThinking(level)
 	switch {
 	case errors.Is(err, agent.ErrBusy):
-		m.status = "the thinking level can change once the agent is idle"
+		m.fail("the thinking level can change once the agent is idle")
 	case err != nil:
 		m.status = err.Error()
 	case got != level:
