@@ -1634,3 +1634,17 @@ the host that means at most one refresh per idle stretch. Each refresh writes a 
 provider, model and usage (cost from the provider, else the catalog price); the cache miss detector's `Warm` method is not
 fed yet. `larp-rpc` does not warm: the RPC protocol has no "user is typing" signal (a later ticket can add one). Tested
 with a fake clock.
+
+### D-107 Shell paths that start with "/" stay POSIX paths on Windows (CORE-123, 2026-11-25)
+
+**Bug.** `bashparse` and the permission layer cleaned every absolute path with `filepath.Clean`. On Windows that turns
+`/` into `\` and `/dev/sda` into `\dev\sda`, a drive-relative path. So the root check (`p == filepath.Dir(p)`) and the
+block-device rule (`^/dev/(sd|…)`) stopped matching: `rm -rf /`, `chmod -R 777 /` and `dd of=/dev/sda` were asked about,
+or allowed in `off` mode, instead of refused in every mode. Rules and prompts also showed `dir(\etc)` for `/etc`. The
+tests caught it, but they only fail on Windows.
+
+**Decision.** `bashparse.CleanPath` and `DirPath`: a path with one leading `/` is cleaned with `path` (forward slashes
+kept); anything else, including a UNC path (`//server/share`), with `filepath`. The parser, the permission layer's path
+resolution, its directory rules and additional directories, and the root and scope checks use them. On Unix both agree,
+so nothing changes there. A bash path in MSYS form (`/c/Users/…`) is not mapped to `C:\Users\…`, so it counts as outside
+the working directory and is asked about: the safe side.

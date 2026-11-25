@@ -162,7 +162,7 @@ func New(opts Options) (*Layer, error) {
 		if d == "~" || strings.HasPrefix(d, "~/") {
 			d = filepath.Join(l.home, d[1:])
 		}
-		l.dirs = append(l.dirs, filepath.Clean(d))
+		l.dirs = append(l.dirs, bashparse.CleanPath(d))
 	}
 	for _, p := range opts.Secrets {
 		if p == "" {
@@ -506,7 +506,7 @@ func (l *Layer) resolve(cwd, p string) (abs string, inside bool) {
 	case p == "~" || strings.HasPrefix(p, "~/"):
 		abs = filepath.Join(l.home, p[1:])
 	case filepath.IsAbs(p) || strings.HasPrefix(p, "/"):
-		abs = filepath.Clean(p)
+		abs = bashparse.CleanPath(p)
 	default:
 		abs = filepath.Join(cwd, p)
 	}

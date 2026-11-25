@@ -154,9 +154,9 @@ func (l *Layer) grantDirs(c Call, scope []string, grants []Rule) []Rule {
 	for _, abs := range c.Outside {
 		d := abs
 		if fi, err := os.Stat(abs); err != nil || !fi.IsDir() {
-			d = filepath.Dir(abs)
+			d = bashparse.DirPath(abs)
 		}
-		if d == filepath.Dir(d) || ancestorOrSelf(d, l.home) || ancestorOrSelf(d, filepath.Clean(c.CWD)) {
+		if d == bashparse.DirPath(d) || ancestorOrSelf(d, l.home) || ancestorOrSelf(d, filepath.Clean(c.CWD)) {
 			return nil
 		}
 		if !slices.Contains(dirs, d) {

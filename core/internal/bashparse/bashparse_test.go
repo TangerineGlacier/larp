@@ -733,3 +733,35 @@ func TestNestingInsideAShellString(t *testing.T) {
 		t.Errorf("%v", got)
 	}
 }
+
+// Shell paths that start with "/" keep their forward slashes on every platform, so rules such as
+// "/dev/sd*" and the filesystem-root check match on Windows too (CORE-123: on Windows "/" became
+// `\`, and "rm -rf /" and writes to /dev/sda were asked about instead of refused).
+func TestCleanPathKeepsPOSIXPaths(t *testing.T) {
+	for in, want := range map[string]string{
+		"/":               "/",
+		"/etc/../dev/sda": "/dev/sda",
+		"/tmp//x/./y":     "/tmp/x/y",
+	} {
+		if got := bashparse.CleanPath(in); got != want {
+			t.Errorf("CleanPath(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for in, want := range map[string]string{"/": "/", "/etc/passwd": "/etc", "/etc": "/"} {
+		if got := bashparse.DirPath(in); got != want {
+			t.Errorf("DirPath(%q) = %q, want %q", in, got, want)
+		}
+	}
+	// Anything else is filepath's: a native path, and a UNC path on Windows.
+	native := filepath.Join("a", "..", "b")
+	if got := bashparse.CleanPath(native); got != filepath.Clean(native) {
+		t.Errorf("CleanPath(%q) = %q", native, got)
+	}
+	if got := bashparse.CleanPath("//server/share/x"); got != filepath.Clean("//server/share/x") {
+		t.Errorf("UNC: %q", got)
+	}
+	a := bashparse.Analyze("dd if=/dev/zero of=/dev/sda", bashparse.WithCWD(t.TempDir()))
+	if p := a.Commands[0].Paths; len(p) == 0 || p[len(p)-1].Abs != "/dev/sda" {
+		t.Errorf("paths %+v", p)
+	}
+}

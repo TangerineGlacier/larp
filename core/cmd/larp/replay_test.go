@@ -229,7 +229,9 @@ func TestReplayWritesShadowDecisionsForARecordedSession(t *testing.T) {
 	}
 
 	// The records plot with the script (the text chart needs only Python).
-	if py, err := exec.LookPath("python3"); err == nil {
+	// On Windows "python3" may be the Microsoft Store's stand-in, which only offers to install
+	// Python, so the interpreter must answer --version first.
+	if py, err := exec.LookPath("python3"); err == nil && exec.Command(py, "--version").Run() == nil {
 		script := filepath.Join("..", "..", "..", "scripts", "plot-decisions.py")
 		out, err := exec.Command(py, "-I", script, "--ascii", outFile).CombinedOutput()
 		if err != nil {

@@ -84,10 +84,10 @@ func (s pathScope) catastrophic(p bashparse.PathRef) (why string, bad bool) {
 	abs := p.Abs
 	whole := false
 	if filepath.Base(abs) == "*" { // all the contents of the directory
-		abs, whole = filepath.Dir(abs), true
+		abs, whole = bashparse.DirPath(abs), true
 	}
 	switch {
-	case abs == filepath.Dir(abs):
+	case abs == bashparse.DirPath(abs):
 		return "the filesystem root", true
 	case ancestorOrSelf(abs, s.home) && s.home != "":
 		if abs == s.home {
