@@ -87,24 +87,27 @@ type tuiModel struct {
 	usage              contract.Usage        // the session's usage so far
 	ctxUsage           contract.ContextUsage // the context the next request would carry
 
-	blocks      []*block // the transcript, re-rendered for each width (transcript.go)
-	codeBlocks  []codeBlock
-	copyFn      func(string) error
-	stream      strings.Builder
-	think       thinking                     // the streaming message's reasoning (TUI-018)
-	streamOut   streamRender                 // the streaming text's last rendering (TUI-015)
-	streamTick  bool                         // a tick is on its way to render the streaming text again
-	resizeGen   int                          // the latest resize of a long session, waiting to settle
-	activeTools map[string]*block            // a running tool call's progress line
-	toolArgs    map[string]json.RawMessage   // a running tool call's arguments (a new file's diff)
-	toolOut     map[string]*strings.Builder  // a running tool call's latest output (TUI-019)
-	children    map[string][]subagent.Status // a running subagent call's children (TUI-023)
-	viewing     *viewer                      // a read-only transcript shown instead (/children, /jobs)
-	confirm     *confirm                     // a yes/no question in place of the editor
-	pendingMsgs []string
-	md          *markdownRenderer
-	last        lastKind
-	chatted     bool // something was said in this session: the start screen gives way
+	blocks       []*block // the transcript, re-rendered for each width (transcript.go)
+	codeBlocks   []codeBlock
+	copyFn       func(string) error
+	stream       strings.Builder
+	think        thinking                     // the streaming message's reasoning (TUI-018)
+	streamOut    streamRender                 // the streaming text's last rendering (TUI-015)
+	streamTick   bool                         // a tick is on its way to render the streaming text again
+	resizeGen    int                          // the latest resize of a long session, waiting to settle
+	activeTools  map[string]*block            // a running tool call's progress line
+	toolArgs     map[string]json.RawMessage   // a running tool call's arguments (a new file's diff)
+	toolOut      map[string]*strings.Builder  // a running tool call's latest output (TUI-019)
+	children     map[string][]subagent.Status // a running subagent call's children (TUI-023)
+	viewing      *viewer                      // a read-only transcript shown instead (/children, /jobs)
+	confirm      *confirm                     // a yes/no question in place of the editor
+	settings     *settingsView                // /settings, when open (TUI-021)
+	hideThinking bool                         // settings: tui.showThinking off
+	expandOutput bool                         // settings: tui.expandOutput on
+	pendingMsgs  []string
+	md           *markdownRenderer
+	last         lastKind
+	chatted      bool // something was said in this session: the start screen gives way
 
 	width    int
 	height   int
@@ -137,6 +140,7 @@ func newTUIModel(ctx context.Context, rt *app.Runtime, initial []string) *tuiMod
 		height:      24,
 		status:      "ready",
 	}
+	m.useDisplaySettings()
 	m.seedHistory(a.Messages())
 	if n := rt.Notice(); n != "" {
 		m.appendInfo(n)
@@ -389,6 +393,9 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.picker != nil {
 			return m, m.pickerKey(msg)
+		}
+		if m.settings != nil {
+			return m, m.settingsKey(msg)
 		}
 		if m.viewing != nil {
 			return m, m.viewerKey(msg)
@@ -789,7 +796,7 @@ func (m *tuiModel) refresh() {
 // follows), then its text.
 func (m *tuiModel) liveTail() []string {
 	var out []string
-	if t := m.think.text.String(); t != "" {
+	if t := m.think.text.String(); t != "" && !m.hideThinking {
 		if m.stream.Len() == 0 {
 			out = append(out, renderThinkingLive(t, m.width))
 		} else {
@@ -817,7 +824,7 @@ func (m *tuiModel) bottom() string {
 		return m.confirmBar()
 	case m.viewing != nil:
 		return m.viewerBar()
-	case m.picker != nil:
+	case m.picker != nil || m.settings != nil:
 		return "" // the picker has its own filter; an idle input under it only confuses
 	}
 	frame := tuiInputFrame.Width(max(m.width, 12))
@@ -872,6 +879,8 @@ func (m *tuiModel) View() tea.View {
 		hints = keyHints("enter", "save", "esc", "cancel")
 	case m.confirm != nil:
 		hints = keyHints("y", "yes", "any key", "no")
+	case m.settings != nil && m.picker == nil:
+		hints = keyHints("esc", "close")
 	case m.viewing != nil && m.picker == nil:
 		hints = keyHints("esc", "return", "↑↓", "scroll", "^o", "expand")
 	case m.picker != nil && m.picker.kind == pickModel:
@@ -899,6 +908,9 @@ func (m *tuiModel) View() tea.View {
 	switch {
 	case m.picker != nil:
 		body = m.picker.view()
+	case m.settings != nil:
+		m.settings.height = m.view.Height()
+		body = m.settingsBody()
 	case m.showSplash():
 		body = m.splash(m.width, m.view.Height())
 	}

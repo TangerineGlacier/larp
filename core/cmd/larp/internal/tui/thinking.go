@@ -115,6 +115,9 @@ func (m *tuiModel) appendThinking(b *contract.ThinkingBlock, took time.Duration)
 // appendReasoning adds an assistant message's thinking blocks; the first gets the time the
 // model took, when it is known.
 func (m *tuiModel) appendReasoning(content contract.Blocks, took time.Duration) {
+	if m.hideThinking {
+		return
+	}
 	for _, b := range content {
 		if tb, ok := b.(*contract.ThinkingBlock); ok {
 			m.appendThinking(tb, took)

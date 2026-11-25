@@ -80,7 +80,7 @@ defaults (`actions.auto.<tier>`, `thresholds.intent_mismatch`, `floors`), and th
 mode would have done while `ask` acts. The classifier sees the call, the command's analysis and your last few messages,
 never tool output or the model's own text (D-082).
 
-The TUI follows the terminal's background (a Catppuccin Latte palette on light ones); `LARP_THEME=light` or `dark`
+`/settings` in the TUI changes the common settings and saves them to `$LARP_HOME/settings.json`. The TUI follows the terminal's background (a Catppuccin Latte palette on light ones); `LARP_THEME=light` or `dark`
 chooses one. While the TUI runs, logs go to `$LARP_HOME/logs/larp.log` (`-v` for debug output) and warnings also show in the status
 bar; print mode logs to stderr.
 

@@ -61,10 +61,14 @@ func init() {
 	setTheme(dark)
 }
 
-// forcedTheme reads LARP_THEME: dark reports whether it asks for the dark theme, and forced
-// whether it asks for either.
+// forcedTheme reads LARP_THEME, else settings.json's tui.theme: dark reports whether it asks for
+// the dark theme, and forced whether it asks for either (rather than auto).
 func forcedTheme() (dark, forced bool) {
-	switch strings.ToLower(os.Getenv("LARP_THEME")) {
+	choice := strings.ToLower(os.Getenv("LARP_THEME"))
+	if choice == "" {
+		choice = themeSetting // settings.json's tui.theme (TUI-021)
+	}
+	switch choice {
 	case "light":
 		return false, true
 	case "dark":
@@ -99,7 +103,16 @@ func setTheme(dark bool) {
 // applyBackground switches the theme for the terminal's background, unless LARP_THEME chose one,
 // and re-renders everything that was drawn in the old one. It reports whether anything changed.
 func (m *tuiModel) applyBackground(dark bool) bool {
-	if _, forced := forcedTheme(); forced || dark == theme.dark {
+	if _, forced := forcedTheme(); forced {
+		return false
+	}
+	return m.applyBackgroundForced(dark)
+}
+
+// applyBackgroundForced switches to the dark or light theme whatever was chosen before, and
+// re-renders everything drawn in the old one. It reports whether anything changed.
+func (m *tuiModel) applyBackgroundForced(dark bool) bool {
+	if dark == theme.dark {
 		return false
 	}
 	setTheme(dark)

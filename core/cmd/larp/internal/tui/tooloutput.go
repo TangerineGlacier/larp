@@ -156,7 +156,7 @@ func (m *tuiModel) addToolResult(tr *toolResult, into *block) {
 	} else {
 		into.full = nil
 	}
-	into.open = false
+	into.open = m.expandOutput && into.full != nil
 }
 
 // renderToolProgressLines draws a running call's latest output lines.

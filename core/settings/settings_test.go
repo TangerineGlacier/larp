@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -361,5 +362,57 @@ func TestSaveRecentModel(t *testing.T) {
 	data, _ := os.ReadFile(filepath.Join(home, FileName))
 	if !strings.Contains(string(data), "someOtherPiSetting") {
 		t.Error("an unknown field was dropped")
+	}
+}
+
+func TestSet(t *testing.T) {
+	home := writeSettings(t, `{"someOtherPiSetting": {"keep": 1}, "compaction": {"enabled": true}}`)
+	for _, c := range []struct {
+		path  []string
+		value json.RawMessage
+	}{
+		{[]string{"tui", "theme"}, json.RawMessage(`"light"`)},
+		{[]string{"compaction", "reserveTokens"}, json.RawMessage(`9000`)},
+		{[]string{"maxOutputTokens"}, json.RawMessage(`16384`)},
+		{[]string{"defaultThinkingLevel"}, json.RawMessage(`"low"`)},
+	} {
+		if err := Set(home, c.path, c.value); err != nil {
+			t.Fatalf("Set %v: %v", c.path, err)
+		}
+	}
+	s, err := Load(home)
+	if err != nil || s.TUISettings().Theme != "light" || *s.Compaction.ReserveTokens != 9000 || !*s.Compaction.Enabled ||
+		s.MaxOutputTokens != 16384 || s.DefaultThinkingLevel != contract.ThinkingLow {
+		t.Fatalf("loaded %+v %v", s, err)
+	}
+	if err := Set(home, []string{"maxOutputTokens"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ = Load(home); s.MaxOutputTokens != 0 {
+		t.Error("nil did not remove the key")
+	}
+	data, _ := os.ReadFile(filepath.Join(home, FileName))
+	if !strings.Contains(string(data), `"keep"`) {
+		t.Error("an unknown field was dropped")
+	}
+	// Refused: a bad thinking level, a path through a non-object, and a file that cannot be parsed.
+	if err := Set(home, []string{"defaultThinkingLevel"}, json.RawMessage(`"huge"`)); err == nil {
+		t.Error("an unknown thinking level was saved")
+	}
+	if err := Set(home, []string{"maxOutputTokens", "x"}, json.RawMessage(`1`)); err == nil {
+		t.Error("a path through a number")
+	}
+	if err := Set(home, nil, json.RawMessage(`1`)); err == nil {
+		t.Error("an empty path")
+	}
+	if err := Set(home, []string{"x"}, json.RawMessage(`{nope`)); err == nil {
+		t.Error("invalid JSON")
+	}
+	bad := writeSettings(t, `{not json`)
+	if err := Set(bad, []string{"tui", "theme"}, json.RawMessage(`"dark"`)); err == nil {
+		t.Error("a broken file was overwritten")
+	}
+	if data, _ := os.ReadFile(filepath.Join(bad, FileName)); string(data) != `{not json` {
+		t.Errorf("broken file changed: %q", data)
 	}
 }

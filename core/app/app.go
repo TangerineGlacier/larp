@@ -12,6 +12,7 @@ package app
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -323,6 +324,30 @@ func (r *Runtime) Env() contract.ExecEnv { return r.env }
 
 // Home returns the L.A.R.P. home directory.
 func (r *Runtime) Home() string { return r.home }
+
+// Settings returns the settings as read from $LARP_HOME/settings.json (Open, then each SaveSetting).
+func (r *Runtime) Settings() settings.Settings {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.settings
+}
+
+// SaveSetting writes value (JSON; nil removes the key) at path in $LARP_HOME/settings.json (see
+// settings.Set) and reloads the
+// settings. Most take effect for new sessions; the caller applies what it can to this one.
+func (r *Runtime) SaveSetting(path []string, value json.RawMessage) error {
+	if err := settings.Set(r.home, path, value); err != nil {
+		return err
+	}
+	st, err := settings.Load(r.home)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.settings = st
+	r.mu.Unlock()
+	return nil
+}
 
 // Skills returns the skills found for the working directory.
 func (r *Runtime) Skills() []prompt.Skill { return r.skills }

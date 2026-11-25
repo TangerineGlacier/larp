@@ -54,6 +54,8 @@ type Settings struct {
 	// RecentModels are the models last switched to ("provider/id"), the latest first; the TUI's
 	// model picker lists them first. SaveRecentModel keeps it.
 	RecentModels []string `json:"recentModels,omitempty"`
+	// TUI holds the interactive UI's own settings (TUI-021).
+	TUI *TUI `json:"tui,omitempty"`
 	// Eviction tunes the evict decision hook (a larp extra pi ignores); unset fields keep the
 	// defaults.
 	Eviction *compaction.EvictionSettings `json:"eviction,omitempty"`
@@ -236,6 +238,83 @@ func (s Settings) CompactionSettings() compaction.Settings {
 // model selector does. Every other field in the file, including ones larp does not read, is kept.
 func SaveDefaultModel(home, provider, model string) error {
 	return update(home, map[string]any{"defaultProvider": provider, "defaultModel": model})
+}
+
+// TUI is the interactive UI's own settings. A nil field means the default.
+type TUI struct {
+	// Theme is "auto" (follow the terminal's background, the default), "light" or "dark".
+	// LARP_THEME overrides it.
+	Theme string `json:"theme,omitempty"`
+	// ShowThinking shows the model's reasoning (default true).
+	ShowThinking *bool `json:"showThinking,omitempty"`
+	// ExpandOutput shows tool output expanded instead of folded (default false).
+	ExpandOutput *bool `json:"expandOutput,omitempty"`
+}
+
+// TUISettings returns the TUI settings, empty when the file has none.
+func (s Settings) TUISettings() TUI {
+	if s.TUI == nil {
+		return TUI{}
+	}
+	return *s.TUI
+}
+
+// Set writes value (JSON) at path (top-level key first, then nested object keys) in home's
+// settings file, creating the objects on the way; a nil value removes the key. Every other field in the file,
+// including ones larp does not read, is kept, and a file that cannot be parsed is not touched.
+// The new settings are loaded and checked before the file is written.
+func Set(home string, path []string, value json.RawMessage) error {
+	if len(path) == 0 {
+		return errors.New("settings: empty path")
+	}
+	return edit(home, func(raw map[string]json.RawMessage) error {
+		if err := setIn(raw, path, value); err != nil {
+			return err
+		}
+		var check Settings
+		data, err := json.Marshal(raw)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(data, &check); err != nil {
+			return fmt.Errorf("settings: %s: %w", strings.Join(path, "."), err)
+		}
+		if check.DefaultThinkingLevel != "" && !contract.ValidThinkingLevel(check.DefaultThinkingLevel) {
+			return fmt.Errorf("settings: unknown thinking level %q", check.DefaultThinkingLevel)
+		}
+		return nil
+	})
+}
+
+// setIn sets path in raw, recursing into (or creating) objects.
+func setIn(raw map[string]json.RawMessage, path []string, value json.RawMessage) error {
+	key := path[0]
+	if len(path) == 1 {
+		if value == nil {
+			delete(raw, key)
+			return nil
+		}
+		if !json.Valid(value) {
+			return fmt.Errorf("settings: %s: not valid JSON", key)
+		}
+		raw[key] = value
+		return nil
+	}
+	inner := map[string]json.RawMessage{}
+	if b, ok := raw[key]; ok && len(bytes.TrimSpace(b)) > 0 && string(bytes.TrimSpace(b)) != "null" {
+		if err := json.Unmarshal(b, &inner); err != nil {
+			return fmt.Errorf("settings: %s is not an object: %w", key, err)
+		}
+	}
+	if err := setIn(inner, path[1:], value); err != nil {
+		return err
+	}
+	b, err := json.Marshal(inner)
+	if err != nil {
+		return err
+	}
+	raw[key] = b
+	return nil
 }
 
 // MaxRecentModels is how many models RecentModels keeps.
