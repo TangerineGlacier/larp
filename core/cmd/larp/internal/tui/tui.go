@@ -15,7 +15,6 @@ import (
 
 	"charm.land/bubbles/v2/spinner"
 	"charm.land/bubbles/v2/textarea"
-	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/atotto/clipboard"
@@ -77,7 +76,7 @@ type tuiModel struct {
 	picker   *picker   // the model or provider picker, if open
 	keyEntry *keyEntry // the API key prompt, if open
 
-	view   viewport.Model
+	view   scroller
 	editor *editor
 	spin   spinner.Model
 
@@ -91,6 +90,9 @@ type tuiModel struct {
 	copyFn      func(string) error
 	stream      strings.Builder
 	think       thinking                    // the streaming message's reasoning (TUI-018)
+	streamOut   streamRender                // the streaming text's last rendering (TUI-015)
+	streamTick  bool                        // a tick is on its way to render the streaming text again
+	resizeGen   int                         // the latest resize of a long session, waiting to settle
 	activeTools map[string]*block           // a running tool call's progress line
 	toolArgs    map[string]json.RawMessage  // a running tool call's arguments (a new file's diff)
 	toolOut     map[string]*strings.Builder // a running tool call's latest output (TUI-019)
@@ -253,8 +255,26 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.editor.setWidth(msg.Width)
 		m.picker.setWidth(msg.Width)
 		m.keyEntry.setWidth(msg.Width)
+		if len(m.blocks) > resizeDebounceBlocks {
+			// A long session re-renders once the window stops changing; meanwhile the visible
+			// lines are clipped to the new width (TUI-015).
+			m.resizeGen++
+			gen := m.resizeGen
+			return m, tea.Tick(resizeSettle, func(time.Time) tea.Msg { return resizedMsg(gen) })
+		}
 		m.refresh() // every block re-renders for the new width
 		return m, nil
+
+	case resizedMsg:
+		if int(msg) == m.resizeGen {
+			m.refresh()
+		}
+		return m, nil
+
+	case streamTickMsg:
+		m.streamTick = false
+		m.refresh()
+		return m, m.streamTickCmd()
 
 	case warningsMsg:
 		m.showWarnings(msg)
@@ -290,7 +310,7 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		wasRunning := m.running
 		m.apply(msg.Event)
 		m.refresh()
-		cmds := []tea.Cmd{m.next()}
+		cmds := []tea.Cmd{m.next(), m.streamTickCmd()}
 		if !wasRunning && m.running {
 			cmds = append(cmds, m.spin.Tick)
 		}
@@ -651,28 +671,25 @@ func (m *tuiModel) copyCodeBlock(index int) tea.Cmd {
 }
 
 func (m *tuiModel) refresh() {
-	content := m.transcript(m.width)
+	lines := m.transcriptLines(m.width)
 	if live := m.liveTail(); len(live) > 0 {
 		// Laid out as the finished message will be.
-		var head []string
-		switch {
-		case m.last != blockAssistant:
-			if content != "" {
-				head = append(head, "")
+		if m.last != blockAssistant {
+			if len(lines) > 0 {
+				lines = append(lines, "")
 			}
-			head = append(head, assistantLabel())
-		case !m.afterLabel() && m.stream.Len() > 0 && m.think.text.Len() == 0:
-			head = append(head, "")
+			lines = append(lines, assistantLabel())
+		} else if !m.afterLabel() && m.stream.Len() > 0 && m.think.text.Len() == 0 {
+			lines = append(lines, "")
 		}
-		if content != "" {
-			content += "\n"
+		for _, l := range live {
+			lines = append(lines, fitLines(strings.Split(l, "\n"), m.width)...)
 		}
-		content += strings.Join(append(head, live...), "\n")
 	}
 	// Follow new output only when the transcript is already at the bottom: someone who scrolled up
 	// to read keeps their place until they scroll back down or send something.
 	follow := m.view.AtBottom()
-	m.view.SetContent(content)
+	m.view.SetContentLines(lines)
 	if follow {
 		m.view.GotoBottom()
 	}
@@ -693,7 +710,7 @@ func (m *tuiModel) liveTail() []string {
 		if len(out) > 0 {
 			out = append(out, "")
 		}
-		out = append(out, m.markdown(m.stream.String(), len(m.codeBlocks)+1)(m.width))
+		out = append(out, m.streamRendered())
 	}
 	return out
 }

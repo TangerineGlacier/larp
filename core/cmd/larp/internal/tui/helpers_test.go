@@ -28,7 +28,7 @@ func verifyNoLeaks(t *testing.T) {
 
 // newRuntime assembles an interactive runtime on p in a temporary home and directory, with the
 // session in memory. Its permission mode is off unless mode says otherwise.
-func newRuntime(t *testing.T, p contract.Provider, mode permission.Mode) *app.Runtime {
+func newRuntime(t testing.TB, p contract.Provider, mode permission.Mode) *app.Runtime {
 	t.Helper()
 	if mode == "" {
 		mode = permission.ModeOff

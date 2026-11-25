@@ -3,7 +3,7 @@ package tui
 import (
 	"strings"
 
-	"charm.land/bubbles/v2/viewport"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // block is one piece of the transcript: a user message, a reply, a tool line, a note. It keeps
@@ -15,8 +15,9 @@ type block struct {
 	open   bool                   // show full instead of render
 	kind   blockKind
 	out    string
-	width  int  // the width out was rendered for; 0: not rendered yet
-	outFor bool // the open state out was rendered for
+	lines  []string // out, split into lines, each at most width wide
+	width  int      // the width out was rendered for; 0: not rendered yet
+	outFor bool     // the open state out was rendered for
 }
 
 // blockKind marks blocks the layout needs to recognise.
@@ -29,15 +30,55 @@ const (
 )
 
 func (b *block) view(width int) string {
-	if b.width != width || b.outFor != b.open {
-		if b.open && b.full != nil {
-			b.out = b.full(width)
-		} else {
-			b.out = b.render(width)
-		}
-		b.width, b.outFor = width, b.open
-	}
+	b.rendered(width)
 	return b.out
+}
+
+// viewLines is view split into lines.
+func (b *block) viewLines(width int) []string {
+	b.rendered(width)
+	return b.lines
+}
+
+// rendered renders the block for width unless it already is. A line wider than width (a long
+// code line) is wrapped here, once, so the transcript view need not measure every line on every
+// frame (TUI-015).
+func (b *block) rendered(width int) {
+	if b.width == width && b.outFor == b.open {
+		return
+	}
+	if b.open && b.full != nil {
+		b.out = b.full(width)
+	} else {
+		b.out = b.render(width)
+	}
+	b.lines = fitLines(strings.Split(b.out, "\n"), width)
+	b.out = strings.Join(b.lines, "\n")
+	b.width, b.outFor = width, b.open
+}
+
+// fitLines wraps the lines wider than width.
+func fitLines(lines []string, width int) []string {
+	if width <= 0 {
+		return lines
+	}
+	var out []string
+	for i, l := range lines {
+		if ansi.StringWidth(l) <= width {
+			if out != nil {
+				out = append(out, l)
+			}
+			continue
+		}
+		if out == nil {
+			out = append(make([]string, 0, len(lines)+4), lines[:i]...)
+		}
+		out = append(out, strings.Split(ansi.Hardwrap(l, width, true), "\n")...)
+	}
+	if out == nil {
+		return lines
+	}
+	return out
 }
 
 // set replaces what the block shows (a tool call's progress line becoming its result).
@@ -60,11 +101,21 @@ func fixed(s string) func(int) string { return func(int) string { return s } }
 
 // transcript renders every block for width.
 func (m *tuiModel) transcript(width int) string {
-	parts := make([]string, len(m.blocks))
-	for i, b := range m.blocks {
-		parts[i] = b.view(width)
+	return strings.Join(m.transcriptLines(width), "\n")
+}
+
+// transcriptLines is every block's lines for width. Blocks keep their rendering, so a frame costs
+// one slice of line headers per block, not a re-render or a re-split.
+func (m *tuiModel) transcriptLines(width int) []string {
+	n := 0
+	for _, b := range m.blocks {
+		n += len(b.viewLines(width))
 	}
-	return strings.Join(parts, "\n")
+	out := make([]string, 0, n+16)
+	for _, b := range m.blocks {
+		out = append(out, b.lines...)
+	}
+	return out
 }
 
 // markdown renders an assistant message at width: glamour wraps it at width-4, and its code blocks
@@ -75,12 +126,4 @@ func (m *tuiModel) markdown(src string, base int) func(int) string {
 		out, _ := m.md.RenderWithBlocks(src, base)
 		return out
 	}
-}
-
-// newTranscriptView is the scrolling transcript. Blocks wrap themselves; SoftWrap catches what they
-// cannot (a code line wider than the window), so no line is ever cut off or left to the terminal.
-func newTranscriptView() viewport.Model {
-	v := viewport.New(viewport.WithWidth(80), viewport.WithHeight(20))
-	v.SoftWrap = true
-	return v
 }
