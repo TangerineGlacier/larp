@@ -5,6 +5,11 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **The models.dev list refreshes once a day and every 8 hours** (CORE-130; D-101 amended): the cached copy is stale
+  when it is from an earlier day or 8 hours old (it was an hour), so the first TUI start of a day fetches it; a TUI that
+  stays open checks every 30 minutes and fetches again when it goes stale. The built-in snapshot and the cached copy
+  remain the fallback, and startup still never waits for the network.
+
 - **`larp-rpc` reads the cached models.dev copy** (CORE-129's last criterion): the model list larp's TUI caches in
   `$LARP_HOME/cache/models.dev.json` is now used by `larp-rpc` too (`app.UseCatalog`); it still never fetches.
 

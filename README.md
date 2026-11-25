@@ -95,7 +95,8 @@ A model is an ID or `{"id", "name", "contextWindow", "maxTokens", "reasoning", "
 and resolves like a built-in one, in the TUI and in `larp-rpc`.
 
 The models larp knows come from [models.dev](https://models.dev) over pi's catalog (D-101): a snapshot built in, the
-copy cached in `$LARP_HOME/cache`, and a background refresh by the TUI when that copy is an hour old. The request
+copy cached in `$LARP_HOME/cache`, and a background refresh by the TUI on the first use of a day and every 8 hours
+after (also while it stays open). The request
 carries nothing about you; `LARP_NO_MODELS_FETCH=1` turns it off and `LARP_MODELS_URL` points at a mirror.
 
 The model is `--model` (`provider/id`, a bare id or part of one, with an optional `:thinking-level`), else the resumed

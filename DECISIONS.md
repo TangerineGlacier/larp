@@ -1513,10 +1513,11 @@ context size. Three layers, each over the one before:
 1. `modelsdev.json`, a snapshot embedded beside `models.json` (nine providers, about 280 KB), regenerated with
    `go run ./internal/cmd/modelsdev-snapshot`; first runs and offline machines get it.
 2. `$LARP_HOME/cache/models.dev.json`, read at startup (`catalog.Use`); no network.
-3. A background refresh (`catalog.Refresh`) when that copy is an hour old: `GET https://models.dev/api.json` with a
+3. A background refresh (`catalog.Refresh`) when that copy is stale: *amended 2026-11-25 (CORE-130)*: from an earlier
+   day or 8 hours old (it was an hour), checked at startup and every 30 minutes while the TUI stays open: `GET https://models.dev/api.json` with a
    15 s timeout, `User-Agent: larp`, `If-None-Match` from the cached ETag; the reply (about 7 MB) is trimmed to larp's
    providers, written atomically, and installed for the rest of the run. Startup never waits for it; `Runtime.Close`
-   cancels it. Any failure keeps the cached or embedded copy and is logged at debug level.
+   stops it. A failed fetch is tried again at the next check. Any failure keeps the cached or embedded copy and is logged at debug level.
 
 Only the interactive TUI fetches (`app.Config.FetchModels`); print mode and `larp-rpc` read the cache. The request
 carries no key and nothing about the person or project. `LARP_NO_MODELS_FETCH=1` turns fetching off;

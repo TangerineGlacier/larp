@@ -28,8 +28,9 @@ import (
 // DefaultURL is models.dev's API; LARP_MODELS_URL overrides it (a mirror).
 const DefaultURL = "https://models.dev/api.json"
 
-// DefaultMaxAge is how old the cached copy may get before Refresh fetches a new one.
-const DefaultMaxAge = time.Hour
+// DefaultMaxAge is how old the cached copy may get before Refresh fetches a new one. A copy from
+// an earlier day is stale as well, so the first use of a day fetches.
+const DefaultMaxAge = 8 * time.Hour
 
 // maxBody caps a models.dev reply (it is about 7 MB in 2026-11); a variable for tests.
 var maxBody int64 = 64 << 20
@@ -258,7 +259,8 @@ func Use(o Options) error {
 	return nil
 }
 
-// Stale reports whether the cached copy is missing or older than MaxAge.
+// Stale reports whether the cached copy is missing, older than MaxAge, or from an earlier day
+// than Now's (in Now's time zone): the first use of a day refreshes it.
 func Stale(o Options) bool {
 	if o.CacheDir == "" {
 		return false
@@ -271,7 +273,10 @@ func Stale(o Options) bool {
 	if age <= 0 {
 		age = DefaultMaxAge
 	}
-	return o.now().Sub(st.ModTime()) >= age
+	now := o.now()
+	y, m, d := now.Date()
+	today := time.Date(y, m, d, 0, 0, 0, 0, now.Location())
+	return now.Sub(st.ModTime()) >= age || st.ModTime().Before(today)
 }
 
 // Refresh fetches models.dev when the cached copy is stale, caches the providers larp uses, and

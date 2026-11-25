@@ -518,3 +518,45 @@ func TestModelsFetchedFromModelsDev(t *testing.T) {
 		t.Errorf("newest first: %+v", anthropic[:min(2, len(anthropic))])
 	}
 }
+
+// TestModelsRefreshedWhileOpen: a runtime that stays open fetches models.dev again once its cached
+// copy goes stale (8 hours, or a new day), checked every catalogCheckEvery.
+func TestModelsRefreshedWhileOpen(t *testing.T) {
+	noKeys(t)
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte(`{"anthropic": {"models": {"claude-app-test": {"name": "App Test", "release_date": "2099-01-01",
+			"modalities": {"input": ["text"], "output": ["text"]}, "limit": {"context": 1000, "output": 100}}}}}`))
+	}))
+	defer srv.Close()
+	t.Setenv("LARP_MODELS_URL", srv.URL)
+	t.Setenv("LARP_NO_MODELS_FETCH", "")
+	old := catalogCheckEvery
+	catalogCheckEvery = 10 * time.Millisecond
+	t.Cleanup(func() { catalogCheckEvery = old })
+	home := t.TempDir()
+	cached := filepath.Join(home, "cache", "models.dev.json")
+
+	waitHits := func(n int32) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if hits.Load() >= n {
+				return
+			}
+		}
+		t.Fatalf("models.dev fetched %d times, want %d", hits.Load(), n)
+	}
+	rt := open(t, Config{Home: home, Provider: larptest.NewMockProvider(), FetchModels: true})
+	defer rt.Close()
+	waitHits(1)
+	time.Sleep(50 * time.Millisecond) // several checks: a fresh copy is not fetched again
+	if hits.Load() != 1 {
+		t.Fatalf("a fresh copy was fetched again: %d", hits.Load())
+	}
+	stale := time.Now().Add(-9 * time.Hour)
+	if err := os.Chtimes(cached, stale, stale); err != nil {
+		t.Fatal(err)
+	}
+	waitHits(2)
+}

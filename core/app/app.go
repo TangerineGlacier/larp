@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/TangerineGlacier/larp/core/agent"
 	"github.com/TangerineGlacier/larp/core/auth"
@@ -107,7 +108,7 @@ type Runtime struct {
 	store contract.SessionStore
 	opts  agent.Options // the agent options of the first session, reused by later ones
 
-	stopFetch func()                 // cancels the models.dev refresh and waits for it; nil when none runs
+	stopFetch func()                 // stops the models.dev refreshes and waits for them; nil when none run
 	bg        *background.Extension  // the background-job tools, for Jobs and KillJob
 	mu        sync.Mutex             // guards agent, sess and thinking
 	thinking  contract.ThinkingLevel // the level asked for, re-applied (and clamped) on every model switch
@@ -242,23 +243,39 @@ func UseCatalog(home string, logger *slog.Logger) {
 	}
 }
 
-// fetchCatalog refreshes the cached models.dev copy in the background when it is stale. A failure
-// (offline, an error reply) keeps the cached or embedded copy. Close stops it.
+// catalogCheckEvery is how often a long-running front end checks whether the cached models.dev
+// copy has gone stale (catalog.Stale: 8 hours, or a new day); a variable for tests.
+var catalogCheckEvery = 30 * time.Minute
+
+// fetchCatalog refreshes the cached models.dev copy in the background: now if it is stale, then
+// whenever it goes stale while the runtime is open. A failure (offline, an error reply) keeps the
+// cached or embedded copy and is tried again at the next check. Close stops it.
 func (r *Runtime) fetchCatalog(ctx context.Context) {
-	opts := r.catalogOptions()
-	if catalog.FetchDisabled() || !catalog.Stale(opts) {
+	if catalog.FetchDisabled() {
 		return
 	}
+	opts := r.catalogOptions()
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		changed, err := catalog.Refresh(ctx, opts)
-		switch {
-		case err != nil && ctx.Err() == nil:
-			r.logger.Debug("model catalog: models.dev refresh failed; using the cached or embedded copy", "err", err)
-		case changed:
-			r.logger.Debug("model catalog: refreshed from models.dev", "source", catalog.DevSource())
+		tick := time.NewTicker(catalogCheckEvery)
+		defer tick.Stop()
+		for {
+			if catalog.Stale(opts) {
+				changed, err := catalog.Refresh(ctx, opts)
+				switch {
+				case err != nil && ctx.Err() == nil:
+					r.logger.Debug("model catalog: models.dev refresh failed; using the cached or embedded copy", "err", err)
+				case changed:
+					r.logger.Debug("model catalog: refreshed from models.dev", "source", catalog.DevSource())
+				}
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
 		}
 	}()
 	r.stopFetch = func() { cancel(); <-done }

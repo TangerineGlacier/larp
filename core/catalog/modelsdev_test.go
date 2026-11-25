@@ -124,8 +124,13 @@ func TestRefreshUseAndCache(t *testing.T) {
 	if changed, err := Refresh(context.Background(), opts); changed || err != nil || hits.Load() != 1 {
 		t.Errorf("fresh cache fetched again: %v %v %d", changed, err, hits.Load())
 	}
-	// An hour later: fetched with the ETag; unchanged renews the cache's age.
+	// Two hours later, the same day: still fresh.
 	now = now.Add(2 * time.Hour)
+	if changed, err := Refresh(context.Background(), opts); changed || err != nil || hits.Load() != 1 {
+		t.Errorf("a two-hour-old copy was fetched again: %v %v %d", changed, err, hits.Load())
+	}
+	// Nine hours after it was cached: fetched with the ETag; unchanged renews the cache's age.
+	now = now.Add(7 * time.Hour)
 	if changed, err := Refresh(context.Background(), opts); changed || err != nil || hits.Load() != 2 || Stale(opts) {
 		t.Errorf("304: changed %v, err %v, hits %d, stale %v", changed, err, hits.Load(), Stale(opts))
 	}
@@ -268,6 +273,22 @@ func TestRefreshEdgeCases(t *testing.T) {
 	}
 	if Stale(Options{}) {
 		t.Error("no cache directory is never stale")
+	}
+
+	// The first use of a day: a copy from 22:00 is stale at 02:00 the next day, four hours later,
+	// and fresh at 23:00 the same day.
+	cached := time.Date(2026, 11, 24, 22, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(filepath.Join(dir, cacheFile), cached, cached); err != nil {
+		t.Fatal(err)
+	}
+	day := Options{CacheDir: dir}
+	day.Now = func() time.Time { return cached.Add(time.Hour) }
+	if Stale(day) {
+		t.Error("stale an hour later, the same day")
+	}
+	day.Now = func() time.Time { return cached.Add(4 * time.Hour) }
+	if !Stale(day) {
+		t.Error("a copy from yesterday is fresh")
 	}
 	if (Options{}).url() != DefaultURL && os.Getenv("LARP_MODELS_URL") == "" {
 		t.Error("default URL")
