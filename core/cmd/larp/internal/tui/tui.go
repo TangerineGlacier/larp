@@ -23,6 +23,7 @@ import (
 	"github.com/TangerineGlacier/larp/core/agent"
 	"github.com/TangerineGlacier/larp/core/app"
 	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/subagent"
 	"github.com/TangerineGlacier/larp/core/teabridge"
 )
 
@@ -90,13 +91,16 @@ type tuiModel struct {
 	codeBlocks  []codeBlock
 	copyFn      func(string) error
 	stream      strings.Builder
-	think       thinking                    // the streaming message's reasoning (TUI-018)
-	streamOut   streamRender                // the streaming text's last rendering (TUI-015)
-	streamTick  bool                        // a tick is on its way to render the streaming text again
-	resizeGen   int                         // the latest resize of a long session, waiting to settle
-	activeTools map[string]*block           // a running tool call's progress line
-	toolArgs    map[string]json.RawMessage  // a running tool call's arguments (a new file's diff)
-	toolOut     map[string]*strings.Builder // a running tool call's latest output (TUI-019)
+	think       thinking                     // the streaming message's reasoning (TUI-018)
+	streamOut   streamRender                 // the streaming text's last rendering (TUI-015)
+	streamTick  bool                         // a tick is on its way to render the streaming text again
+	resizeGen   int                          // the latest resize of a long session, waiting to settle
+	activeTools map[string]*block            // a running tool call's progress line
+	toolArgs    map[string]json.RawMessage   // a running tool call's arguments (a new file's diff)
+	toolOut     map[string]*strings.Builder  // a running tool call's latest output (TUI-019)
+	children    map[string][]subagent.Status // a running subagent call's children (TUI-023)
+	viewing     *viewer                      // a read-only transcript shown instead (/children, /jobs)
+	confirm     *confirm                     // a yes/no question in place of the editor
 	pendingMsgs []string
 	md          *markdownRenderer
 	last        lastKind
@@ -125,6 +129,7 @@ func newTUIModel(ctx context.Context, rt *app.Runtime, initial []string) *tuiMod
 		activeTools: make(map[string]*block),
 		toolArgs:    make(map[string]json.RawMessage),
 		toolOut:     make(map[string]*strings.Builder),
+		children:    make(map[string][]subagent.Status),
 		copyFn:      clipboard.WriteAll,
 		md:          newMarkdownRenderer(76),
 		pendingMsgs: append([]string(nil), initial...),
@@ -204,7 +209,7 @@ func (m *tuiModel) seedHistory(msgs contract.Messages) {
 			if text != "" || n > 0 {
 				m.appendUser(text, n)
 			}
-			if text != "" {
+			if text != "" && m.viewing == nil {
 				m.editor.remember(text)
 			}
 		case *contract.AssistantMessage:
@@ -376,11 +381,17 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmd, _ := m.approvalKey(msg)
 			return m, cmd
 		}
+		if m.confirm != nil {
+			return m, m.confirmKey(msg)
+		}
 		if m.keyEntry != nil {
 			return m, m.keyEntryKey(msg)
 		}
 		if m.picker != nil {
 			return m, m.pickerKey(msg)
+		}
+		if m.viewing != nil {
+			return m, m.viewerKey(msg)
 		}
 		switch msg.String() {
 		case "shift+tab":
@@ -573,6 +584,10 @@ func (m *tuiModel) apply(e contract.Event) {
 		m.toolArgs[e.ToolCallID] = args
 		m.toolOut[e.ToolCallID] = &strings.Builder{}
 	case *contract.ToolExecutionUpdate:
+		if st, ok := childStatus(e.Update); ok {
+			m.updateChild(e.ToolCallID, st)
+			break
+		}
 		if b, ok := m.activeTools[e.ToolCallID]; ok {
 			if buf := m.toolOut[e.ToolCallID]; buf != nil && e.Update.Chunk != "" {
 				buf.WriteString(e.Update.Chunk)
@@ -591,6 +606,7 @@ func (m *tuiModel) apply(e contract.Event) {
 		tr := newToolResult(e.ToolName, m.toolArgs[e.ToolCallID], e.Result, e.DurationMs)
 		delete(m.toolArgs, e.ToolCallID)
 		delete(m.toolOut, e.ToolCallID)
+		delete(m.children, e.ToolCallID)
 		m.addToolResult(tr, m.activeTools[e.ToolCallID])
 		delete(m.activeTools, e.ToolCallID)
 	case *contract.MessageEnd:
@@ -632,6 +648,7 @@ func (m *tuiModel) apply(e contract.Event) {
 		clear(m.activeTools)
 		clear(m.toolArgs)
 		clear(m.toolOut)
+		clear(m.children)
 		switch e.Reason {
 		case contract.EndAborted:
 			m.state = stateAborted
@@ -796,6 +813,10 @@ func (m *tuiModel) bottom() string {
 		return m.approvalView()
 	case m.keyEntry != nil:
 		return m.keyEntry.view(m.width)
+	case m.confirm != nil:
+		return m.confirmBar()
+	case m.viewing != nil:
+		return m.viewerBar()
 	case m.picker != nil:
 		return "" // the picker has its own filter; an idle input under it only confuses
 	}
@@ -849,6 +870,10 @@ func (m *tuiModel) View() tea.View {
 		hints = m.approvalHints()
 	case m.keyEntry != nil:
 		hints = keyHints("enter", "save", "esc", "cancel")
+	case m.confirm != nil:
+		hints = keyHints("y", "yes", "any key", "no")
+	case m.viewing != nil && m.picker == nil:
+		hints = keyHints("esc", "return", "↑↓", "scroll", "^o", "expand")
 	case m.picker != nil && m.picker.kind == pickModel:
 		hints = keyHints("↑↓", "move", "←→", "thinking", "tab", "all models", "enter", "switch", "esc", "close")
 	case m.picker != nil:

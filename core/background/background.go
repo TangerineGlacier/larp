@@ -47,7 +47,12 @@ type Options struct {
 }
 
 // Extension registers the background-job tools.
-type Extension struct{ opts Options }
+type Extension struct {
+	opts Options
+
+	mu      sync.Mutex
+	current *manager // the jobs of the agent set up last (the session in use), for Jobs and Kill
+}
 
 // New returns the extension.
 func New(opts Options) *Extension {
@@ -64,6 +69,9 @@ func (*Extension) Name() string { return "background" }
 // (which creates a new agent) starts with none.
 func (e *Extension) Setup(api contract.ExtensionAPI) error {
 	m := newManager(e.opts)
+	e.mu.Lock()
+	e.current = m
+	e.mu.Unlock()
 	for _, t := range m.tools() {
 		if err := api.Tools().Add(t); err != nil {
 			return err
@@ -72,6 +80,65 @@ func (e *Extension) Setup(api contract.ExtensionAPI) error {
 	api.SessionEnd(func(ctx context.Context, _ *contract.SessionEndInfo) error {
 		return m.closeAll(ctx)
 	})
+	return nil
+}
+
+// Job describes a background job, for a front end (the TUI's /jobs).
+type Job struct {
+	ID      int
+	Name    string
+	Command string
+	// State is "running", "exited", "killed", "timed_out" or "failed"; Summary says it in words
+	// ("exited with code 0 after 3s").
+	State, Summary string
+	Elapsed        time.Duration
+}
+
+func (e *Extension) jobs() *manager {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.current
+}
+
+// Jobs lists the current session's background jobs, oldest first.
+func (e *Extension) Jobs() []Job {
+	m := e.jobs()
+	if m == nil {
+		return nil
+	}
+	var out []Job
+	for _, j := range m.list() {
+		s := j.snapshot()
+		out = append(out, Job{ID: j.id, Name: j.name, Command: j.command, State: s.State, Summary: s.String(), Elapsed: s.Elapsed})
+	}
+	return out
+}
+
+// Output returns the output a job has kept (its tail), without marking it read for bg_output.
+func (e *Extension) Output(id int) (string, error) {
+	m := e.jobs()
+	if m == nil {
+		return "", fmt.Errorf("no background job %d", id)
+	}
+	j, err := m.get(id)
+	if err != nil {
+		return "", err
+	}
+	text, lost := j.buf.retained()
+	return formatOutput(text, lost), nil
+}
+
+// Kill stops a job, as bg_kill does.
+func (e *Extension) Kill(ctx context.Context, id int) error {
+	m := e.jobs()
+	if m == nil {
+		return fmt.Errorf("no background job %d", id)
+	}
+	j, err := m.get(id)
+	if err != nil {
+		return err
+	}
+	m.kill(ctx, j)
 	return nil
 }
 

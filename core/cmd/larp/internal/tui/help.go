@@ -14,7 +14,7 @@ import (
 // they are known.
 
 // commandGroups is the order /help lists its sections in.
-var commandGroups = []string{"Session", "Model", "Permissions", "Transcript", "Other"}
+var commandGroups = []string{"Session", "Model", "Permissions", "Agents", "Transcript", "Other"}
 
 // keyBinding is one row of /help's key table.
 type keyBinding struct{ keys, what, group string }

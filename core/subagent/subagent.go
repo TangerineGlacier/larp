@@ -454,6 +454,18 @@ func (e *Extension) child(ctx context.Context, api contract.ExtensionAPI, st *pa
 		exts = e.opts.Inherit(Parent{CustomEntries: api.CustomEntries, Messages: st.snapshot()})
 	}
 	tc.Update(contract.ToolUpdate{Kind: contract.UpdateProgress, Message: fmt.Sprintf("%s started: %s", tag, c.Task)})
+	status := Status{Index: idx, Tag: tag, Task: c.Task, State: "running"}
+	var statusMu sync.Mutex // OnEvent may be called from the child's goroutines
+	sendStatus := func(change func(*Status)) {
+		statusMu.Lock()
+		change(&status)
+		data, err := json.Marshal(StatusUpdate{Child: status})
+		statusMu.Unlock()
+		if err == nil {
+			tc.Update(contract.ToolUpdate{Kind: contract.UpdateDetails, Details: data})
+		}
+	}
+	sendStatus(func(*Status) {})
 
 	res := e.opts.Run(ctx, contract.TaskOptions{
 		Prompt:       prompt,
@@ -469,8 +481,14 @@ func (e *Extension) child(ctx context.Context, api contract.ExtensionAPI, st *pa
 		Approver:     approver,
 		Logger:       e.opts.Logger,
 		OnEvent: func(ev contract.Event) {
-			if s, ok := ev.(*contract.ToolExecutionStart); ok {
-				tc.Update(contract.ToolUpdate{Kind: contract.UpdateProgress, Message: fmt.Sprintf("%s: %s %s", tag, s.ToolName, shorten(string(s.Args), maxProgressArgs))})
+			switch ev := ev.(type) {
+			case *contract.ToolExecutionStart:
+				tc.Update(contract.ToolUpdate{Kind: contract.UpdateProgress, Message: fmt.Sprintf("%s: %s %s", tag, ev.ToolName, shorten(string(ev.Args), maxProgressArgs))})
+				sendStatus(func(s *Status) { s.LastTool = ev.ToolName })
+			case *contract.TurnStart:
+				sendStatus(func(s *Status) { s.Turns = ev.Turn })
+			case *contract.UsageReport:
+				sendStatus(func(s *Status) { s.Tokens = ev.Cumulative.InputTokens + ev.Cumulative.OutputTokens })
 			}
 		},
 	})
@@ -478,6 +496,13 @@ func (e *Extension) child(ctx context.Context, api contract.ExtensionAPI, st *pa
 		c.Session = res.SessionID
 	}
 	c.EndReason, c.ToolCalls, c.DurationMs, c.Usage = string(res.EndReason), res.ToolCallCount, res.DurationMs, res.Usage
+	defer sendStatus(func(s *Status) {
+		s.State = "done"
+		if c.Error != "" {
+			s.State = "failed"
+		}
+		s.Tokens = c.Usage.InputTokens + c.Usage.OutputTokens
+	})
 	report := finalText(res.FinalMessage)
 	switch res.EndReason {
 	case contract.EndCompleted, "hook":

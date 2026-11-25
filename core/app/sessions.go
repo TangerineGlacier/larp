@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/TangerineGlacier/larp/core/agent"
+	"github.com/TangerineGlacier/larp/core/background"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/execenv"
 	"github.com/TangerineGlacier/larp/core/session"
@@ -267,3 +268,54 @@ func discardIfEmpty(s contract.Session, logger *slog.Logger) {
 }
 
 func modelRef(m contract.ModelInfo) string { return m.Provider + "/" + m.ID }
+
+// Children returns the subagents this session ran (its larp.subagent entries on the current
+// branch), oldest first.
+func (r *Runtime) Children() []subagent.Child {
+	path, err := r.Session().PathTo("")
+	if err != nil {
+		return nil
+	}
+	var out []subagent.Child
+	for _, e := range path {
+		if c, ok := subagent.EntryOf(e); ok {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// ChildMessages returns the messages of a subagent's own session, read only: nothing is written
+// to it.
+func (r *Runtime) ChildMessages(ctx context.Context, id string) (contract.Messages, error) {
+	s, err := r.store.Open(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	msgs, _, err := s.BuildContext()
+	return msgs, err
+}
+
+// Jobs lists the current session's background jobs, oldest first.
+func (r *Runtime) Jobs() []background.Job {
+	if r.bg == nil {
+		return nil
+	}
+	return r.bg.Jobs()
+}
+
+// JobOutput returns the output a background job has kept.
+func (r *Runtime) JobOutput(id int) (string, error) {
+	if r.bg == nil {
+		return "", fmt.Errorf("no background job %d", id)
+	}
+	return r.bg.Output(id)
+}
+
+// KillJob stops a background job.
+func (r *Runtime) KillJob(ctx context.Context, id int) error {
+	if r.bg == nil {
+		return fmt.Errorf("no background job %d", id)
+	}
+	return r.bg.Kill(ctx, id)
+}

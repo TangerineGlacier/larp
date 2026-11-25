@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"charm.land/bubbles/v2/textinput"
@@ -20,6 +21,8 @@ const (
 	pickProvider
 	pickSession
 	pickFork
+	pickChild // /children (TUI-023)
+	pickJob   // /jobs
 )
 
 // pickItem is one row of a picker.
@@ -317,6 +320,13 @@ func (m *tuiModel) pickerKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "end":
 		p.last()
 		return nil
+	case "ctrl+x":
+		if it, ok := p.selected(); ok && p.kind == pickJob {
+			id, _ := strconv.Atoi(it.value)
+			m.closePicker()
+			m.askKillJob(id)
+		}
+		return nil
 	case "tab":
 		if p.kind == pickModel {
 			p.showAll = !p.showAll
@@ -348,6 +358,11 @@ func (m *tuiModel) pickerKey(msg tea.KeyPressMsg) tea.Cmd {
 			cmd = m.resume(it.value)
 		case kind == pickFork && ok:
 			cmd = m.fork(it.value)
+		case kind == pickChild && ok:
+			m.openChild(it.value, it.label)
+		case kind == pickJob && ok:
+			id, _ := strconv.Atoi(it.value)
+			m.openJob(id)
 		}
 		m.refresh()
 		return cmd

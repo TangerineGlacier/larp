@@ -108,6 +108,7 @@ type Runtime struct {
 	opts  agent.Options // the agent options of the first session, reused by later ones
 
 	stopFetch func()                 // cancels the models.dev refresh and waits for it; nil when none runs
+	bg        *background.Extension  // the background-job tools, for Jobs and KillJob
 	mu        sync.Mutex             // guards agent, sess and thinking
 	thinking  contract.ThinkingLevel // the level asked for, re-applied (and clamped) on every model switch
 }
@@ -190,7 +191,8 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	opts.Extensions = append(opts.Extensions, r.perms, layer, background.New(background.Options{}))
+	r.bg = background.New(background.Options{})
+	opts.Extensions = append(opts.Extensions, r.perms, layer, r.bg)
 	if cfg.RunTask != nil {
 		opts.Extensions = append(opts.Extensions, subagent.New(r.subagentOptions(cfg.RunTask, layer, logger)))
 	}
