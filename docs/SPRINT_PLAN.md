@@ -3163,7 +3163,7 @@ Updated at the end of each sprint: done, slipped, re-estimates, velocity.
 **Backlog (in no sprint):** [CORE-126](tickets/CORE-126.md) (escalate a stuck run, 3), [CORE-127](tickets/CORE-127.md)
 (subagents, PLAN S1, 8: built on the `subagents-branch`, ported onto the permission layer and pi's shape in D-100; open:
 `larp-rpc`, a TUI view of children) and [CORE-128](tickets/CORE-128.md) (background jobs, 3: done, to be its own PR).
-TUI enhancements, added 2026-11-25, to start when wanted: [TUI-028](tickets/TUI-028.md) (`!command`, 2),
+TUI enhancements, added 2026-11-25, **all five done 2026-11-26** (CI still to run): [TUI-028](tickets/TUI-028.md) (`!command`, 2),
 [TUI-029](tickets/TUI-029.md) (`/compact [focus]`, 1), [TUI-030](tickets/TUI-030.md) (`/export` to Markdown, 1),
 [TUI-031](tickets/TUI-031.md) (`/larp` writes AGENTS.md, 2) and [TUI-032](tickets/TUI-032.md) (`$EDITOR` with ctrl+g, 1).
 
