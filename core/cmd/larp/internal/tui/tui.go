@@ -93,6 +93,7 @@ type tuiModel struct {
 	pendingMsgs []string
 	md          *markdownRenderer
 	last        lastKind
+	chatted     bool // something was said in this session: the start screen gives way
 
 	width    int
 	height   int
@@ -533,6 +534,7 @@ func (m *tuiModel) gap() {
 }
 
 func (m *tuiModel) appendUser(text string) {
+	m.chatted = true
 	m.gap()
 	m.add(kindPlain, func(w int) string { return renderUser(text, w) })
 	m.last = blockUser
@@ -540,6 +542,7 @@ func (m *tuiModel) appendUser(text string) {
 
 // startAssistantBlock labels the reply the first time something of it (text or a tool call) appears.
 func (m *tuiModel) startAssistantBlock() {
+	m.chatted = true
 	if m.last == blockAssistant {
 		return
 	}
@@ -716,8 +719,11 @@ func (m *tuiModel) View() tea.View {
 	}
 	label, color := m.pill()
 	body := m.view.View()
-	if m.picker != nil {
+	switch {
+	case m.picker != nil:
 		body = m.picker.view()
+	case m.showSplash():
+		body = m.splash(m.width, m.view.Height())
 	}
 	// One-line parts are clipped to the width: a line the terminal wraps would push the frame out
 	// of the window.

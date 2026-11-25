@@ -184,6 +184,7 @@ func (m *tuiModel) switched(prefill string) tea.Cmd {
 	clear(m.toolArgs)
 	m.stream.Reset()
 	m.last, m.state, m.phase = blockNone, stateReady, ""
+	m.chatted = false
 	m.steering, m.followUp = 0, 0
 	m.editor.history, m.editor.histAt = nil, 0
 	m.seedHistory(m.agent.Messages())
