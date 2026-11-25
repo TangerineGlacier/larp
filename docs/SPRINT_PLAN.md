@@ -3560,3 +3560,28 @@ Phase 3 has not run on CI: `phase-3-decisions` is local until its one PR. Checke
 
 Found, not a bug: the escalate hook does not notice a run that is stuck (the mid model's failures in the routing eval
 were all out-of-turns runs). Written up as [CORE-126](tickets/CORE-126.md), backlog.
+
+### Sprints T3 and T4 review (2026-11-25)
+
+On the local branch `tui-enhancements`, one commit per ticket. Every ticket's acceptance criteria name their tests.
+
+**Done, T4 (33 points):** TUI-017 diffs, TUI-018 thinking blocks, TUI-019 collapsible output (ctrl+o, /expand),
+TUI-020 resume renders like the live run (closes TUI-011), TUI-007 logs to `$LARP_HOME/logs/larp.log`, TUI-015 long
+transcripts (176 ms → 1.2 ms a streaming frame at 2,000 messages; bubbles' viewport replaced), TUI-016 light terminals
+(Catppuccin Latte), TUI-021 /settings, TUI-022 image paste (ported onto Phase 3's paste routing), TUI-023 subagents and
+background jobs (/children, /jobs), TUI-024 the "/" polish and the start screen, TUI-025 the model picker, CORE-129
+models.dev at run time (D-101).
+
+**Done, T3 (11 points):** TUI-012 `larp-rpc` on the shared `app.BuildExtensions` (subagents and background jobs over RPC;
+the conformance suite gains question lines), TUI-013 narrower "allow always" rules, saved to settings.json, /approvals
+(D-102), TUI-014 custom OpenAI-compatible providers.
+
+**Not done:** saving allow rules to a project's `.larp/settings.json` (TUI-013): refused by D-102, a project file can only
+deny. TUI-005's live check on a real model and the T2 goal (a full working day in the TUI) need a person and a key.
+CI has not run on the branch (it is local, and GitHub Actions was blocked by billing on 2026-11-24).
+
+**Found and fixed along the way:** `/model` and other commands jumped to the bottom after running (the image port had
+moved the jump), an empty-session leak on every launch (fixed earlier on `tui/aesthetics`), larp-rpc's context eval
+calibrated to the old tool set (the tools' schemas now take about 2,400 tokens; the eval's window grew to 7,500), and an
+`edit(<dir>)` rule that the permission layer would otherwise have read as a rule for the whole tool (TestRulesLimitedToADirectory).
+
