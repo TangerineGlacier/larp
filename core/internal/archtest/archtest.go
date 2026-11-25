@@ -54,6 +54,7 @@ var ranks = map[string]int{
 	"prompt":         3,
 	"compaction":     3,
 	"background":     3, // background-job tools (contract and tool only)
+	"mcp":            3, // MCP servers as deferred tools (CORE-120); the only importer of the MCP SDK
 	"extension":      3,
 	"permission":     3, // modes, rules and grants for tool calls (CORE-101); settings embeds its Config
 	"session":        3,

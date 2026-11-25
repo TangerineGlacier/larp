@@ -30,6 +30,7 @@ import (
 	"github.com/TangerineGlacier/larp/core/decide/route"
 	"github.com/TangerineGlacier/larp/core/execenv"
 	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/TangerineGlacier/larp/core/mcp"
 	"github.com/TangerineGlacier/larp/core/permission"
 	"github.com/TangerineGlacier/larp/core/prompt"
 	"github.com/TangerineGlacier/larp/core/session"
@@ -185,7 +186,9 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	opts.Extensions = append(opts.Extensions, r.perms, layer, background.New(background.Options{}), toolsearch.New())
+	// mcp before toolsearch: the MCP tools it registers for the first request are searchable in it.
+	opts.Extensions = append(opts.Extensions, r.perms, layer, background.New(background.Options{}),
+		mcp.New(mcp.Options{Home: r.home, Project: cwd, Approver: cfg.Approver, Logger: logger}), toolsearch.New())
 	if cfg.RunTask != nil {
 		opts.Extensions = append(opts.Extensions, subagent.New(r.subagentOptions(cfg.RunTask, layer, logger)))
 	}

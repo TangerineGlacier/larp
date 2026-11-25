@@ -1527,3 +1527,39 @@ does (`packages/coding-agent/src/extensions/tool-search/` at `ab74d4624`). Defer
 - **No namespaces yet.** The ranker takes pi's namespace field (name, description, instructions), but `contract.ToolSpec`
   has none, so `tool_search` leaves it empty. An MCP tool's server is already in its name (`mcp__<server>__<tool>`); CORE-120
   can pass the server's instructions as the namespace.
+
+### D-102 MCP servers through the official Go SDK, configured in `mcp.json`, approved per project (CORE-120, 2026-11-25)
+
+**Context.** PLAN D3 adds MCP tools behind `tool_search` (D-101) and the permission layer. pi's MCP support
+(`packages/mcp`, `extensions/mcp` at `ab74d4624`) is about 4,000 lines including OAuth, resources, code mode and a
+`/mcp` screen.
+
+**Decision.**
+- **`core/mcp`, on `github.com/modelcontextprotocol/go-sdk` v1.8.0**, the official SDK, as the ticket says. Bifrost
+  already brings in `mark3labs/mcp-go` (through a fork, see the `replace` in `go.mod`); larp does not use it, so a Bifrost
+  bump cannot change larp's MCP client. The SDK adds three small modules (`segmentio/encoding`, `segmentio/asm`,
+  `golang.org/x/time`). Only `core/mcp` may import it (depguard `mcp-sdk-only-in-mcp`).
+- **Configuration in `$LARP_HOME/mcp.json` and `.larp/mcp.json`**, not `settings.json` as the ticket said: pi keeps it in
+  its own `mcp.json`, and the shared `mcpServers` shape means a server entry from pi, Claude Desktop or Cursor can be
+  pasted in unchanged. Fields: stdio (`command`, `args`, `env`, `cwd`), streamable HTTP (`url`, `headers`), and `enabled`,
+  `description`, `timeout` (seconds, default 60) and `exposure` (`deferred` by default, `direct`, `hidden`; pi's
+  `codemode` is read as `deferred`). `${NAME}` in `env` and `headers` values is an environment variable. A project entry
+  without `command` or `url` overrides only `enabled` and `exposure` of the global entry (pi's rule). Mistakes are logged
+  and the entry skipped; a broken file never stops larp.
+- **Project servers need approval**: they start programs the repository chose. Before the first request the person is
+  asked once (the approval dialog, tier high); "always" is stored in `$LARP_HOME/mcp-trust.json` with the SHA-256 of the
+  file, so a changed file is asked about again. With no approver (print mode, `larp-rpc`) they are skipped with a warning.
+  Overrides start nothing and need no approval.
+- **Tools** are pi's `mcp__<server>__<tool>` (sanitized, at most 64 characters, a hash suffix on clashes), with the
+  server's description and input schema (given `"type": "object"` when missing). Calls go through the permission layer like
+  any tool. A server error result is an error result; a timeout or a server that dies is an error result for that call,
+  and the next call connects again. Text over 20 KB is cut in the middle (pi's and Codex's format).
+- **Lifecycle**: servers connect when the first request is prepared, waiting up to 10 s; slower servers register their
+  tools when they are ready (they appear in a later request, and `tool_search` finds them). Direct tools registered by
+  the first request are added to it. Servers stop when the agent's session ends. Each agent has its own connections;
+  subagents get none (they inherit only the permission and decision layers). `headless.RunTask` adds MCP only when the
+  caller passes the extension, so the benchmark is unaffected.
+
+**Not done (pi has them).** OAuth sign-in (an HTTP server that answers 401 fails to connect), MCP resources, `/mcp`,
+per-tool `toolExposure` (reported as ignored), tool-list change notifications, saving cut or binary output to files,
+progress updates, and server instructions as `tool_search` namespaces.

@@ -61,6 +61,13 @@ linters:
           deny:
             - pkg: "github.com/maximhq/bifrost"
               desc: "only core/bifrostx may import Bifrost (D-061)"
+        mcp-sdk-only-in-mcp:
+          files:
+            - "$all"
+            - "!**/core/mcp/**"
+          deny:
+            - pkg: "github.com/modelcontextprotocol/go-sdk"
+              desc: "only core/mcp may import the MCP SDK (D-102)"
         engine-no-charm:
           files:
             - "$all"

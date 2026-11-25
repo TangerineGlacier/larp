@@ -8,11 +8,11 @@ PLAN D3: list and call MCP tools with the official Go MCP SDK; register them as 
 
 ## Acceptance criteria
 
-- [ ] Servers from `settings.json` and `.larp/mcp.json` (stdio and streamable HTTP); project servers need the user's approval once (a project-trust rule, as pi's `.pi/mcp.json`)
-- [ ] Tools registered with `ExposureDeferred` under `mcp__<server>__<tool>`; found through `tool_search`
-- [ ] Every MCP call goes through the permission hook (CORE-101/102)
-- [ ] Server crash or timeout is a tool error, not a run failure; servers stop when the agent closes
-- [ ] Tests against an in-process MCP server
+- [x] Servers from `$LARP_HOME/mcp.json` (not `settings.json`, see D-102) and `.larp/mcp.json` (stdio and streamable HTTP); project servers need the user's approval once (a project-trust rule, as pi's `.pi/mcp.json`)
+- [x] Tools registered with `ExposureDeferred` under `mcp__<server>__<tool>`; found through `tool_search`
+- [x] Every MCP call goes through the permission hook (CORE-101/102)
+- [x] Server crash or timeout is a tool error, not a run failure; servers stop when the agent closes
+- [x] Tests against an in-process MCP server
 
 ## Design notes
 

@@ -33,6 +33,7 @@
     "github.com/TangerineGlacier/larp/core/internal/textedit": 90,
     "github.com/TangerineGlacier/larp/core/internal/toolbin": 80,
     "github.com/TangerineGlacier/larp/core/larptest": 90,
+    "github.com/TangerineGlacier/larp/core/mcp": 85,
     "github.com/TangerineGlacier/larp/core/permission": 90,
     "github.com/TangerineGlacier/larp/core/prompt": 90,
     "github.com/TangerineGlacier/larp/core/rpc": 90,
