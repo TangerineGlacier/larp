@@ -38,6 +38,7 @@ func init() {
 		{"new", "", "start a new session", (*tuiModel).cmdNew, "Session"},
 		{"fork", "", "branch a new session from an earlier message", (*tuiModel).cmdFork, "Session"},
 		{"name", "<text>", "name this session", (*tuiModel).cmdName, "Session"},
+		{"compact", "[focus]", "compact the context now; the text says what to keep", (*tuiModel).cmdCompact, "Session"},
 		{"children", "", "list this session's subagents; open one's transcript", (*tuiModel).cmdChildren, "Agents"},
 		{"jobs", "", "list background jobs; show one's output or kill it", (*tuiModel).cmdJobs, "Agents"},
 		{"copy", "[n]", "copy code block n (default: the last one)", (*tuiModel).cmdCopy, "Transcript"},
@@ -230,4 +231,30 @@ func (m *tuiModel) cmdCopy(args string) tea.Cmd {
 		idx = n
 	}
 	return m.copyCodeBlock(idx)
+}
+
+// cmdCompact compacts the context now (TUI-029), with args as instructions for the summary. The
+// compaction is a run of its own: its events show as an automatic one's do, and esc stops it.
+func (m *tuiModel) cmdCompact(args string) tea.Cmd {
+	if m.running {
+		m.fail("compaction can run once the agent is idle (esc aborts)")
+		return nil
+	}
+	if len(m.agent.Messages()) == 0 {
+		m.fail("nothing to compact yet")
+		return nil
+	}
+	if _, err := m.agent.CompactWith(m.ctx, args); err != nil {
+		if errors.Is(err, agent.ErrBusy) {
+			m.fail("compaction can run once the agent is idle (esc aborts)")
+		} else {
+			m.appendError("compact", err.Error())
+		}
+		return nil
+	}
+	m.manualCompact = true
+	m.running = true
+	m.state = stateWorking
+	m.status = "compacting"
+	return m.spin.Tick
 }

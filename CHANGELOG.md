@@ -5,6 +5,9 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **`/compact [focus]`** (TUI-029): compacts the context now, with the text as instructions for what to keep; the
+  transcript says how far it shrank (or that everything is recent), esc stops it, and it waits while the agent runs.
+
 - **The models.dev list refreshes once a day and every 8 hours** (CORE-130; D-101 amended): the cached copy is stale
   when it is from an earlier day or 8 hours old (it was an hour), so the first TUI start of a day fetches it; a TUI that
   stays open checks every 30 minutes and fetches again when it goes stale. The built-in snapshot and the cached copy

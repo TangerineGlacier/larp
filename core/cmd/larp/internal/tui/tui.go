@@ -109,15 +109,18 @@ type tuiModel struct {
 	last         lastKind
 	chatted      bool // something was said in this session: the start screen gives way
 
-	width       int
-	height      int
-	status      string
-	state       tuiState
-	running     bool
-	quitting    bool
-	pickSession bool // open the /resume list at start (Options.PickSession)
-	quitArm     int  // a ctrl+c's generation until quitWindow passes; 0 when none is pending
-	quitGen     int  // the last generation given, so a late disarm does not end a newer press
+	width         int
+	height        int
+	status        string
+	state         tuiState
+	running       bool
+	quitting      bool
+	pickSession   bool // open the /resume list at start (Options.PickSession)
+	manualCompact bool // a /compact is under way: its result goes in the transcript (TUI-029)
+	compactNoted  bool // the engine explained the /compact's outcome (skipped, failed)
+	compactFrom   int  // the context's tokens when the compaction under way started
+	quitArm       int  // a ctrl+c's generation until quitWindow passes; 0 when none is pending
+	quitGen       int  // the last generation given, so a late disarm does not end a newer press
 }
 
 // quitWindow is how long after a ctrl+c another one quits.
@@ -690,6 +693,7 @@ func (m *tuiModel) apply(e contract.Event) {
 		m.status = fmt.Sprintf("retry %d in %.1fs: %s", e.Attempt, float64(e.DelayMs)/1000, firstLine(e.Error.Message))
 	case *contract.CompactionStart:
 		m.phase = "COMPACT"
+		m.compactFrom = e.TokensBefore
 		m.status = fmt.Sprintf("compacting (%s, %s tokens)", e.Reason, shortTokens(int64(e.TokensBefore)))
 	case *contract.CompactionEnd:
 		m.phase = ""
@@ -698,10 +702,32 @@ func (m *tuiModel) apply(e contract.Event) {
 		} else {
 			m.status = "compacted to " + shortTokens(int64(e.TokensAfter)) + " tokens"
 		}
+		if m.manualCompact {
+			switch {
+			case e.Aborted:
+				m.appendInfo("Compaction aborted: the context is as it was.")
+			case m.compactNoted: // the engine said why already
+			case e.TokensAfter >= m.compactFrom:
+				m.appendInfo(fmt.Sprintf("Nothing to compact yet: the context (%s tokens) is all recent.", shortTokens(int64(m.compactFrom))))
+			default:
+				m.appendInfo(fmt.Sprintf("Compacted the context: %s → %s tokens. The transcript above stays on screen.",
+					shortTokens(int64(m.compactFrom)), shortTokens(int64(e.TokensAfter))))
+			}
+		}
 	case *contract.ErrorEvent:
-		m.appendError("error", e.Message)
+		switch {
+		case m.manualCompact && e.Code == "compaction_skipped":
+			m.appendInfo(e.Message) // the answer to /compact, not a failure
+			m.compactNoted = true
+		case m.manualCompact && strings.HasPrefix(e.Code, "compaction_"):
+			m.appendError("compact", e.Message)
+			m.compactNoted = true
+		default:
+			m.appendError("error", e.Message)
+		}
 	case *contract.AgentEnd:
 		m.running = false
+		m.manualCompact, m.compactNoted = false, false
 		m.phase = ""
 		m.steering, m.followUp = 0, 0
 		clear(m.activeTools)
@@ -716,7 +742,10 @@ func (m *tuiModel) apply(e contract.Event) {
 		default:
 			m.state = stateReady
 		}
-		m.status = fmt.Sprintf("%s · %d turns · %s in / %s out", e.Reason, e.Turns, shortTokens(e.Usage.InputTokens), shortTokens(e.Usage.OutputTokens))
+		if e.Turns > 0 || !strings.HasPrefix(m.status, "compacted to ") {
+			// A compaction-only run (/compact) keeps its "compacted to" status.
+			m.status = fmt.Sprintf("%s · %d turns · %s in / %s out", e.Reason, e.Turns, shortTokens(e.Usage.InputTokens), shortTokens(e.Usage.OutputTokens))
+		}
 		if m.quitArm != 0 {
 			m.status += " · " + quitHint // the run a ctrl+c stopped ended; a second one still quits
 		}
