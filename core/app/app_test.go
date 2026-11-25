@@ -16,6 +16,7 @@ import (
 	"go.uber.org/goleak"
 
 	"github.com/TangerineGlacier/larp/core/bifrostx"
+	"github.com/TangerineGlacier/larp/core/compaction"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/decide/route"
 	"github.com/TangerineGlacier/larp/core/larptest"
@@ -559,4 +560,60 @@ func TestModelsRefreshedWhileOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitHits(2)
+}
+
+// TestSummaryCompactorKeepsTheSettingsTail: the summary compactor keeps settings.json's
+// keepRecentTokens, as the digest does; it kept its default 20k, so a small history was never
+// summarized.
+func TestSummaryCompactorKeepsTheSettingsTail(t *testing.T) {
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "settings.json"), []byte(`{"compaction":{"keepRecentTokens":200}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	long := strings.Repeat("words to fill the context ", 200)
+	p := larptest.NewMockProvider(
+		larptest.Turn().Text("first: "+long).Build(),
+		larptest.Turn().Text("second: "+long).Build(),
+		larptest.Turn().Text("A SUMMARY OF IT ALL").Build(),
+	)
+	rt := open(t, Config{Home: home, Provider: p, NoSession: true, Compactor: "summary"})
+	for _, q := range []string{"one", "two"} {
+		r, err := rt.Agent().PromptText(context.Background(), q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Wait()
+	}
+	r, err := rt.Agent().Compact(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res := r.Wait(); !res.Compacted || p.Calls() != 3 {
+		t.Fatalf("compacted %v after %d model calls; want a summary from the third", res.Compacted, p.Calls())
+	}
+	var summary string
+	for _, m := range rt.Agent().Messages() {
+		if s, ok := m.(*contract.CompactionSummaryMessage); ok {
+			summary = s.Summary
+		}
+	}
+	if !strings.Contains(summary, "A SUMMARY OF IT ALL") {
+		t.Errorf("summary %q", summary)
+	}
+}
+
+func TestNewCompactor(t *testing.T) {
+	cs := compaction.Settings{KeepRecentTokens: 1234}
+	for _, name := range []string{"", "digest"} {
+		if c, err := NewCompactor(name, cs); c != nil || err != nil {
+			t.Errorf("%q: %v %v", name, c, err)
+		}
+	}
+	c, err := NewCompactor("summary", cs)
+	if s, ok := c.(*compaction.Summary); err != nil || !ok || s.KeepRecentTokens != 1234 {
+		t.Errorf("summary: %#v %v", c, err)
+	}
+	if _, err := NewCompactor("magic", cs); err == nil || !strings.Contains(err.Error(), `not "magic"`) {
+		t.Errorf("unknown: %v", err)
+	}
 }

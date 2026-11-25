@@ -5,6 +5,10 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **Fixed: the summary compactor ignored `compaction.keepRecentTokens`** (found in TUI-029): `--compactor summary`, in
+  larp and `larp-rpc`, always kept its default 20k recent tokens, so a smaller setting never took effect and short
+  histories were never summarized. Both now build it with `app.NewCompactor` from the settings, as the digest is.
+
 - **`!command` runs a shell command from the prompt** (TUI-028): in the working directory, with the bash tool's
   environment and output limits, without a model turn; it shows like a bash call (last lines while running, then a
   folded summary with the exit code; ctrl+o expands) and joins the conversation, so the model sees it next turn.

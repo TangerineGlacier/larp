@@ -30,7 +30,6 @@ import (
 
 	"github.com/TangerineGlacier/larp/core/app"
 	_ "github.com/TangerineGlacier/larp/core/bifrostx" // registers the real providers
-	"github.com/TangerineGlacier/larp/core/compaction"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/headless"
 	"github.com/TangerineGlacier/larp/core/larptest"
@@ -155,12 +154,8 @@ func serve(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writ
 	if st.PermissionConfig().AllowWritesOutsideCWD {
 		opts.Tools = builtin.All(builtin.Options{AllowWritesOutsideCWD: true})
 	}
-	switch f.compactor {
-	case "digest":
-	case "summary":
-		opts.Compactor = &compaction.Summary{}
-	default:
-		return fmt.Errorf(`--compactor must be "digest" or "summary", not %q`, f.compactor)
+	if opts.Compactor, err = app.NewCompactor(f.compactor, cs); err != nil { // keeps settings.json's keepRecentTokens
+		return err
 	}
 	opts.Store = store
 	logger.Debug("serving", "cwd", f.cwd, "model", provider.Info().ID)

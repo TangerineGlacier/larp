@@ -418,14 +418,25 @@ func (r *Runtime) agentOptions(cfg Config) (agent.Options, error) {
 			return prompts.Build(ctx, pc)
 		},
 	}
-	switch cfg.Compactor {
-	case "", "digest":
-	case "summary":
-		opts.Compactor = &compaction.Summary{}
-	default:
-		return agent.Options{}, fmt.Errorf(`--compactor must be "digest" or "summary", not %q`, cfg.Compactor)
+	c, err := NewCompactor(cfg.Compactor, cs)
+	if err != nil {
+		return agent.Options{}, err
 	}
+	opts.Compactor = c
 	return opts, nil
+}
+
+// NewCompactor returns the compactor --compactor names, set up from settings.json's compaction
+// settings: nil for "digest" (or ""), which the agent builds itself from the same settings, and a
+// summary compactor that keeps the same recent tail (keepRecentTokens) for "summary".
+func NewCompactor(name string, cs compaction.Settings) (contract.Compactor, error) {
+	switch name {
+	case "", "digest":
+		return nil, nil
+	case "summary":
+		return &compaction.Summary{KeepRecentTokens: cs.KeepRecent()}, nil
+	}
+	return nil, fmt.Errorf(`--compactor must be "digest" or "summary", not %q`, name)
 }
 
 // chooseModel sets the provider and thinking level. A resumed session keeps its own model and level

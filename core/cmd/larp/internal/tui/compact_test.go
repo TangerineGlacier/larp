@@ -88,7 +88,7 @@ func TestCompactCommand(t *testing.T) {
 // summary compactor asks the model, which is slow here, so there is time to press esc.
 func TestCompactCommandAbort(t *testing.T) {
 	defer verifyNoLeaks(t)
-	// The summary compactor keeps its default 20k recent tokens, so the history is larger.
+	// Long replies: the summary compactor sends them to the model, which is slow here.
 	long := strings.Repeat("words to fill the context ", 1200)
 	var turns []larptest.TurnScript
 	for range 5 {
