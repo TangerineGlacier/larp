@@ -183,6 +183,7 @@ func (m *tuiModel) switched(prefill string) tea.Cmd {
 	clear(m.activeTools)
 	clear(m.toolArgs)
 	m.stream.Reset()
+	m.think.reset()
 	m.last, m.state, m.phase = blockNone, stateReady, ""
 	m.chatted = false
 	m.steering, m.followUp = 0, 0

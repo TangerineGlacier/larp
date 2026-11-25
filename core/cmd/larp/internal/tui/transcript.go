@@ -11,9 +11,12 @@ import (
 // window opening beside the terminal) re-wraps everything. The last rendering is cached per width.
 type block struct {
 	render func(width int) string
+	full   func(width int) string // the expanded form of a collapsible block (TUI-019); nil if it has none
+	open   bool                   // show full instead of render
 	kind   blockKind
 	out    string
-	width  int // the width out was rendered for; 0: not rendered yet
+	width  int  // the width out was rendered for; 0: not rendered yet
+	outFor bool // the open state out was rendered for
 }
 
 // blockKind marks blocks the layout needs to recognise.
@@ -26,8 +29,13 @@ const (
 )
 
 func (b *block) view(width int) string {
-	if b.width != width {
-		b.out, b.width = b.render(width), width
+	if b.width != width || b.outFor != b.open {
+		if b.open && b.full != nil {
+			b.out = b.full(width)
+		} else {
+			b.out = b.render(width)
+		}
+		b.width, b.outFor = width, b.open
 	}
 	return b.out
 }
@@ -36,6 +44,9 @@ func (b *block) view(width int) string {
 func (b *block) set(render func(width int) string) {
 	b.render, b.width = render, 0
 }
+
+// collapsible reports whether the block has an expanded form.
+func (b *block) collapsible() bool { return b.full != nil }
 
 // add appends a block and returns it.
 func (m *tuiModel) add(kind blockKind, render func(width int) string) *block {

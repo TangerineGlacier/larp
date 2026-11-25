@@ -1,0 +1,12 @@
+{
+  "turns": [
+    {
+      "thinking": "The user wants to know what is in the workspace.\nI should list the files first, then read the README if there is one.\nListing is read-only, so it will not need an approval.\nAfter that I can summarise what the project is.",
+      "text": "Let me look around first.",
+      "toolCalls": [{"name": "ls", "args": {}}],
+      "chunk": 6,
+      "delayMs": 60
+    },
+    {"thinking": "The directory is empty, so there is nothing to summarise.", "text": "The workspace is empty: no files yet.", "chunk": 8, "delayMs": 40}
+  ]
+}

@@ -35,6 +35,10 @@ var (
 	tuiOkStyle     = lipgloss.NewStyle().Foreground(colOK)
 	tuiKeyStyle    = lipgloss.NewStyle().Foreground(colMuted).Bold(true)
 
+	// Thinking (TUI-018): dim and italic, set apart from the reply.
+	tuiThinkHead = lipgloss.NewStyle().Foreground(colMuted).Italic(true)
+	tuiThinkText = lipgloss.NewStyle().Foreground(colFaint).Italic(true)
+
 	// Diffs (TUI-017): foreground colours only, so they read on any background (TUI-016).
 	tuiDiffAdd    = lipgloss.NewStyle().Foreground(colOK)
 	tuiDiffDel    = lipgloss.NewStyle().Foreground(colErr)

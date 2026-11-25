@@ -88,6 +88,7 @@ type tuiModel struct {
 	codeBlocks  []codeBlock
 	copyFn      func(string) error
 	stream      strings.Builder
+	think       thinking                   // the streaming message's reasoning (TUI-018)
 	activeTools map[string]*block          // a running tool call's progress line
 	toolArgs    map[string]json.RawMessage // a running tool call's arguments (a new file's diff)
 	pendingMsgs []string
@@ -198,6 +199,7 @@ func (m *tuiModel) seedHistory(msgs contract.Messages) {
 				m.editor.remember(text)
 			}
 		case *contract.AssistantMessage:
+			m.appendReasoning(msg.Content, 0)
 			if text := msg.Content.Text(); text != "" {
 				m.appendAssistantMarkdown(text)
 			}
@@ -436,13 +438,16 @@ func (m *tuiModel) apply(e contract.Event) {
 		m.status = fmt.Sprintf("turn %d", e.Turn)
 	case *contract.MessageStart:
 		m.phase = ""
+		m.think.reset()
 	case *contract.QueueUpdate:
 		m.steering, m.followUp = e.Steering, e.FollowUp
 	case *contract.UsageReport:
 		m.refreshStats()
 	case *contract.ThinkingDelta:
 		m.status = "thinking"
+		m.think.add(e.Delta, time.Now())
 	case *contract.TextDelta:
+		m.think.stop(time.Now())
 		m.stream.WriteString(e.Delta)
 		m.status = "writing"
 	case *contract.ToolExecutionStart:
@@ -479,6 +484,9 @@ func (m *tuiModel) apply(e contract.Event) {
 			m.appendUser(msg.Content.Text())
 		case *contract.AssistantMessage:
 			m.stream.Reset()
+			m.think.stop(time.Now())
+			m.appendReasoning(msg.Content, m.think.took())
+			m.think.reset()
 			if text := msg.Content.Text(); text != "" {
 				m.appendAssistantMarkdown(text)
 			}
@@ -614,8 +622,8 @@ func (m *tuiModel) copyCodeBlock(index int) tea.Cmd {
 
 func (m *tuiModel) refresh() {
 	content := m.transcript(m.width)
-	if m.stream.Len() > 0 {
-		// Laid out as appendAssistantMarkdown will lay out the finished message.
+	if live := m.liveTail(); len(live) > 0 {
+		// Laid out as the finished message will be.
 		var head []string
 		switch {
 		case m.last != blockAssistant:
@@ -623,14 +631,13 @@ func (m *tuiModel) refresh() {
 				head = append(head, "")
 			}
 			head = append(head, assistantLabel())
-		case !m.afterLabel():
+		case !m.afterLabel() && m.stream.Len() > 0 && m.think.text.Len() == 0:
 			head = append(head, "")
 		}
-		rendered := m.markdown(m.stream.String(), len(m.codeBlocks)+1)(m.width)
 		if content != "" {
 			content += "\n"
 		}
-		content += strings.Join(append(head, rendered), "\n")
+		content += strings.Join(append(head, live...), "\n")
 	}
 	// Follow new output only when the transcript is already at the bottom: someone who scrolled up
 	// to read keeps their place until they scroll back down or send something.
@@ -639,6 +646,26 @@ func (m *tuiModel) refresh() {
 	if follow {
 		m.view.GotoBottom()
 	}
+}
+
+// liveTail is the message being streamed: its reasoning (streaming, or collapsed once text
+// follows), then its text.
+func (m *tuiModel) liveTail() []string {
+	var out []string
+	if t := m.think.text.String(); t != "" {
+		if m.stream.Len() == 0 {
+			out = append(out, renderThinkingLive(t, m.width))
+		} else {
+			out = append(out, renderThinkingCollapsed(&contract.ThinkingBlock{Thinking: t}, m.think.took(), m.width))
+		}
+	}
+	if m.stream.Len() > 0 {
+		if len(out) > 0 {
+			out = append(out, "")
+		}
+		out = append(out, m.markdown(m.stream.String(), len(m.codeBlocks)+1)(m.width))
+	}
+	return out
 }
 
 // bottom renders what sits between the transcript and the status bar: the approval question, the
