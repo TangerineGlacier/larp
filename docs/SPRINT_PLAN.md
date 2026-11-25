@@ -73,7 +73,7 @@ subscription credentials, so Anthropic stays on API keys (see the Sprint T1 revi
 | T1 | TUI on app.Runtime: models, keys and approvals | TUI decoupled; /model, /login, approvals | 17 | 17 / 0 / 0 |
 | T2 | TUI as a daily driver | A full day in the TUI: editor, sessions, footer, transcript | 19 | 19 / 0 / 0 |
 | T3 | TUI controls and reach | Approvals over RPC, approval rules, custom providers | 11 | 5 / 6 / 0 |
-| T4 | TUI enhancements | Diffs, thinking, collapsible output, settings view, speed, light terminals | 27 | 13 / 14 / 0 |
+| T4 | TUI enhancements | Diffs, thinking, collapsible output, model picker, settings view, speed, light terminals | 30 | 11 / 19 / 0 |
 
 ## 2. Sprints
 
@@ -2915,7 +2915,7 @@ settings have one view, and the TUI stays fast and readable on long sessions and
 from the team's list; MCP and tool search are Tejas's (CORE-116 to CORE-121) and not in this sprint. TUI-011 is split
 into TUI-017 to TUI-020; TUI-007 moves here from T2, TUI-015 and TUI-016 from T3.
 
-**Committed points:** 27
+**Committed points:** 30 (27 planned, TUI-025 added the same day)
 
 **Build order:** TUI-017 first (diffs), then TUI-018 and TUI-019, then TUI-020; TUI-007 any time; the rest after.
 
@@ -2932,6 +2932,7 @@ into TUI-017 to TUI-020; TUI-007 moves here from T2, TUI-015 and TUI-016 from T3
 | [TUI-022](tickets/TUI-022.md) | Paste images into the prompt | 2 | Should-have | TUI-008 |
 | [TUI-023](tickets/TUI-023.md) | See running subagents and background jobs | 3 | Should-have | CORE-127, CORE-128 |
 | [TUI-024](tickets/TUI-024.md) | Slash commands and help: the "/" polish | 2 | Should-have | TUI-008 |
+| [TUI-025](tickets/TUI-025.md) | A better model picker (added 2026-11-25) | 3 | Should-have | TUI-003 |
 
 Must-have: 11 points (TUI-007, TUI-017 to TUI-020). TUI-016 is raised from Nice-to-have to Should-have (on the team's
 list). Not ticketed here, from the same list: agent memory, telemetry and OAuth (core, not TUI; OAuth stays limited to
@@ -2993,6 +2994,7 @@ flowchart LR
     TUI022["TUI-022<br/>Image paste"]
     TUI023["TUI-023<br/>Subagents view"]
     TUI024["TUI-024<br/>/ polish"]
+    TUI025["TUI-025<br/>Model picker"]
   end
   TUI001 --> TUI002 --> TUI003
   TUI001 --> TUI004
@@ -3002,6 +3004,7 @@ flowchart LR
   TUI008 --> TUI017 --> TUI019 --> TUI015
   TUI008 --> TUI018 & TUI021 & TUI022 & TUI024
   TUI017 & TUI018 & TUI019 --> TUI020
+  TUI003 --> TUI025
   TUI004 --> TUI012 & TUI013
   TUI002 --> TUI014
 ```

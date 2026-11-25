@@ -122,6 +122,13 @@ func (r *Runtime) Models() []ModelOption {
 	return out
 }
 
+// RecentModels returns the models last switched to ("provider/id"), the latest first.
+func (r *Runtime) RecentModels() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.settings.RecentModels)
+}
+
 // HasModel reports whether a real model is in use (false while the runtime waits for /model).
 func (r *Runtime) HasModel() bool {
 	_, none := r.Agent().Provider().(unconfigured)
@@ -163,6 +170,11 @@ func (r *Runtime) SwitchModel(ref string) (contract.ModelInfo, string, error) {
 	warning := c.Warning
 	if err := settings.SaveDefaultModel(r.home, info.Provider, info.ID); err != nil {
 		warning = strings.TrimSpace(warning + " (not saved as the default: " + err.Error() + ")")
+	}
+	if recent, err := settings.SaveRecentModel(r.home, info.Provider+"/"+info.ID); err == nil {
+		r.mu.Lock()
+		r.settings.RecentModels = recent
+		r.mu.Unlock()
 	}
 	r.notice = ""
 	return info, warning, nil

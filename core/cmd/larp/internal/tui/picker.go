@@ -9,6 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/TangerineGlacier/larp/core/app"
+	"github.com/TangerineGlacier/larp/core/contract"
 )
 
 // pickerKind is what a picker chooses.
@@ -29,6 +30,15 @@ type pickItem struct {
 	ready   bool // the provider has a key
 	current bool
 	search  string // lower-case text the filter matches against
+
+	// The model picker's extras (model_picker.go).
+	header bool     // a section heading: shown, never selected
+	group  string   // the section it belongs to ("Recent", a provider)
+	cols   []string // aligned columns, drawn instead of label and detail
+	note   string   // the line under the list while it is selected
+	hidden bool     // an older or special-purpose model, shown with tab or when nothing else matches
+	fuzzy  []string // compact names a filter word may match as a subsequence
+	model  *contract.ModelInfo
 }
 
 // picker is a filterable list that replaces the transcript while it is open.
@@ -42,6 +52,15 @@ type picker struct {
 	top    int // first shown row
 	width  int
 	height int
+
+	// The model picker's state (model_picker.go).
+	headers  map[string]string // a section's heading text, by group
+	showAll  bool              // tab: show hidden models too
+	hiddenN  int               // hidden models that match the filter
+	fellBack bool              // nothing else matched, so hidden models are shown
+	level    contract.ThinkingLevel
+	levelSet bool  // ←/→ chose a thinking level
+	colW     []int // column widths over the shown rows
 }
 
 func newPicker(kind pickerKind, title string, items []pickItem, width, height int) *picker {
@@ -61,8 +80,9 @@ func newPicker(kind pickerKind, title string, items []pickItem, width, height in
 	}
 	p.apply()
 	for i, it := range p.shown {
-		if it.current {
+		if it.current && !it.header {
 			p.cursor = i
+			break
 		}
 	}
 	p.scroll()
@@ -83,11 +103,22 @@ func (p *picker) setHeight(h int) {
 	}
 }
 
-// rows is how many items fit: the height less the title, the filter and the footer.
-func (p *picker) rows() int { return max(p.height-4, 1) }
+// rows is how many items fit: the height less the title, the filter and the footer (and, in the
+// model picker, the selected model's line and its thinking level).
+func (p *picker) rows() int {
+	if p.kind == pickModel {
+		return max(p.height-6, 1)
+	}
+	return max(p.height-4, 1)
+}
 
-// apply filters the items: every word of the filter must appear.
+// apply filters the items: every word of the filter must appear. The model picker has its own
+// rules (applyModels).
 func (p *picker) apply() {
+	if p.kind == pickModel {
+		p.applyModels()
+		return
+	}
 	words := strings.Fields(strings.ToLower(p.filter.Value()))
 	p.shown = p.shown[:0]
 	for _, it := range p.all {
@@ -110,6 +141,9 @@ func (p *picker) scroll() {
 	n := p.rows()
 	if p.cursor < p.top {
 		p.top = p.cursor
+		if p.top > 0 && p.shown[p.top-1].header {
+			p.top-- // keep the selected row's heading in view
+		}
 	}
 	if p.cursor >= p.top+n {
 		p.top = p.cursor - n + 1
@@ -117,22 +151,73 @@ func (p *picker) scroll() {
 	p.top = max(min(p.top, len(p.shown)-n), 0)
 }
 
+// move moves the selection by d rows, skipping headings. A single step wraps at the ends; a page
+// (pgup, pgdown) stops there.
 func (p *picker) move(d int) {
-	if len(p.shown) == 0 {
+	n := len(p.shown)
+	if n == 0 || d == 0 {
 		return
 	}
-	p.cursor = (p.cursor + d + len(p.shown)) % len(p.shown)
+	if d == 1 || d == -1 {
+		at := p.cursor
+		for range n {
+			at = (at + d + n) % n
+			if !p.shown[at].header {
+				p.cursor = at
+				break
+			}
+		}
+		p.scroll()
+		return
+	}
+	step := 1
+	if d < 0 {
+		step = -1
+	}
+	at := min(max(p.cursor+d, 0), n-1)
+	for at >= 0 && at < n && p.shown[at].header {
+		at += step
+	}
+	if at >= 0 && at < n {
+		p.cursor = at
+	}
+	p.scroll()
+}
+
+// last selects the last row.
+func (p *picker) last() {
+	for i := len(p.shown) - 1; i >= 0; i-- {
+		if !p.shown[i].header {
+			p.cursor = i
+			break
+		}
+	}
+	p.scroll()
+}
+
+// first selects the first row that is not a heading.
+func (p *picker) first() {
+	p.cursor, p.top = 0, 0
+	for i, it := range p.shown {
+		if !it.header {
+			p.cursor = i
+			break
+		}
+	}
 	p.scroll()
 }
 
 func (p *picker) selected() (pickItem, bool) {
-	if p.cursor < len(p.shown) {
+	if p.cursor < len(p.shown) && !p.shown[p.cursor].header {
 		return p.shown[p.cursor], true
 	}
 	return pickItem{}, false
 }
 
 func (p *picker) view() string {
+	if p.kind == pickModel {
+		return p.modelView()
+	}
 	out := []string{tuiBrandStyle.Render(" " + p.title), " " + p.filter.View()}
 	n := p.rows()
 	end := min(p.top+n, len(p.shown))
@@ -176,42 +261,6 @@ func (p *picker) renderRow(it pickItem, selected bool) string {
 	label := labelStyle.Render(it.label)
 	room := p.width - lipgloss.Width(label) - 7
 	return " " + cursor + mark + label + "  " + tuiStatusStyle.Render(truncate(it.detail, room))
-}
-
-// openModelPicker opens the model picker, optionally pre-filtered.
-func (m *tuiModel) openModelPicker(filter string) {
-	var items []pickItem
-	for _, o := range m.rt.Models() {
-		items = append(items, pickItem{
-			value: o.Ref(), label: o.Ref(), detail: modelDetail(o), ready: o.Ready, current: o.Current,
-		})
-	}
-	m.picker = newPicker(pickModel, "Switch model", items, m.width, m.view.Height())
-	if filter != "" {
-		m.picker.filter.SetValue(filter)
-		m.picker.apply()
-	}
-	m.layout()
-}
-
-func modelDetail(o app.ModelOption) string {
-	var parts []string
-	if o.Info.DisplayName != "" && o.Info.DisplayName != o.Info.ID {
-		parts = append(parts, o.Info.DisplayName)
-	}
-	if o.Info.ContextWindow > 0 {
-		parts = append(parts, shortTokens(int64(o.Info.ContextWindow))+" ctx")
-	}
-	if pr := o.Info.Pricing; pr != nil {
-		parts = append(parts, fmt.Sprintf("$%.2f/$%.2f per Mtok", pr.InputPerMTok, pr.OutputPerMTok))
-	}
-	if o.Info.SupportsThinking {
-		parts = append(parts, "thinking")
-	}
-	if !o.Ready {
-		parts = append(parts, "needs key")
-	}
-	return strings.Join(parts, " · ")
 }
 
 // openProviderPicker opens the provider list for /login.
@@ -262,10 +311,30 @@ func (m *tuiModel) pickerKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "pgdown":
 		p.move(p.rows())
 		return nil
+	case "home":
+		p.first()
+		return nil
+	case "end":
+		p.last()
+		return nil
+	case "tab":
+		if p.kind == pickModel {
+			p.showAll = !p.showAll
+			p.apply()
+		}
+		return nil
+	case "left", "right":
+		if p.kind == pickModel {
+			p.stepThinking(map[string]int{"left": -1, "right": 1}[msg.String()])
+			return nil
+		}
 	case "enter":
 		it, ok := p.selected()
 		typed := strings.TrimSpace(p.filter.Value())
 		kind := p.kind
+		if kind == pickModel && ok {
+			it.value = p.chosenRef(it)
+		}
 		m.closePicker()
 		var cmd tea.Cmd
 		switch {
@@ -295,6 +364,7 @@ func (m *tuiModel) pickerInput(msg tea.Msg) tea.Cmd {
 	if p.filter.Value() != before {
 		p.cursor, p.top = 0, 0
 		p.apply()
+		p.first()
 	}
 	return cmd
 }

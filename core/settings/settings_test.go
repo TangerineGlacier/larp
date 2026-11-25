@@ -2,8 +2,10 @@ package settings
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -23,7 +25,7 @@ func writeSettings(t *testing.T, body string) string {
 
 func TestLoad(t *testing.T) {
 	s, err := Load(t.TempDir())
-	if err != nil || s != (Settings{}) {
+	if err != nil || !reflect.DeepEqual(s, Settings{}) {
 		t.Fatalf("missing file: %+v %v", s, err)
 	}
 	home := writeSettings(t, `{"defaultProvider":"anthropic","defaultModel":"claude-sonnet-5-5","defaultThinkingLevel":"high",
@@ -335,5 +337,29 @@ func TestEvictionSettings(t *testing.T) {
 	if got.KeepRecentTurns != 3 || got.MaxItems != 4 || got.EveryTurns != compaction.DefaultEvictEveryTurns ||
 		got.MinItemTokens != compaction.DefaultEvictMinItemTokens || got.MinSavedTokens != compaction.DefaultEvictMinSavedTokens {
 		t.Errorf("configured %+v", got)
+	}
+}
+
+func TestSaveRecentModel(t *testing.T) {
+	home := writeSettings(t, `{"defaultModel":"x","recentModels":["a/1","b/2"],"someOtherPiSetting":true}`)
+	got, err := SaveRecentModel(home, "b/2")
+	if err != nil || !reflect.DeepEqual(got, []string{"b/2", "a/1"}) {
+		t.Fatalf("move to front: %v %v", got, err)
+	}
+	for i := range MaxRecentModels + 2 {
+		if got, err = SaveRecentModel(home, fmt.Sprintf("p/%d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(got) != MaxRecentModels || got[0] != fmt.Sprintf("p/%d", MaxRecentModels+1) {
+		t.Errorf("capped list %v", got)
+	}
+	s, err := Load(home)
+	if err != nil || !reflect.DeepEqual(s.RecentModels, got) || s.DefaultModel != "x" {
+		t.Errorf("reloaded %+v %v", s, err)
+	}
+	data, _ := os.ReadFile(filepath.Join(home, FileName))
+	if !strings.Contains(string(data), "someOtherPiSetting") {
+		t.Error("an unknown field was dropped")
 	}
 }

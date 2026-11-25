@@ -646,6 +646,8 @@ func (m *tuiModel) bottom() string {
 		return m.approvalView()
 	case m.keyEntry != nil:
 		return m.keyEntry.view(m.width)
+	case m.picker != nil:
+		return "" // the picker has its own filter; an idle input under it only confuses
 	}
 	frame := tuiInputFrame.Width(max(m.width, 12))
 	if m.running {
@@ -694,6 +696,8 @@ func (m *tuiModel) View() tea.View {
 		hints = m.approvalHints()
 	case m.keyEntry != nil:
 		hints = keyHints("enter", "save", "esc", "cancel")
+	case m.picker != nil && m.picker.kind == pickModel:
+		hints = keyHints("↑↓", "move", "←→", "thinking", "tab", "all models", "enter", "switch", "esc", "close")
 	case m.picker != nil:
 		hints = keyHints("↑↓", "move", "enter", "select", "esc", "close")
 	case len(m.editor.menu) > 0:
@@ -759,7 +763,11 @@ func (m *tuiModel) header() string {
 	}
 	if p := m.agent.Provider(); p != nil {
 		info := p.Info()
-		parts = append(parts, info.Provider+"/"+info.ID)
+		if m.rt.HasModel() {
+			parts = append(parts, info.Provider+"/"+info.ID)
+		} else {
+			parts = append(parts, "no model · /model to pick one")
+		}
 	}
 	parts = append(parts, "permissions: "+string(m.rt.PermissionMode()))
 	brand := " " + tuiBrandStyle.Render("◆ larp")

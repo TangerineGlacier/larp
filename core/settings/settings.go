@@ -51,6 +51,9 @@ type Settings struct {
 	// model's limit (a larp extra pi ignores). OpenRouter reserves credit for the whole cap, so a
 	// small balance needs one. --max-output-tokens wins over it.
 	MaxOutputTokens int `json:"maxOutputTokens,omitempty"`
+	// RecentModels are the models last switched to ("provider/id"), the latest first; the TUI's
+	// model picker lists them first. SaveRecentModel keeps it.
+	RecentModels []string `json:"recentModels,omitempty"`
 	// Eviction tunes the evict decision hook (a larp extra pi ignores); unset fields keep the
 	// defaults.
 	Eviction *compaction.EvictionSettings `json:"eviction,omitempty"`
@@ -233,6 +236,31 @@ func (s Settings) CompactionSettings() compaction.Settings {
 // model selector does. Every other field in the file, including ones larp does not read, is kept.
 func SaveDefaultModel(home, provider, model string) error {
 	return update(home, map[string]any{"defaultProvider": provider, "defaultModel": model})
+}
+
+// MaxRecentModels is how many models RecentModels keeps.
+const MaxRecentModels = 8
+
+// SaveRecentModel puts ref ("provider/id") first in home's recentModels, keeping at most
+// MaxRecentModels, and returns the new list. Every other field in the file is kept.
+func SaveRecentModel(home, ref string) ([]string, error) {
+	var out []string
+	err := edit(home, func(raw map[string]json.RawMessage) error {
+		var old []string
+		if r, ok := raw["recentModels"]; ok {
+			_ = json.Unmarshal(r, &old) // a malformed list is replaced
+		}
+		out = []string{ref}
+		for _, o := range old {
+			if o != ref && len(out) < MaxRecentModels {
+				out = append(out, o)
+			}
+		}
+		b, err := json.Marshal(out)
+		raw["recentModels"] = b
+		return err
+	})
+	return out, err
 }
 
 // SavePermissionMode records mode as permissions.mode in home's settings file, the default for
