@@ -111,6 +111,9 @@ func serve(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writ
 	if err != nil {
 		return err
 	}
+	if err := app.UseCustomProviders(st); err != nil { // settings.json's providers (TUI-014)
+		return err
+	}
 	creds, err := app.UseCredentials(home) // keys stored by larp's /login, then the environment
 	if err != nil {
 		return err

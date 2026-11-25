@@ -143,6 +143,9 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 	if r.settings, err = settings.Load(r.home); err != nil {
 		return nil, err
 	}
+	if err := UseCustomProviders(r.settings); err != nil {
+		return nil, err
+	}
 	if r.creds, err = UseCredentials(r.home); err != nil {
 		return nil, err
 	}

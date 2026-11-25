@@ -16,8 +16,8 @@ A tool that hands work to a child agent with its own context and returns only it
 - [x] Each child has its own session naming the parent's, hidden from `/resume` and `--continue`; the parent records a `larp.subagent` entry per child; the child's usage counts in the parent's totals (footer, `get_session_stats`)
 - [x] Children get the decision layer and cache breakpoints; an agent's `model` may be a tier
 - [x] Tests: unit (a fake runner), end to end with the real runner and the real permission layer, app wiring, a mutation check of the guarded behaviours
-- [ ] `larp-rpc` offers the tool (it does not build its agent through `app`; with TUI-012). Moved to TUI-012: not needed to merge
-- [ ] A view of a running child in the TUI (`/children`, or its transcript). Follow-up ticket: not needed to merge
+- [x] `larp-rpc` offers the tool: done in TUI-012 (`app.BuildExtensions`)
+- [x] A view of a running child in the TUI: done in TUI-023 (live status, `/children`)
 
 ## Details
 

@@ -56,6 +56,9 @@ type Settings struct {
 	RecentModels []string `json:"recentModels,omitempty"`
 	// TUI holds the interactive UI's own settings (TUI-021).
 	TUI *TUI `json:"tui,omitempty"`
+	// Providers adds OpenAI-compatible providers by name (TUI-014): a proxy, vLLM, LM Studio, a
+	// company gateway.
+	Providers map[string]CustomProvider `json:"providers,omitempty"`
 	// Eviction tunes the evict decision hook (a larp extra pi ignores); unset fields keep the
 	// defaults.
 	Eviction *compaction.EvictionSettings `json:"eviction,omitempty"`
@@ -238,6 +241,48 @@ func (s Settings) CompactionSettings() compaction.Settings {
 // model selector does. Every other field in the file, including ones larp does not read, is kept.
 func SaveDefaultModel(home, provider, model string) error {
 	return update(home, map[string]any{"defaultProvider": provider, "defaultModel": model})
+}
+
+// CustomProvider is an OpenAI-compatible server added in settings.json.
+type CustomProvider struct {
+	// BaseURL is its address ("http://localhost:1234/v1"; a trailing /v1 is optional).
+	BaseURL string `json:"baseUrl"`
+	// API is the wire format; only "openai" (the default) is supported.
+	API string `json:"api,omitempty"`
+	// APIKeyEnv names the environment variable holding its key; "" means LARP_<NAME>_API_KEY.
+	// /login <name> stores one in auth.json instead.
+	APIKeyEnv string `json:"apiKeyEnv,omitempty"`
+	// Keyless marks a server that takes no key (a local one).
+	Keyless bool `json:"keyless,omitempty"`
+	// Models are the models it serves: an ID, or an object with the ID and what is known of it.
+	Models []CustomModel `json:"models"`
+}
+
+// CustomModel is one model of a custom provider. In settings.json it is a string (the ID) or an
+// object.
+type CustomModel struct {
+	ID            string `json:"id"`
+	Name          string `json:"name,omitempty"`
+	ContextWindow int    `json:"contextWindow,omitempty"`
+	MaxTokens     int    `json:"maxTokens,omitempty"`
+	Reasoning     bool   `json:"reasoning,omitempty"`
+	Images        bool   `json:"images,omitempty"`
+}
+
+// UnmarshalJSON reads a model given as its ID alone, or as an object.
+func (m *CustomModel) UnmarshalJSON(data []byte) error {
+	var id string
+	if json.Unmarshal(data, &id) == nil {
+		*m = CustomModel{ID: id}
+		return nil
+	}
+	type plain CustomModel
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	*m = CustomModel(p)
+	return nil
 }
 
 // TUI is the interactive UI's own settings. A nil field means the default.

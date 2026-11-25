@@ -108,10 +108,38 @@ func MetaOf(provider, id string) (Meta, bool) {
 	return m, ok
 }
 
+// extra are the models of providers added from settings.json (TUI-014), by provider.
+var (
+	extraMu sync.RWMutex
+	extra   = map[string][]contract.ModelInfo{}
+)
+
+// SetModels makes models the models of provider, a provider added at run time (settings.json's
+// providers); they are found by Lookup and Models after the catalog's own.
+func SetModels(provider string, models []contract.ModelInfo) {
+	extraMu.Lock()
+	defer extraMu.Unlock()
+	extra[provider] = slices.Clone(models)
+}
+
+func extraModel(provider, id string) (contract.ModelInfo, bool) {
+	extraMu.RLock()
+	defer extraMu.RUnlock()
+	for _, m := range extra[provider] {
+		if m.ID == id {
+			return m, true
+		}
+	}
+	return contract.ModelInfo{}, false
+}
+
 // Lookup returns the model with id on provider (pi's provider names, such as "anthropic",
 // "openai" or "google").
 func Lookup(provider, id string) (contract.ModelInfo, bool) {
 	m, ok := get().byKey[provider+"/"+id]
+	if !ok {
+		m, ok = extraModel(provider, id)
+	}
 	if ok && m.Pricing != nil {
 		p := *m.Pricing
 		m.Pricing = &p // callers may not change the catalog
@@ -132,6 +160,9 @@ func Find(ref string) (contract.ModelInfo, bool) {
 // Models returns a provider's models, sorted by ID.
 func Models(provider string) []contract.ModelInfo {
 	out := slices.Clone(get().providers[provider])
+	extraMu.RLock()
+	out = append(out, extra[provider]...)
+	extraMu.RUnlock()
 	for i := range out {
 		if out[i].Pricing != nil {
 			p := *out[i].Pricing

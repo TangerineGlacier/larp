@@ -84,6 +84,13 @@ never tool output or the model's own text (D-082).
 chooses one. While the TUI runs, logs go to `$LARP_HOME/logs/larp.log` (`-v` for debug output) and warnings also show in the status
 bar; print mode logs to stderr.
 
+Any OpenAI-compatible server (a proxy, vLLM, LM Studio, a company gateway) can be added under `providers` in
+`$LARP_HOME/settings.json`:
+`{"providers": {"lm-studio": {"baseUrl": "http://localhost:1234/v1", "keyless": true, "models": ["qwen3-coder-30b"]}}}`.
+A model is an ID or `{"id", "name", "contextWindow", "maxTokens", "reasoning", "images"}`; a provider that takes a key reads
+`apiKeyEnv` (default `LARP_<NAME>_API_KEY`) or the key `/login <name>` stores. It then appears in `/model` and `/login`
+and resolves like a built-in one, in the TUI and in `larp-rpc`.
+
 The models larp knows come from [models.dev](https://models.dev) over pi's catalog (D-101): a snapshot built in, the
 copy cached in `$LARP_HOME/cache`, and a background refresh by the TUI when that copy is an hour old. The request
 carries nothing about you; `LARP_NO_MODELS_FETCH=1` turns it off and `LARP_MODELS_URL` points at a mirror.
