@@ -5,6 +5,9 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **ctrl+c stops the run; twice quits** (TUI-026): the first ctrl+c stops the run (an open approval question is
+  cancelled) and leaves larp open, saying "press ctrl+c again to quit"; a second within 2 s quits.
+
 - **A denied call tells the model to stop and ask** (TUI-004, found by the TUI-005 re-run): a deny without a note was
   reported to the model only as "The user denied this edit call.", and a weaker model retried it, or the same change by
   another tool, again and again. It now adds "Do not retry it or do the same another way: stop and ask the user how to

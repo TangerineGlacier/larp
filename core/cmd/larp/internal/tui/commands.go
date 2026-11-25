@@ -44,7 +44,7 @@ func init() {
 		{"expand", "", "show every tool output, diff and thinking block whole (ctrl+o: the latest)", (*tuiModel).cmdExpand, "Transcript"},
 		{"collapse", "", "fold them back to one line each", (*tuiModel).cmdCollapse, "Transcript"},
 		{"settings", "", "change settings: model, permissions, context, display", (*tuiModel).cmdSettings, "Other"},
-		{"quit", "", "leave larp (also /exit, :q, ctrl+c)", func(m *tuiModel, _ string) tea.Cmd { return m.quit() }, "Other"},
+		{"quit", "", "leave larp (also /exit, :q, ctrl+c twice)", func(m *tuiModel, _ string) tea.Cmd { return m.quit() }, "Other"},
 		{"exit", "", "", func(m *tuiModel, _ string) tea.Cmd { return m.quit() }, ""},
 	}
 }

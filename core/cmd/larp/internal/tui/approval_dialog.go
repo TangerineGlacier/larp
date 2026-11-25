@@ -105,7 +105,7 @@ func (m *tuiModel) answerApproval(resp contract.ApprovalResponse) {
 }
 
 // approvalKey handles a key press while a dialog is open. Every key is consumed except ctrl+c,
-// which quits and aborts the run as usual (the abort cancels the question).
+// which stops the run as usual (the abort cancels the question).
 func (m *tuiModel) approvalKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	d := m.dialogs[0]
 	key := msg.String()
@@ -233,7 +233,7 @@ func humanDuration(ms int64) string {
 
 // approvalHints are the status bar's keys while a dialog is open.
 func (m *tuiModel) approvalHints() string {
-	return keyHints("y", "allow", "n", "deny", "^c", "quit")
+	return keyHints("y", "allow", "n", "deny", "^c", "stop")
 }
 
 // previewView renders a call's preview for the dialog: the summary (when withSummary), then at

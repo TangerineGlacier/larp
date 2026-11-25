@@ -115,6 +115,34 @@ type tuiModel struct {
 	state    tuiState
 	running  bool
 	quitting bool
+	quitArm  int // a ctrl+c's generation until quitWindow passes; 0 when none is pending
+	quitGen  int // the last generation given, so a late disarm does not end a newer press
+}
+
+// quitWindow is how long after a ctrl+c another one quits.
+const quitWindow = 2 * time.Second
+
+// quitHint is the status a first ctrl+c leaves.
+const quitHint = "press ctrl+c again to quit"
+
+// quitDisarmMsg ends the quitWindow of the ctrl+c with generation gen.
+type quitDisarmMsg struct{ gen int }
+
+// interrupt handles ctrl+c: the first one stops the run, if one is going, and arms a second;
+// a second within quitWindow quits.
+func (m *tuiModel) interrupt() tea.Cmd {
+	if m.quitArm != 0 {
+		return m.quit()
+	}
+	m.quitGen++
+	m.quitArm = m.quitGen
+	if m.running && m.agent.Abort() {
+		m.status = "aborting... " + quitHint
+	} else {
+		m.status = quitHint
+	}
+	gen := m.quitGen
+	return tea.Tick(quitWindow, func(time.Time) tea.Msg { return quitDisarmMsg{gen: gen} })
 }
 
 func newTUIModel(ctx context.Context, rt *app.Runtime, initial []string) *tuiModel {
@@ -377,9 +405,17 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.spin, cmd = m.spin.Update(msg)
 		return m, cmd
 
+	case quitDisarmMsg:
+		if msg.gen == m.quitArm {
+			m.quitArm = 0
+			m.status = strings.TrimSuffix(strings.TrimSuffix(m.status, quitHint), " · ")
+			m.status = strings.TrimSpace(m.status)
+		}
+		return m, nil
+
 	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+c" {
-			return m, m.quit()
+			return m, m.interrupt()
 		}
 		if len(m.dialogs) > 0 {
 			cmd, _ := m.approvalKey(msg)
@@ -665,6 +701,9 @@ func (m *tuiModel) apply(e contract.Event) {
 			m.state = stateReady
 		}
 		m.status = fmt.Sprintf("%s · %d turns · %s in / %s out", e.Reason, e.Turns, shortTokens(e.Usage.InputTokens), shortTokens(e.Usage.OutputTokens))
+		if m.quitArm != 0 {
+			m.status += " · " + quitHint // the run a ctrl+c stopped ended; a second one still quits
+		}
 		m.refreshStats()
 		if len(m.pendingMsgs) > 0 && e.Reason == contract.EndCompleted {
 			next := m.pendingMsgs[0]

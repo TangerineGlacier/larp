@@ -272,6 +272,23 @@ func TestTUIAbortWhileTheDialogIsOpen(t *testing.T) {
 	}
 }
 
+// TestTUICtrlCWhileTheDialogIsOpen: ctrl+c with a question open stops the run (the question is
+// cancelled) and does not quit.
+func TestTUICtrlCWhileTheDialogIsOpen(t *testing.T) {
+	t.Cleanup(func() { verifyNoLeaks(t) })
+	col := &msgCollector{ch: make(chan tea.Msg, 10)}
+	m := askingModel(t, col)
+	m.Init()
+	pumpApproval(t, m, col, func(msg tea.Msg) {
+		if _, ok := msg.(teabridge.ApprovalRequestMsg); ok {
+			m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+		}
+	})
+	if m.quitting || len(m.dialogs) != 0 || !strings.Contains(m.status, "aborted") {
+		t.Errorf("quitting %v, dialogs %d, status %q", m.quitting, len(m.dialogs), m.status)
+	}
+}
+
 func TestHumanDuration(t *testing.T) {
 	for ms, want := range map[int64]string{30000: "30s", 60000: "1m", 90000: "1m30s", 300000: "5m"} {
 		if got := humanDuration(ms); got != want {

@@ -34,7 +34,8 @@ var keyBindings = []keyBinding{
 	{"^y", "copy the last code block", "View"},
 	{"^v, ⌘v", "paste an image from the clipboard (or drag a file in)", "Images"},
 	{"backspace", "in an empty editor: drop the last image", "Images"},
-	{"^c, :q", "quit", "Other"},
+	{"^c", "stop the run; twice quits", "Other"},
+	{":q", "quit", "Other"},
 }
 
 // helpText is /help: the commands by group, then the keys by group.
