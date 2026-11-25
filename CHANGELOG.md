@@ -5,6 +5,9 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **`larp-rpc` reads the cached models.dev copy** (CORE-129's last criterion): the model list larp's TUI caches in
+  `$LARP_HOME/cache/models.dev.json` is now used by `larp-rpc` too (`app.UseCatalog`); it still never fetches.
+
 - **`larp --resume` without a session ID** (TUI-027): opens the TUI on the list of this directory's sessions, as
   `/resume` does, and choosing one resumes it; `--resume <id>` (or `-r`, or a `.jsonl` path) resumes it directly as
   before. Without an ID it refuses print mode, `--continue`, `--no-session` and a message on the command line.

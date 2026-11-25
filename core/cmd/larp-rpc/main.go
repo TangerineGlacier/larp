@@ -111,6 +111,7 @@ func serve(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writ
 	if err != nil {
 		return err
 	}
+	app.UseCatalog(home, logger)                       // the models.dev copy larp's TUI cached (CORE-129); no fetch here
 	if err := app.UseCustomProviders(st); err != nil { // settings.json's providers (TUI-014)
 		return err
 	}

@@ -229,9 +229,16 @@ func (r *Runtime) catalogOptions() catalog.Options {
 
 // useCatalog overlays the cached models.dev copy on the model catalog (D-101). A copy that cannot
 // be read is ignored: the embedded catalog stays.
-func (r *Runtime) useCatalog() {
-	if err := catalog.Use(r.catalogOptions()); err != nil {
-		r.logger.Debug("model catalog: cached models.dev copy ignored", "err", err)
+func (r *Runtime) useCatalog() { UseCatalog(r.home, r.logger) }
+
+// UseCatalog overlays the models.dev copy cached in home (by larp's TUI) on the model catalog,
+// without touching the network, for front ends that do not build their agent through Open
+// (larp-rpc). A copy that cannot be read is logged at debug level and ignored: the embedded
+// catalog stays. logger may be nil.
+func UseCatalog(home string, logger *slog.Logger) {
+	err := catalog.Use(catalog.Options{CacheDir: filepath.Join(home, "cache"), Providers: bifrostx.Providers()})
+	if err != nil && logger != nil {
+		logger.Debug("model catalog: cached models.dev copy ignored", "err", err)
 	}
 }
 

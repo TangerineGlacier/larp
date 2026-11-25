@@ -295,3 +295,25 @@ func TestModelTiersAreResolved(t *testing.T) {
 		t.Errorf("bad tier: %v", err)
 	}
 }
+
+// TestReadsTheCachedModelCatalog: larp-rpc uses the models.dev copy larp's TUI cached in the home
+// (CORE-129): a model only that copy lists is found by its bare ID.
+func TestReadsTheCachedModelCatalog(t *testing.T) {
+	home := isolate(t)
+	t.Setenv("ANTHROPIC_API_KEY", "sk-test")
+	if _, err := runCmd(t, "", "--model", "claude-rpc-cache-test", "--memory", "--cwd", t.TempDir()); err == nil {
+		t.Fatal("a model no catalog lists was found")
+	}
+	cache := filepath.Join(home, "cache")
+	if err := os.MkdirAll(cache, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dev := `{"anthropic": {"models": {"claude-rpc-cache-test": {"name": "RPC Cache Test", "release_date": "2099-01-01",
+		"modalities": {"input": ["text"], "output": ["text"]}, "limit": {"context": 1000, "output": 100}}}}}`
+	if err := os.WriteFile(filepath.Join(cache, "models.dev.json"), []byte(dev), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runCmd(t, "", "--model", "claude-rpc-cache-test", "--memory", "--cwd", t.TempDir()); err != nil {
+		t.Errorf("the cached copy was not read: %v", err)
+	}
+}

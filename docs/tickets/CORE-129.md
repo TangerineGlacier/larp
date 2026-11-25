@@ -17,7 +17,7 @@ providers under the same names. Asked for on 2026-11-25. Decision: D-101.
 - [x] Malformed, error, oversized and unreachable replies leave the catalog and the cache as they were (`TestRefreshFailuresKeepTheCatalog`, `TestRefreshEdgeCases`)
 - [x] `LARP_NO_MODELS_FETCH=1` turns fetching off; `LARP_MODELS_URL` sets a mirror (`TestFetchDisabledAndURL`, `TestModelsFetchedFromModelsDev`)
 - [x] Release dates and status are exposed (`catalog.MetaOf`, `app.ModelOption`); `/model` lists each provider's models newest first, hides deprecated ones until tab, and marks alpha and beta (`TestModelsFetchedFromModelsDev`, `TestModelPickerHidesSnapshots`)
-- [ ] `larp-rpc` reads the cached copy (it does not build its agent through `app`; with TUI-012)
+- [x] `larp-rpc` reads the cached copy (it does not build its agent through `app`; with TUI-012) (`app.UseCatalog`, `TestReadsTheCachedModelCatalog`, 2026-11-25)
 
 ## Details
 
