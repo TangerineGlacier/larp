@@ -1,0 +1,1 @@
+Refactor prices.go: the three functions repeat the same discount arithmetic. Move it into one function, applyDiscount(price float64, percent int) float64, and make the three functions use it. Their results must not change.

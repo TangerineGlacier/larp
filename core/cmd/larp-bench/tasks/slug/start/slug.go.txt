@@ -1,0 +1,8 @@
+package task
+
+import "strings"
+
+// Slug turns a title into a URL slug as SPEC.md describes.
+func Slug(title string) string {
+	return strings.ReplaceAll(strings.ToLower(title), " ", "-")
+}

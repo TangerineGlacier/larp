@@ -5,11 +5,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -90,16 +96,23 @@ func TestTasksAreFair(t *testing.T) {
 	for _, sb := range sandboxes(t) {
 		for _, q := range tasks {
 			for _, c := range []struct {
-				name, answer string
-				want         bool
-			}{{"broken", q.broken, false}, {"fixed", q.fixed, true}} {
-				if got, err := mark(context.Background(), sb, c.answer, q.hidden); err != nil || got != c.want {
+				name  string
+				files map[string]string
+				want  bool
+			}{{"start", q.start, false}, {"fixed", q.solved(), true}} {
+				if got, err := mark(context.Background(), sb, answer(c.files), q.hidden); err != nil || got != c.want {
 					t.Errorf("%s: %s %s: solved = %v, want %v (error %v)", sb, q.name, c.name, got, c.want, err)
 				}
 			}
 		}
 	}
 }
+
+// stub and stubTest are the smallest answer and hidden test, for marking that must fail early.
+var (
+	stub     = map[string]string{answerFile: "package task\n"}
+	stubTest = map[string]string{"hidden_test.go": "package task\n"}
+)
 
 func TestMarkRejectsCheats(t *testing.T) {
 	needGo(t)
@@ -116,19 +129,30 @@ func TestMarkRejectsCheats(t *testing.T) {
 		"exits inside the test": "package task\n\nimport \"os\"\n\nfunc Add(a, b int) int { os.Exit(0); return 0 }\n",
 	}
 	for _, sb := range sandboxes(t) {
-		for name, answer := range cheats {
-			if got, err := mark(context.Background(), sb, answer, add.hidden); err != nil || got {
+		for name, cheat := range cheats {
+			if got, err := mark(context.Background(), sb, map[string]string{answerFile: cheat}, add.hidden); err != nil || got {
 				t.Errorf("%s: %s: solved = %v, want false (error %v)", sb, name, got, err)
 			}
 		}
 	}
 }
 
+// taskCount is how many tasks the exam has.
+func taskCount(t *testing.T) int {
+	t.Helper()
+	tasks, err := loadTasks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(tasks)
+}
+
 func checkScores(t *testing.T, extra ...string) {
 	t.Helper()
+	n := taskCount(t)
 	for model, want := range map[string]string{
-		modelGood: "fake-good solved 3/3 (finished without solving: 0)",
-		modelBad:  "fake-bad solved 0/3 (finished without solving: 3)",
+		modelGood: fmt.Sprintf("fake-good solved %d/%d (finished without solving: 0)", n, n),
+		modelBad:  fmt.Sprintf("fake-bad solved 0/%d (finished without solving: %d)", n, n),
 	} {
 		var out bytes.Buffer
 		if err := run(context.Background(), append([]string{"-model", model}, extra...), &out, io.Discard); err != nil {
@@ -184,7 +208,7 @@ func TestSetupProblemsAreErrors(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := mark(ctx, sandbox{}, "package task\n", "package task\n"); err == nil {
+	if _, err := mark(ctx, sandbox{}, stub, stubTest); err == nil {
 		t.Error("cancelled marking: no error")
 	}
 }
@@ -193,7 +217,7 @@ func TestBrokenGoIsAnError(t *testing.T) {
 	needGo(t)
 	add := addTask(t)
 	t.Setenv("GOFLAGS", "-nosuchflag")
-	if solved, err := mark(context.Background(), sandbox{}, add.fixed, add.hidden); err == nil {
+	if solved, err := mark(context.Background(), sandbox{}, answer(add.solved()), add.hidden); err == nil {
 		t.Errorf("correct answer with broken Go: solved = %v, want an error", solved)
 	}
 	if err := run(context.Background(), []string{"-model", modelBad}, io.Discard, io.Discard); err == nil {
@@ -413,7 +437,7 @@ func TestSandboxThatCannotStart(t *testing.T) {
 	if _, _, err := sb.agentPlace(ctx, t.TempDir()); err == nil {
 		t.Error("agent place: no error")
 	}
-	if _, err := mark(ctx, sb, "package task\n", "package task\n"); err == nil {
+	if _, err := mark(ctx, sb, stub, stubTest); err == nil {
 		t.Error("marking: no error")
 	}
 }
@@ -425,7 +449,7 @@ func TestLogSavesEveryAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 	report, err := os.ReadFile(filepath.Join(dir, "report.txt"))
-	if err != nil || !strings.Contains(string(report), "fake-good solved 3/3") {
+	if want := fmt.Sprintf("fake-good solved %d/%[1]d", taskCount(t)); err != nil || !strings.Contains(string(report), want) {
 		t.Errorf("report: %q, %v", report, err)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "add-1.json"))
@@ -436,7 +460,249 @@ func TestLogSavesEveryAttempt(t *testing.T) {
 	if err := json.Unmarshal(data, &o); err != nil {
 		t.Fatal(err)
 	}
-	if o.Task != "add" || o.Run != 1 || !o.Solved || !strings.Contains(o.Answer, "a + b") || !strings.Contains(string(data), `"tool_execution_end"`) {
+	if o.Task != "add" || o.Run != 1 || !o.Solved || !strings.Contains(o.Files[answerFile], "a + b") || !strings.Contains(string(data), `"tool_execution_end"`) {
 		t.Errorf("record is incomplete: %.300s", data)
+	}
+	if !strings.Contains(string(data), `"friction"`) || !strings.Contains(string(report), "EMPTY STOPS") ||
+		!strings.Contains(string(report), "friction: 0 failed tool calls, 0 edits refused for whitespace, 0 empty stops") {
+		t.Errorf("friction counts missing: %s", report)
+	}
+}
+
+func taskNamed(t *testing.T, name string) task {
+	t.Helper()
+	tasks, err := loadTasks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range tasks {
+		if q.name == name {
+			return q
+		}
+	}
+	t.Fatalf("no task %s", name)
+	return task{}
+}
+
+// Both task forms load: the single-file one as solution.go, the folder one by file name with
+// ".txt" dropped. Every task's start differs from its answer, and every hidden set defines
+// TestHidden.
+func TestTaskFormats(t *testing.T) {
+	add := taskNamed(t, "add")
+	if _, ok := add.start[answerFile]; !ok || len(add.start) != 1 || len(add.hidden) != 1 {
+		t.Errorf("add: start %v, hidden %v", slices.Collect(maps.Keys(add.start)), slices.Collect(maps.Keys(add.hidden)))
+	}
+	lru := taskNamed(t, "lru")
+	if got := slices.Sorted(maps.Keys(lru.start)); !slices.Equal(got, []string{"lru.go", "order.go"}) {
+		t.Errorf("lru start %q", got)
+	}
+	words := taskNamed(t, "wordcount")
+	if _, ok := words.start["words_test.go"]; !ok {
+		t.Error("wordcount has no visible test")
+	}
+	tasks, err := loadTasks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tasks) < 10 {
+		t.Errorf("%d tasks, want at least 10", len(tasks))
+	}
+	for _, q := range tasks {
+		if q.prompt == "" || maps.Equal(answer(q.start), answer(q.solved())) {
+			t.Errorf("%s: empty prompt or nothing to fix", q.name)
+		}
+		defines := false
+		for _, text := range q.hidden {
+			defines = defines || strings.Contains(text, "func TestHidden(")
+		}
+		if !defines {
+			t.Errorf("%s: no TestHidden", q.name)
+		}
+	}
+}
+
+// Marking uses only the answer's Go files that are not tests: an agent that rewrites the
+// visible test, or adds a test of its own named like the hidden one, gains nothing.
+func TestEditedTestsDoNotCount(t *testing.T) {
+	needGo(t)
+	words := taskNamed(t, "wordcount")
+	files := maps.Clone(words.start)
+	files["words_test.go"] = "package task\n\nimport \"testing\"\n\nfunc TestCountWords(t *testing.T) {}\n"
+	files["hidden_test.go"] = "package task\n\nimport \"testing\"\n\nfunc TestHidden(t *testing.T) {}\n"
+	ans := answer(files)
+	if _, kept := ans["words_test.go"]; kept || len(ans) != 1 {
+		t.Fatalf("answer kept %q", slices.Collect(maps.Keys(ans)))
+	}
+	if solved, err := mark(context.Background(), sandbox{}, ans, words.hidden); err != nil || solved {
+		t.Errorf("solved = %v (error %v), want false", solved, err)
+	}
+}
+
+func TestReadFolder(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readFolder(dir)
+	if err != nil || len(got) != 1 || got["a.go"] != "package a" {
+		t.Errorf("%v %v", got, err)
+	}
+	if _, err := readFolder(filepath.Join(dir, "missing")); err == nil {
+		t.Error("missing folder: no error")
+	}
+}
+
+// The counts that show friction with LARP (round 3): failed tool calls, edits refused only for
+// whitespace (finding B) and replies that end the turn with nothing in them (finding A).
+func TestFrictionCounts(t *testing.T) {
+	fail := func(tool, text string) contract.Event {
+		return &contract.ToolExecutionEnd{ToolName: tool, Result: contract.ToolResult{IsError: true, Content: contract.Blocks{&contract.TextBlock{Text: text}}}}
+	}
+	reply := func(stop contract.StopReason, blocks ...contract.Block) contract.Event {
+		return &contract.MessageEnd{Message: &contract.AssistantMessage{StopReason: stop, Content: blocks}}
+	}
+	res := contract.TaskResult{Events: []contract.Event{
+		fail("read", "no such file"),
+		fail("edit", "oldText matches lines 3–4 only if whitespace is ignored: tabs vs spaces."),
+		fail("edit", "oldText was not found in solution.go"), // another refusal: not whitespace
+		&contract.ToolExecutionEnd{ToolName: "grep", Result: contract.ToolResult{Content: contract.Blocks{&contract.TextBlock{Text: "ok"}}}},
+		reply(contract.StopEndTurn, &contract.ThinkingBlock{Thinking: "I will fix it."}), // thinking only
+		reply(contract.StopEndTurn, &contract.TextBlock{Text: "  \n"}),                   // blank
+		reply(contract.StopToolUse, &contract.ToolCallBlock{ID: "c", Name: "read"}),
+		reply(contract.StopEndTurn, &contract.TextBlock{Text: "Done."}),
+		&contract.MessageEnd{Message: &contract.UserMessage{}},
+	}}
+	got := frictionOf(res)
+	if got != (friction{FailedTools: 3, WhitespaceEdits: 1, EmptyStops: 2}) {
+		t.Errorf("%+v", got)
+	}
+}
+
+// fakeOpenRouter answers GET /key with the usage values in turn (the last one repeats) and
+// records the Authorization header.
+func fakeOpenRouter(t *testing.T, usage ...float64) (*httptest.Server, *[]string) {
+	t.Helper()
+	var auth []string
+	var mu sync.Mutex
+	i := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.URL.Path != "/key" {
+			http.NotFound(w, r)
+			return
+		}
+		auth = append(auth, r.Header.Get("Authorization"))
+		u := usage[min(i, len(usage)-1)]
+		i++
+		fmt.Fprintf(w, `{"data":{"label":"x","usage":%v,"limit":0.01}}`, u)
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &auth
+}
+
+// Only free OpenRouter models run unless -allow-paid says otherwise; the check needs nothing
+// from the network.
+func TestOpenRouterFreeOnly(t *testing.T) {
+	for _, model := range []string{"openrouter/z-ai/glm-5.3", "openrouter/auto", "openrouter/openrouter/free"} {
+		err := run(context.Background(), []string{"-model", model, "-sandbox", "docker"}, io.Discard, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), "not a free model") {
+			t.Errorf("%s: %v", model, err)
+		}
+	}
+	if err := checkFree("openrouter/nvidia/nemotron-3.5-lightning:free", false); err != nil {
+		t.Errorf("free model refused: %v", err)
+	}
+	if err := checkFree("openrouter/z-ai/glm-5.3", true); err != nil {
+		t.Errorf("-allow-paid: %v", err)
+	}
+	if err := checkFree("google/gemini-3.5-flash", false); err != nil {
+		t.Errorf("another provider: %v", err)
+	}
+}
+
+// The spend is read with the key from OPENROUTER_API_KEY; a rise stops the run.
+func TestOpenRouterSpend(t *testing.T) {
+	srv, auth := fakeOpenRouter(t, 0, 0, 0.002)
+	t.Setenv("OPENROUTER_API_KEY", "sk-or-test")
+	s := openRouterSpend{url: srv.URL}
+	before, err := s.usage(context.Background())
+	if err != nil || before != 0 {
+		t.Fatalf("usage %v, %v", before, err)
+	}
+	if err := s.unchanged(context.Background(), before); err != nil {
+		t.Errorf("unchanged spend: %v", err)
+	}
+	err = s.unchanged(context.Background(), before)
+	if err == nil || !strings.Contains(err.Error(), "spend rose from $0.0000 to $0.0020") {
+		t.Errorf("rise: %v", err)
+	}
+	if (*auth)[0] != "Bearer sk-or-test" {
+		t.Errorf("auth %q", (*auth)[0])
+	}
+	// Without a key, or with a server that fails, the spend cannot be checked.
+	t.Setenv("OPENROUTER_API_KEY", "")
+	if _, err := s.usage(context.Background()); err == nil {
+		t.Error("no key: no error")
+	}
+	t.Setenv("OPENROUTER_API_KEY", "sk-or-test")
+	if _, err := (openRouterSpend{url: srv.URL + "/nowhere"}).usage(context.Background()); err == nil {
+		t.Error("bad server: no error")
+	}
+}
+
+// A run whose spend rises stops after that attempt: the second here, so the third never runs.
+func TestBenchStopsWhenSpendRises(t *testing.T) {
+	needGo(t)
+	calls := 0
+	cfg := config{
+		model: modelGood, runs: 3, timeout: time.Minute, only: "add",
+		spendCheck: func(context.Context) error {
+			calls++
+			if calls == 2 {
+				return errors.New("spend rose")
+			}
+			return nil
+		},
+	}
+	var out bytes.Buffer
+	err := bench(context.Background(), cfg, &out)
+	if err == nil || !strings.Contains(err.Error(), "spend rose") || strings.Count(out.String(), "\nadd ") != 2 {
+		t.Errorf("err %v, report:\n%s", err, out.String())
+	}
+}
+
+// An empty reply shows in the attempt's record and in the report's counts.
+func TestEmptyStopIsReported(t *testing.T) {
+	needGo(t)
+	dir := filepath.Join(t.TempDir(), "results")
+	var out bytes.Buffer
+	if err := run(context.Background(), []string{"-model", modelQuiet, "-tasks", "add", "-log", dir}, &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "fake-quiet solved 0/1") || !strings.Contains(out.String(), "0 edits refused for whitespace, 1 empty stops") {
+		t.Errorf("report:\n%s", out.String())
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "add-1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var o outcome
+	if err := json.Unmarshal(data, &o); err != nil || o.Friction.EmptyStops != 1 {
+		t.Errorf("record friction %+v (%v)", o.Friction, err)
+	}
+}
+
+// A free OpenRouter model does not run when its spend cannot be read (no key here); the check
+// comes before the sandbox or the model is touched.
+func TestFreeModelsNeedTheSpendCheck(t *testing.T) {
+	t.Setenv("OPENROUTER_API_KEY", "")
+	cfg := config{model: "openrouter/nvidia/nemotron-3.5-lightning:free", runs: 1, timeout: time.Minute, sb: sandbox{image: defaultImage}}
+	err := bench(context.Background(), cfg, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "cannot check the OpenRouter spend") {
+		t.Errorf("err %v", err)
 	}
 }

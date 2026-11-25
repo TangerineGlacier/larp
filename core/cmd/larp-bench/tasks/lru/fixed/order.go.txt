@@ -1,0 +1,19 @@
+package task
+
+// touch marks key as the most recently used.
+func (c *LRU) touch(key string) {
+	for i, k := range c.order {
+		if k == key {
+			c.order = append(c.order[:i], c.order[i+1:]...)
+			break
+		}
+	}
+	c.order = append(c.order, key)
+}
+
+// evict removes the least recently used entry.
+func (c *LRU) evict() {
+	first := c.order[0]
+	c.order = c.order[1:]
+	delete(c.vals, first)
+}

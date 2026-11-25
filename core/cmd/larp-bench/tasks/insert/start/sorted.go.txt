@@ -1,0 +1,13 @@
+package task
+
+// Insert adds v to the sorted slice s, keeping it sorted, and returns the result.
+func Insert(s []int, v int) []int {
+	i := 0
+	for i < len(s)-1 && s[i] < v {
+		i++
+	}
+	s = append(s, 0)
+	copy(s[i+1:], s[i:])
+	s[i] = v
+	return s
+}

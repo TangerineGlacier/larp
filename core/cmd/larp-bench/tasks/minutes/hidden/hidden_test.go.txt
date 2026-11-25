@@ -1,0 +1,16 @@
+package task
+
+import "testing"
+
+func TestHidden(t *testing.T) {
+	for in, want := range map[string]int{"90m": 90, "45m": 45, "2h": 120, "3h": 180, "1h30m": 90, "0h5m": 5, "1h": 60} {
+		if got, err := Minutes(in); err != nil || got != want {
+			t.Errorf("Minutes(%q) = %d, %v; want %d", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", "abc", "5", "m", "h", "1x"} {
+		if _, err := Minutes(in); err == nil {
+			t.Errorf("Minutes(%q): no error", in)
+		}
+	}
+}

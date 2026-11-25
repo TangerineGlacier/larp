@@ -1,0 +1,17 @@
+# Slugs
+
+`Slug(title string) string` turns a title into a URL slug:
+
+1. Letters become lower case. Letters and digits are kept, in any language.
+2. Every run of other characters (spaces, punctuation, symbols, underscores) becomes a single hyphen.
+3. The slug never starts or ends with a hyphen.
+4. If nothing is left, the slug is "untitled".
+
+Examples:
+
+| Title | Slug |
+|---|---|
+| Hello, World! | hello-world |
+|   Go 1.27 -- release notes  | go-1-27-release-notes |
+| Café au lait | café-au-lait |
+| !!! | untitled |

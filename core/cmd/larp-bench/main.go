@@ -21,10 +21,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -37,8 +40,9 @@ import (
 )
 
 const (
-	modelGood = "fake-good" // writes the correct answer: must solve every task
-	modelBad  = "fake-bad"  // only claims it fixed the bug: must solve none
+	modelGood  = "fake-good"  // writes the correct answer: must solve every task
+	modelBad   = "fake-bad"   // only claims it fixed the bug: must solve none
+	modelQuiet = "fake-quiet" // ends its turn with an empty reply, as round 2's models did: solves none
 
 	answerFile     = "solution.go"
 	goMod          = "module task\n\ngo 1.21\n"
@@ -51,15 +55,38 @@ const (
 //go:embed tasks
 var taskFiles embed.FS
 
-// task is one exam question, loaded from a folder under tasks/.
+// task is one exam question, loaded from a folder under tasks/. Files are keyed by the name
+// they get in the task folder.
 type task struct {
 	name   string
-	prompt string // what the agent is told
-	broken string // the code it starts with
-	fixed  string // a correct answer, for fake-good and the setup check
-	hidden string // the test that marks it
+	prompt string            // what the agent is told
+	start  map[string]string // the files it starts with: code, a spec, a visible test
+	fixed  map[string]string // files that, written over start, make a correct answer
+	hidden map[string]string // the tests that mark it; one of them defines TestHidden
 }
 
+// answer returns the files of a folder that marking uses: the Go files that are not tests. An
+// answer cannot pass by editing a visible test, which marking leaves out.
+func answer(files map[string]string) map[string]string {
+	out := map[string]string{}
+	for name, text := range files {
+		if strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") {
+			out[name] = text
+		}
+	}
+	return out
+}
+
+// solved returns start with fixed written over it.
+func (t task) solved() map[string]string {
+	out := maps.Clone(t.start)
+	maps.Copy(out, t.fixed)
+	return out
+}
+
+// loadTasks reads every task. A task folder holds prompt.txt and either the single-file form
+// (broken.go.txt, fixed.go.txt and hidden_test.go.txt, for solution.go) or the folders start/,
+// fixed/ and hidden/. File names drop a final ".txt", which keeps Go sources out of the build.
 func loadTasks() ([]task, error) {
 	dirs, err := taskFiles.ReadDir("tasks")
 	if err != nil {
@@ -67,22 +94,56 @@ func loadTasks() ([]task, error) {
 	}
 	tasks := make([]task, 0, len(dirs))
 	for _, d := range dirs {
-		t := task{name: d.Name()}
-		for file, field := range map[string]*string{
-			"prompt.txt":         &t.prompt,
-			"broken.go.txt":      &t.broken,
-			"fixed.go.txt":       &t.fixed,
-			"hidden_test.go.txt": &t.hidden,
-		} {
-			data, err := taskFiles.ReadFile(path.Join("tasks", t.name, file))
-			if err != nil {
-				return nil, fmt.Errorf("task %s: %w", t.name, err)
-			}
-			*field = string(data)
+		t, err := loadTask(d.Name())
+		if err != nil {
+			return nil, fmt.Errorf("task %s: %w", d.Name(), err)
 		}
 		tasks = append(tasks, t)
 	}
 	return tasks, nil
+}
+
+func loadTask(name string) (task, error) {
+	dir := path.Join("tasks", name)
+	read := func(file string) (string, error) {
+		data, err := taskFiles.ReadFile(path.Join(dir, file))
+		return string(data), err
+	}
+	t := task{name: name}
+	var err error
+	if t.prompt, err = read("prompt.txt"); err != nil {
+		return t, err
+	}
+	if _, serr := fs.Stat(taskFiles, path.Join(dir, "start")); serr != nil {
+		files := map[string]string{}
+		for _, f := range []string{"broken.go.txt", "fixed.go.txt", "hidden_test.go.txt"} {
+			if files[f], err = read(f); err != nil {
+				return t, err
+			}
+		}
+		t.start = map[string]string{answerFile: files["broken.go.txt"]}
+		t.fixed = map[string]string{answerFile: files["fixed.go.txt"]}
+		t.hidden = map[string]string{"hidden_test.go": files["hidden_test.go.txt"]}
+		return t, nil
+	}
+	for sub, dst := range map[string]*map[string]string{"start": &t.start, "fixed": &t.fixed, "hidden": &t.hidden} {
+		entries, err := taskFiles.ReadDir(path.Join(dir, sub))
+		if err != nil {
+			return t, err
+		}
+		*dst = map[string]string{}
+		for _, e := range entries {
+			text, err := read(path.Join(sub, e.Name()))
+			if err != nil {
+				return t, err
+			}
+			(*dst)[strings.TrimSuffix(e.Name(), ".txt")] = text
+		}
+	}
+	if len(t.start) == 0 || len(t.fixed) == 0 || len(t.hidden) == 0 {
+		return t, errors.New("start/, fixed/ and hidden/ must each hold a file")
+	}
+	return t, nil
 }
 
 // isReal reports whether model names a real provider, as "provider/model".
@@ -92,22 +153,30 @@ func newModel(name string, t task) (contract.Provider, error) {
 	done := larptest.Turn().Text("Done, I fixed it.").Usage(200, 10).Build()
 	switch {
 	case name == modelGood:
-		args, err := json.Marshal(map[string]string{"path": answerFile, "content": t.fixed})
-		if err != nil {
-			return nil, err
+		var turns []larptest.TurnScript
+		for _, file := range slices.Sorted(maps.Keys(t.fixed)) {
+			if _, existed := t.start[file]; existed {
+				// LARP refuses to overwrite a file the agent has not read, so read it first.
+				read, _ := json.Marshal(map[string]string{"path": file})
+				turns = append(turns, larptest.Turn().ToolCall("read", string(read)).Usage(100, 20).Build())
+			}
+			args, err := json.Marshal(map[string]string{"path": file, "content": t.fixed[file]})
+			if err != nil {
+				return nil, err
+			}
+			turns = append(turns, larptest.Turn().ToolCall("write", string(args)).Usage(100, 50).Build())
 		}
-		// LARP refuses to overwrite a file the agent has not read, so read it first.
-		read := larptest.Turn().ToolCall("read", `{"path":"`+answerFile+`"}`).Usage(100, 20).Build()
-		write := larptest.Turn().ToolCall("write", string(args)).Usage(100, 50).Build()
-		return larptest.NewMockProvider(read, write, done), nil
+		return larptest.NewMockProvider(append(turns, done)...), nil
 	case name == modelBad:
 		return larptest.NewMockProvider(done), nil
+	case name == modelQuiet:
+		return larptest.NewMockProvider(larptest.Turn().Usage(200, 0).Build()), nil
 	case isReal(name):
 		provider, id, _ := strings.Cut(name, "/")
 		return contract.OpenProvider(provider, id)
 	}
-	return nil, fmt.Errorf("unknown model %q: use %s, %s or provider/model, such as google/gemini-2.5-flash",
-		name, modelGood, modelBad)
+	return nil, fmt.Errorf("unknown model %q: use %s, %s, %s or provider/model, such as google/gemini-2.5-flash",
+		name, modelGood, modelBad, modelQuiet)
 }
 
 // taskFolder lets the agent's tools use files inside one folder only, and run no
@@ -221,12 +290,54 @@ func runAgent(ctx context.Context, sb sandbox, dir, prompt string, provider cont
 
 // outcome is everything about one attempt, as saved by -log.
 type outcome struct {
-	Task   string              `json:"task"`
-	Run    int                 `json:"run"`
-	Model  string              `json:"model"`
-	Solved bool                `json:"solved"`
-	Answer string              `json:"answer"` // the agent's solution.go at the end
-	Result contract.TaskResult `json:"result"` // every event, usage, and how it ended
+	Task     string              `json:"task"`
+	Run      int                 `json:"run"`
+	Model    string              `json:"model"`
+	Solved   bool                `json:"solved"`
+	Friction friction            `json:"friction"`
+	Files    map[string]string   `json:"files"`  // the task folder at the end
+	Result   contract.TaskResult `json:"result"` // every event, usage, and how it ended
+}
+
+// friction counts what went wrong between the model and LARP's tools in one attempt.
+type friction struct {
+	// FailedTools is how many tool calls returned an error.
+	FailedTools int `json:"failedTools"`
+	// WhitespaceEdits is how many edits were refused because oldText matched only if
+	// whitespace was ignored (round 2's finding B).
+	WhitespaceEdits int `json:"whitespaceEdits"`
+	// EmptyStops is how many replies ended the turn with no text and no tool call, thinking
+	// at most (round 2's finding A).
+	EmptyStops int `json:"emptyStops"`
+}
+
+// whitespaceRefusal is part of the edit tool's error when oldText matches only if whitespace
+// is ignored (internal/textedit).
+const whitespaceRefusal = "only if whitespace is ignored"
+
+func frictionOf(res contract.TaskResult) friction {
+	var f friction
+	for _, e := range res.Events {
+		switch e := e.(type) {
+		case *contract.ToolExecutionEnd:
+			if e.Result.IsError {
+				f.FailedTools++
+				if e.ToolName == "edit" && strings.Contains(e.Result.Content.Text(), whitespaceRefusal) {
+					f.WhitespaceEdits++
+				}
+			}
+		case *contract.MessageEnd:
+			m, ok := e.Message.(*contract.AssistantMessage)
+			if !ok || m.StopReason != contract.StopEndTurn || strings.TrimSpace(m.Content.Text()) != "" {
+				continue
+			}
+			calls := slices.ContainsFunc(m.Content, func(b contract.Block) bool { _, ok := b.(*contract.ToolCallBlock); return ok })
+			if !calls {
+				f.EmptyStops++
+			}
+		}
+	}
+	return f
 }
 
 // attempt runs one task in a fresh folder and reports whether it was really solved.
@@ -242,7 +353,9 @@ func attempt(ctx context.Context, cfg config, t task) (o outcome, err error) {
 		return o, err
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	for name, text := range map[string]string{answerFile: t.broken, "go.mod": goMod} {
+	files := maps.Clone(t.start)
+	files["go.mod"] = goMod
+	for name, text := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
 			return o, err
 		}
@@ -251,19 +364,40 @@ func attempt(ctx context.Context, cfg config, t task) (o outcome, err error) {
 	if err != nil {
 		return o, err
 	}
+	o.Friction = frictionOf(o.Result)
 	if o.Result.EndReason == contract.EndError {
 		return o, fmt.Errorf("the agent could not run: %s", o.Result.Error)
 	}
 
-	answer, err := os.ReadFile(filepath.Join(dir, answerFile))
-	if errors.Is(err, os.ErrNotExist) {
-		return o, nil
-	} else if err != nil {
+	if o.Files, err = readFolder(dir); err != nil {
 		return o, err
 	}
-	o.Answer = string(answer)
-	o.Solved, err = mark(ctx, sb, o.Answer, t.hidden)
+	ans := answer(o.Files)
+	if len(ans) == 0 {
+		return o, nil // nothing to mark: every Go file was deleted
+	}
+	o.Solved, err = mark(ctx, sb, ans, t.hidden)
 	return o, err
+}
+
+// readFolder returns the regular files at the top of dir, by name.
+func readFolder(dir string) (map[string]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, e := range entries {
+		if !e.Type().IsRegular() {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			return nil, err
+		}
+		out[e.Name()] = string(data)
+	}
+	return out, nil
 }
 
 // saveOutcome writes one attempt to dir as <task>-<run>.json.
@@ -294,21 +428,19 @@ func TestMain(m *testing.M) {
 }
 `
 
-// mark runs the hidden test against an answer. A wrong answer is not an error; being
-// unable to mark is.
-func mark(ctx context.Context, sb sandbox, answer, hidden string) (bool, error) {
+// mark runs the hidden tests against an answer's Go files. A wrong answer is not an error;
+// being unable to mark is.
+func mark(ctx context.Context, sb sandbox, answer, hidden map[string]string) (bool, error) {
 	dir, err := os.MkdirTemp("", "larp-bench-mark-")
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	passLine := passPrefix + rand.Text()
-	sources := map[string]string{
-		"go.mod":         goMod,
-		answerFile:       answer,
-		"hidden_test.go": hidden,
-		"marker_test.go": fmt.Sprintf(markerTest, passLine),
-	}
+	sources := maps.Clone(answer)
+	maps.Copy(sources, hidden) // a hidden test with the name of an answer file wins
+	sources["go.mod"] = goMod
+	sources["marker_test.go"] = fmt.Sprintf(markerTest, passLine)
 	for name, text := range sources {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
 			return false, err
@@ -330,7 +462,11 @@ func mark(ctx context.Context, sb sandbox, answer, hidden string) (bool, error) 
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		// Compile errors name a source file. Anything else means Go itself is not working.
-		if p.alive(markCtx) && (strings.Contains(string(out), ".go:") || strings.Contains(string(out), answerFile)) {
+		namesAnswer := strings.Contains(string(out), ".go:") // a compile error points at a line
+		for name := range answer {
+			namesAnswer = namesAnswer || strings.Contains(string(out), name) // "found packages task and other (x.go)"
+		}
+		if p.alive(markCtx) && namesAnswer {
 			return false, nil
 		}
 		return false, fmt.Errorf("cannot build the hidden test: %s", strings.TrimSpace(string(out)))
@@ -374,7 +510,7 @@ func hasLine(text, line string) bool {
 // correct answer must pass.
 func checkMarking(ctx context.Context, sb sandbox, tasks []task) error {
 	for _, t := range tasks {
-		solved, err := mark(ctx, sb, t.fixed, t.hidden)
+		solved, err := mark(ctx, sb, answer(t.solved()), t.hidden)
 		if err != nil {
 			return fmt.Errorf("marking does not work here (%s): %w", t.name, err)
 		}
@@ -394,6 +530,11 @@ type config struct {
 	timeout time.Duration // time limit for the agent on one task
 	log     string        // folder for the report and every attempt's record; "" saves nothing
 	only    string        // comma-separated task names to run; "" runs every task
+	// allowPaid lets OpenRouter models that are not ":free" run, without the spend check.
+	allowPaid bool
+	// spendCheck, when set, runs after every attempt; an error stops the run (the OpenRouter
+	// spend check, or a test's).
+	spendCheck func(context.Context) error
 }
 
 // pickTasks keeps the tasks named in only, in the usual order. An empty only keeps them all.
@@ -428,8 +569,22 @@ func bench(ctx context.Context, cfg config, out io.Writer) error {
 	if cfg.timeout <= 0 {
 		return errors.New("-timeout must be more than 0")
 	}
+	if err := checkFree(cfg.model, cfg.allowPaid); err != nil {
+		return err
+	}
 	if isReal(cfg.model) && cfg.sb.image == "" {
 		return errors.New("real models only run with -sandbox docker")
+	}
+	spendNote := ""
+	if strings.HasPrefix(cfg.model, "openrouter/") && !cfg.allowPaid && cfg.spendCheck == nil {
+		// A free model must spend nothing: read the key's spend now, and check it after each attempt.
+		s := openRouterSpend{url: openRouterURL}
+		before, err := s.usage(ctx)
+		if err != nil {
+			return fmt.Errorf("cannot check the OpenRouter spend, so free models do not run: %w", err)
+		}
+		cfg.spendCheck = func(ctx context.Context) error { return s.unchanged(ctx, before) }
+		spendNote = fmt.Sprintf("OpenRouter spend checked after every attempt: $%.4f at the start, unchanged at the end\n", before)
 	}
 	tasks, err := loadTasks()
 	if err != nil {
@@ -458,8 +613,9 @@ func bench(ctx context.Context, cfg config, out io.Writer) error {
 	fmt.Fprintf(out, "model %s, sandbox %s, %d runs per task, started %s\n\n",
 		cfg.model, cfg.sb, cfg.runs, time.Now().Format("2006-01-02 15:04"))
 	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(table, "TASK\tRUN\tSOLVED\tENDED\tAGENT MS\tTOKENS IN\tTOKENS OUT\tCOST USD\tTOOL CALLS")
+	fmt.Fprintln(table, "TASK\tRUN\tSOLVED\tENDED\tAGENT MS\tTOKENS IN\tTOKENS OUT\tCOST USD\tTOOL CALLS\tFAILED CALLS\tWS EDITS\tEMPTY STOPS")
 	passed, falseDone, first := 0, 0, true
+	var total friction
 	for _, t := range tasks {
 		for attemptNo := 1; attemptNo <= cfg.runs; attemptNo++ {
 			if !first && cfg.pause > 0 {
@@ -493,23 +649,37 @@ func bench(ctx context.Context, cfg config, out io.Writer) error {
 			if u.Cost != nil {
 				cost = u.Cost.Total
 			}
-			fmt.Fprintf(table, "%s\t%d\t%s\t%s\t%d\t%d\t%d\t%.4f\t%d\n",
+			f := o.Friction
+			total.FailedTools += f.FailedTools
+			total.WhitespaceEdits += f.WhitespaceEdits
+			total.EmptyStops += f.EmptyStops
+			fmt.Fprintf(table, "%s\t%d\t%s\t%s\t%d\t%d\t%d\t%.4f\t%d\t%d\t%d\t%d\n",
 				t.name, attemptNo, answer, res.EndReason, res.DurationMs,
-				u.InputTokens+u.CacheReadTokens+u.CacheWriteTokens, u.OutputTokens, cost, res.ToolCallCount)
+				u.InputTokens+u.CacheReadTokens+u.CacheWriteTokens, u.OutputTokens, cost, res.ToolCallCount,
+				f.FailedTools, f.WhitespaceEdits, f.EmptyStops)
+			if cfg.spendCheck != nil {
+				if err := cfg.spendCheck(ctx); err != nil {
+					_ = table.Flush() // keep the rows done so far
+					return err
+				}
+			}
 		}
 	}
 	if err := table.Flush(); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(out, "\n%s solved %d/%d (finished without solving: %d)\n",
-		cfg.model, passed, len(tasks)*cfg.runs, falseDone)
+	_, err = fmt.Fprintf(out, "\n%s solved %d/%d (finished without solving: %d)\nfriction: %d failed tool calls, %d edits refused for whitespace, %d empty stops\n",
+		cfg.model, passed, len(tasks)*cfg.runs, falseDone, total.FailedTools, total.WhitespaceEdits, total.EmptyStops)
+	if err == nil && spendNote != "" {
+		_, err = fmt.Fprint(out, spendNote)
+	}
 	return err
 }
 
 func run(ctx context.Context, args []string, out, errOut io.Writer) error {
 	flags := flag.NewFlagSet("larp-bench", flag.ContinueOnError)
 	flags.SetOutput(errOut)
-	model := flags.String("model", modelGood, modelGood+", "+modelBad+" or provider/model")
+	model := flags.String("model", modelGood, modelGood+", "+modelBad+", "+modelQuiet+" or provider/model")
 	runs := flags.Int("runs", 1, "attempts per task")
 	sandboxKind := flags.String("sandbox", "", "none or docker (default: docker for real models, none otherwise)")
 	image := flags.String("image", defaultImage, "Docker image for the sandbox")
@@ -517,13 +687,14 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) error {
 	timeout := flags.Duration("timeout", defaultTimeout, "time limit for the agent on one task")
 	logDir := flags.String("log", "", "folder to save the report and a record of every attempt")
 	only := flags.String("tasks", "", "comma-separated tasks to run, such as reverse (default: all)")
+	allowPaid := flags.Bool("allow-paid", false, "let OpenRouter models that are not :free run (without the spend check)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if flags.NArg() > 0 {
 		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
 	}
-	cfg := config{model: *model, runs: *runs, pause: *pause, timeout: *timeout, log: *logDir, only: *only}
+	cfg := config{model: *model, runs: *runs, pause: *pause, timeout: *timeout, log: *logDir, only: *only, allowPaid: *allowPaid}
 	switch {
 	case *sandboxKind == "docker", *sandboxKind == "" && isReal(*model):
 		cfg.sb = sandbox{image: *image}

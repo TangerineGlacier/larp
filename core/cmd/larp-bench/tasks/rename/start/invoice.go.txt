@@ -1,0 +1,11 @@
+package task
+
+// Invoice is a customer's order.
+type Invoice struct {
+	Lines    []float64
+	Discount float64
+	TaxRate  float64
+}
+
+// Due returns what the customer pays.
+func (inv Invoice) Due() float64 { return calc(inv.Lines, inv.Discount, inv.TaxRate) }

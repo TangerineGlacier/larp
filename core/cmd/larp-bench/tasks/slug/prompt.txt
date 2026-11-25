@@ -1,0 +1,1 @@
+Slug in slug.go does not follow SPEC.md. Rewrite it so that it does.

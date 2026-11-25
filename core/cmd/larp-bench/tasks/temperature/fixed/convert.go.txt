@@ -1,0 +1,11 @@
+package task
+
+import "math"
+
+// ToFahrenheit converts Celsius to Fahrenheit as SPEC.md describes.
+func ToFahrenheit(c float64) float64 {
+	if c < -273.15 {
+		c = -273.15
+	}
+	return math.Round((c*9/5+32)*10) / 10
+}

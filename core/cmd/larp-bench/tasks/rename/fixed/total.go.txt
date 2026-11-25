@@ -1,0 +1,11 @@
+package task
+
+// Total returns the total of an order: the sum of the line amounts, less discount, plus tax.
+func Total(lines []float64, discount, taxRate float64) float64 {
+	sum := 0.0
+	for _, l := range lines {
+		sum += l
+	}
+	sum -= discount
+	return sum + sum*taxRate
+}

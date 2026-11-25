@@ -1,0 +1,26 @@
+package task
+
+import (
+	"slices"
+	"testing"
+)
+
+func TestHidden(t *testing.T) {
+	for _, c := range []struct {
+		s    []int
+		v    int
+		want []int
+	}{
+		{nil, 5, []int{5}},
+		{[]int{1, 2, 3}, 4, []int{1, 2, 3, 4}},
+		{[]int{1, 2, 3}, 0, []int{0, 1, 2, 3}},
+		{[]int{1, 3, 5}, 4, []int{1, 3, 4, 5}},
+		{[]int{1, 2, 2, 3}, 2, []int{1, 2, 2, 2, 3}},
+		{[]int{7}, 9, []int{7, 9}},
+	} {
+		in := slices.Clone(c.s)
+		if got := Insert(in, c.v); !slices.Equal(got, c.want) {
+			t.Errorf("Insert(%v, %d) = %v, want %v", c.s, c.v, got, c.want)
+		}
+	}
+}

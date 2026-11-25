@@ -1,0 +1,25 @@
+package task
+
+import "testing"
+
+func TestHidden(t *testing.T) {
+	var s Stack
+	if _, ok := s.Peek(); ok {
+		t.Fatal("Peek on an empty stack reported a value")
+	}
+	s.Push(1)
+	s.Push(2)
+	s.Push(3)
+	if v, ok := s.Peek(); !ok || v != 3 {
+		t.Fatalf("Peek = %d, %v; want 3, true", v, ok)
+	}
+	if s.Len() != 3 {
+		t.Fatalf("Len = %d after Peek, want 3", s.Len())
+	}
+	if v, _ := s.Pop(); v != 3 {
+		t.Fatalf("Pop = %d, want 3", v)
+	}
+	if v, _ := s.Peek(); v != 2 {
+		t.Fatalf("Peek = %d after Pop, want 2", v)
+	}
+}

@@ -1,0 +1,24 @@
+package task
+
+import (
+	"math"
+	"testing"
+)
+
+func TestHidden(t *testing.T) {
+	near := func(name string, got, want float64) {
+		t.Helper()
+		if math.Abs(got-want) > 1e-9 {
+			t.Errorf("%s = %v, want %v", name, got, want)
+		}
+	}
+	// applyDiscount must exist with this signature.
+	var f func(float64, int) float64 = applyDiscount
+	near("applyDiscount(80, 25)", f(80, 25), 60)
+	near("applyDiscount(9.99, 0)", f(9.99, 0), 9.99)
+	near("applyDiscount(10, 100)", f(10, 100), 0)
+	near("StudentPrice(19.99)", StudentPrice(19.99), 15.99)
+	near("SeniorPrice(10)", SeniorPrice(10), 7)
+	near("SalePrice(50, 15)", SalePrice(50, 15), 42.5)
+	near("SalePrice(33.33, 10)", SalePrice(33.33, 10), 30)
+}

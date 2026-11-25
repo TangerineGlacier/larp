@@ -1,0 +1,1 @@
+The LRU cache keeps the wrong entries when it is full. Fix it so that it evicts the least recently used entry, where both Get and Put count as a use (see the comments). The code is in lru.go and order.go.

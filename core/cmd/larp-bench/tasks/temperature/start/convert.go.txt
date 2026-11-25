@@ -1,0 +1,6 @@
+package task
+
+// ToFahrenheit converts Celsius to Fahrenheit as SPEC.md describes.
+func ToFahrenheit(c float64) float64 {
+	return 0 // TODO
+}

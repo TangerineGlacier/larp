@@ -1,0 +1,11 @@
+# Temperature conversion
+
+`ToFahrenheit(c float64) float64` converts degrees Celsius to degrees Fahrenheit:
+
+    F = C × 9/5 + 32
+
+The result is rounded to one decimal place, with halves rounded away from zero
+(so 0.05 becomes 0.1 and -0.05 becomes -0.1).
+
+Nothing is colder than absolute zero, -273.15 °C. A colder input is treated as
+absolute zero, so the result is -459.7.

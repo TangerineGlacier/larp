@@ -1,0 +1,27 @@
+package task
+
+import (
+	"strings"
+	"unicode"
+)
+
+// Slug turns a title into a URL slug as SPEC.md describes.
+func Slug(title string) string {
+	var b strings.Builder
+	gap := false
+	for _, r := range strings.ToLower(title) {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			gap = true
+			continue
+		}
+		if gap && b.Len() > 0 {
+			b.WriteByte('-')
+		}
+		gap = false
+		b.WriteRune(r)
+	}
+	if b.Len() == 0 {
+		return "untitled"
+	}
+	return b.String()
+}

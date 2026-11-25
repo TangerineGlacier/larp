@@ -1,0 +1,17 @@
+package task
+
+import "testing"
+
+func TestCountWords(t *testing.T) {
+	for in, want := range map[string]int{
+		"":                  0,
+		"one":               1,
+		"two words":         2,
+		"  padded  ":        1,
+		"tab\tand\nnewline": 3,
+	} {
+		if got := CountWords(in); got != want {
+			t.Errorf("CountWords(%q) = %d, want %d", in, got, want)
+		}
+	}
+}

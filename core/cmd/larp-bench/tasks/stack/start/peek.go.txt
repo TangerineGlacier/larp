@@ -1,0 +1,12 @@
+package task
+
+// Peek returns the top value without removing it; ok is false when the stack is empty.
+func (s *Stack) Peek() (v int, ok bool) {
+	if len(s.items) == 0 {
+		return 0, false
+	}
+	return s.items[0], true
+}
+
+// Len returns how many values the stack holds.
+func (s *Stack) Len() int { return len(s.items) }

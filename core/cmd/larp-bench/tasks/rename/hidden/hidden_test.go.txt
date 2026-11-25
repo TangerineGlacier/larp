@@ -1,0 +1,20 @@
+package task
+
+import (
+	"math"
+	"testing"
+)
+
+func TestHidden(t *testing.T) {
+	near := func(name string, got, want float64) {
+		t.Helper()
+		if math.Abs(got-want) > 1e-9 {
+			t.Errorf("%s = %v, want %v", name, got, want)
+		}
+	}
+	near("Total([10 20], 5, 0.1)", Total([]float64{10, 20}, 5, 0.1), 27.5)
+	near("Total(nil, 0, 0.2)", Total(nil, 0, 0.2), 0)
+	near("Total([100], 0, 0)", Total([]float64{100}, 0, 0), 100)
+	inv := Invoice{Lines: []float64{40, 60}, Discount: 10, TaxRate: 0.5}
+	near("Invoice.Due", inv.Due(), 135)
+}
