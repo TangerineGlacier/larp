@@ -223,7 +223,8 @@ func TestTUIAllowAlways(t *testing.T) {
 		_ = json.Unmarshal(m.dialogs[0].req.Args, &cmd)
 		asked = append(asked, cmd.Command)
 		if cmd.Command == "touch one.txt" {
-			m.Update(press("a")) // always allow this command
+			m.Update(press("a"))     // always allow…
+			m.Update(press("enter")) // …this command exactly (the first scope)
 			return
 		}
 		m.Update(press("y"))

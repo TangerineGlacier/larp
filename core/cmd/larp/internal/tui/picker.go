@@ -23,6 +23,7 @@ const (
 	pickFork
 	pickChild // /children (TUI-023)
 	pickJob   // /jobs
+	pickRule  // /approvals (TUI-013)
 )
 
 // pickItem is one row of a picker.
@@ -360,6 +361,8 @@ func (m *tuiModel) pickerKey(msg tea.KeyPressMsg) tea.Cmd {
 			cmd = m.fork(it.value)
 		case kind == pickChild && ok:
 			m.openChild(it.value, it.label)
+		case kind == pickRule && ok:
+			m.chooseRule(it.value)
 		case kind == pickJob && ok:
 			id, _ := strconv.Atoi(it.value)
 			m.openJob(id)

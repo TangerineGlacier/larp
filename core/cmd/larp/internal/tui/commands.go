@@ -32,7 +32,7 @@ func init() {
 		{"login", "[provider]", "store an API key for a provider in $LARP_HOME/auth.json", (*tuiModel).cmdLogin, "Model"},
 		{"logout", "<provider>", "remove a provider's stored API key", (*tuiModel).cmdLogout, "Model"},
 		{"permissions", "[ask|auto|off|save]", "which tool calls ask first (⇧tab cycles; save makes it the default)", (*tuiModel).cmdPermissions, "Permissions"},
-		{"approvals", "", "", (*tuiModel).cmdPermissions, ""},
+		{"approvals", "", "list the always-allow rules; remove a saved one", (*tuiModel).cmdApprovals, "Permissions"},
 		{"thinking", "[level]", "set the thinking level: off, minimal, low, medium, high (ctrl+t cycles)", (*tuiModel).cmdThinking, "Model"},
 		{"resume", "[session-id]", "pick a session of this directory to continue", (*tuiModel).cmdResume, "Session"},
 		{"new", "", "start a new session", (*tuiModel).cmdNew, "Session"},

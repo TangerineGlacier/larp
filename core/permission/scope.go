@@ -65,7 +65,7 @@ func (l *Layer) sensitive(abs string) bool {
 func (l *Layer) scope(cwd string, grants []Rule) []string {
 	dirs := []string{filepath.Clean(cwd)}
 	dirs = append(dirs, l.dirs...)
-	for _, r := range slices.Concat(l.allow, grants) {
+	for _, r := range slices.Concat(l.allowList(), grants) {
 		if r.Dir != "" {
 			dirs = append(dirs, r.Dir)
 		}

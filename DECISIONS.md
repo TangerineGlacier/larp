@@ -1527,3 +1527,13 @@ fields, so `contract.ModelInfo` is unchanged.
 `models.json` stays for the models only pi lists and as the base. The picker shows each provider's models newest first
 and hides the ones models.dev marks deprecated (TUI-025).
 
+### D-102 "Allow always" can be narrower, and is saved to the user's settings only (TUI-013, 2026-11-25)
+"Allow always" for the whole of `bash` or `edit` was too broad, so the TUI offers narrower rules: a command's first words
+(`bash(go test)`) and, new in the permission layer, a write or edit rule limited to a directory (`edit(/abs/dir)`, allow
+lists only, never a file that can hold credentials, and never read as a rule for the whole tool). A rule can be saved to
+`permissions.allow` in `$LARP_HOME/settings.json` and applies at once (`Layer.SetAllow`); `/approvals` lists and removes
+saved rules. TUI-013 also asked for saving rules to the project's `.larp/settings.json`. That is not done: a project file can
+only add deny rules (Sprint 16), because a repository someone else wrote must not be able to loosen what the user set, and a
+file the TUI wrote cannot be told apart from one a repository shipped. A rule saved with a project's directory in it
+(`edit(/repo/docs)`) already applies to that project alone.
+

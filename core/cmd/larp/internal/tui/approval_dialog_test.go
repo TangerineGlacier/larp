@@ -60,11 +60,11 @@ func TestTUIApprovalAnswers(t *testing.T) {
 		line string
 	}{
 		{"y allows once", []string{"y"}, contract.ApprovalResponse{Choice: contract.AllowOnce}, "allowed once: bash"},
-		{"a allows always with the rule", []string{"a"}, contract.ApprovalResponse{Choice: contract.AllowAlways, Rule: "Bash(rm -rf build)"}, "always allowed: bash"},
+		{"a then enter allows always with the rule (the narrowest scope)", []string{"a", "enter"}, contract.ApprovalResponse{Choice: contract.AllowAlways, Rule: "Bash(rm -rf build)"}, "always allowed: bash"},
 		{"n denies", []string{"n"}, contract.ApprovalResponse{Choice: contract.Deny}, "denied: bash"},
 		{"esc denies", []string{"esc"}, contract.ApprovalResponse{Choice: contract.Deny}, "denied: bash"},
 		{"enter chooses the highlighted first option", []string{"enter"}, contract.ApprovalResponse{Choice: contract.AllowOnce}, "allowed once: bash"},
-		{"tab then enter chooses allow always", []string{"tab", "enter"}, contract.ApprovalResponse{Choice: contract.AllowAlways, Rule: "Bash(rm -rf build)"}, "always allowed: bash"},
+		{"tab then enter chooses allow always", []string{"tab", "enter", "enter"}, contract.ApprovalResponse{Choice: contract.AllowAlways, Rule: "Bash(rm -rf build)"}, "always allowed: bash"},
 		{"deny with a note", []string{"tab", "tab", "enter", "u", "s", "e", " ", "c", "p", "enter"}, contract.ApprovalResponse{Choice: contract.Deny, Message: "use cp"}, "denied: bash (use cp)"},
 		{"deny with an empty note", []string{"tab", "tab", "enter", "enter"}, contract.ApprovalResponse{Choice: contract.Deny}, "denied: bash"},
 		{"esc in the note denies without it", []string{"tab", "tab", "enter", "x", "esc"}, contract.ApprovalResponse{Choice: contract.Deny}, "denied: bash"},

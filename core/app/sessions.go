@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -14,6 +15,7 @@ import (
 	"github.com/TangerineGlacier/larp/core/background"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/execenv"
+	"github.com/TangerineGlacier/larp/core/permission"
 	"github.com/TangerineGlacier/larp/core/session"
 	"github.com/TangerineGlacier/larp/core/subagent"
 )
@@ -318,4 +320,77 @@ func (r *Runtime) KillJob(ctx context.Context, id int) error {
 		return fmt.Errorf("no background job %d", id)
 	}
 	return r.bg.Kill(ctx, id)
+}
+
+// AllowRules returns the allow rules saved in settings.json (permissions.allow), which apply to
+// every session.
+func (r *Runtime) AllowRules() []string {
+	if r.perms == nil {
+		return nil
+	}
+	return r.perms.Allow()
+}
+
+// AddAllowRule saves rule to settings.json's permissions.allow and applies it at once (TUI-013).
+// Rules go in the user's own settings only: a project's .larp/settings.json can only deny.
+func (r *Runtime) AddAllowRule(rule string) error {
+	if _, err := permission.ParseRule(rule); err != nil {
+		return err
+	}
+	rules := r.AllowRules()
+	if slices.Contains(rules, rule) {
+		return nil
+	}
+	return r.saveAllow(append(rules, rule))
+}
+
+// RemoveAllowRule removes rule from settings.json's permissions.allow, at once. It reports whether
+// the rule was there.
+func (r *Runtime) RemoveAllowRule(rule string) (bool, error) {
+	rules := r.AllowRules()
+	i := slices.Index(rules, rule)
+	if i < 0 {
+		return false, nil
+	}
+	return true, r.saveAllow(slices.Delete(rules, i, i+1))
+}
+
+func (r *Runtime) saveAllow(rules []string) error {
+	if r.perms == nil {
+		return errors.New("no permission layer")
+	}
+	data, err := json.Marshal(rules)
+	if err != nil {
+		return err
+	}
+	if len(rules) == 0 {
+		data = nil
+	}
+	if err := r.SaveSetting([]string{"permissions", "allow"}, data); err != nil {
+		return err
+	}
+	return r.perms.SetAllow(rules)
+}
+
+// SessionGrants returns the rules "allow always" answers added to this session (its
+// larp.permission_grant entries), oldest first.
+func (r *Runtime) SessionGrants() []string {
+	path, err := r.Session().PathTo("")
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range path {
+		ce, ok := e.(*contract.CustomEntry)
+		if !ok || ce.CustomType != permission.GrantEntryType {
+			continue
+		}
+		var g struct {
+			Rule string `json:"rule"`
+		}
+		if json.Unmarshal(ce.Data, &g) == nil && g.Rule != "" && !slices.Contains(out, g.Rule) {
+			out = append(out, g.Rule)
+		}
+	}
+	return out
 }

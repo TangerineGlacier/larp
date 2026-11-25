@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -947,5 +948,58 @@ func TestActingDeciderIsOnlyAskedInAutoMode(t *testing.T) {
 	}
 	if kind(h.bash("make")) != "allow" || len(spy.calls) != 1 {
 		t.Error("auto mode does")
+	}
+}
+
+// TestRulesLimitedToADirectory (TUI-013): "edit(<dir>)" allows edits of files in dir and below,
+// and nothing else: not other directories, not write, not a file that can hold credentials; it is
+// not a rule for the whole tool. Deny lists cannot hold one.
+func TestRulesLimitedToADirectory(t *testing.T) {
+	home := t.TempDir()
+	docs := filepath.Join(home, "proj", "docs")
+	h := newHarness(t, permission.Options{Home: home, Config: permission.Config{Allow: []string{"edit(" + docs + ")"}}})
+	for path, want := range map[string]string{
+		"docs/guide.md":          "allow",
+		"docs/deep/more/x.md":    "allow",
+		filepath.Join(docs, "y"): "allow",
+		"src/main.go":            "ask",
+		"docsx/a.md":             "ask",
+		"docs/.env":              "ask", // can hold credentials
+	} {
+		if d := h.call("edit", obj{"path": path, "edits": []obj{}}); kind(d) != want {
+			t.Errorf("edit %s: %s, want %s", path, kind(d), want)
+		}
+	}
+	if d := h.call("write", obj{"path": "docs/a.md", "content": "x"}); kind(d) != "ask" {
+		t.Errorf("write under an edit rule: %s", kind(d))
+	}
+
+	r, err := permission.ParseRule("write(" + docs + "/)")
+	if err != nil || r.Tool != "write" || r.Under != docs || r.String() != "write("+docs+")" {
+		t.Errorf("parse: %+v %v", r, err)
+	}
+	for _, bad := range []string{"edit(docs)", "write(./x)"} {
+		if _, err := permission.ParseRule(bad); err == nil {
+			t.Errorf("%q (not absolute) was accepted", bad)
+		}
+	}
+	if _, err := permission.New(permission.Options{Config: permission.Config{Deny: []string{"edit(" + docs + ")"}}}); err == nil {
+		t.Error("a directory-limited rule in deny was accepted")
+	}
+}
+
+func TestSetAllowAppliesAtOnce(t *testing.T) {
+	h := newHarness(t, permission.Options{})
+	if d := h.bash("make build"); kind(d) != "ask" {
+		t.Fatalf("before: %s", kind(d))
+	}
+	if err := h.layer.SetAllow([]string{"bash(make)"}); err != nil {
+		t.Fatal(err)
+	}
+	if d := h.bash("make build"); kind(d) != "allow" || !slices.Equal(h.layer.Allow(), []string{"bash(make)"}) {
+		t.Errorf("after: %s, allow %v", kind(d), h.layer.Allow())
+	}
+	if err := h.layer.SetAllow([]string{"bash(make"}); err == nil || !slices.Equal(h.layer.Allow(), []string{"bash(make)"}) {
+		t.Errorf("a bad rule replaced the list: %v %v", err, h.layer.Allow())
 	}
 }

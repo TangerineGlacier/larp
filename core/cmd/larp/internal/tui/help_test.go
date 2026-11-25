@@ -77,7 +77,7 @@ func TestArgumentCompletion(t *testing.T) {
 	// Commands show their group; aliases do not show.
 	got := menu("/")
 	for _, c := range got {
-		if c.text == "approvals" || c.text == "exit" {
+		if c.text == "exit" {
 			t.Errorf("alias /%s in the menu", c.text)
 		}
 	}

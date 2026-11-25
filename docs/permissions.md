@@ -81,7 +81,8 @@ without asking, a shell command that only reads them is read-only, and `write` a
 are asked about, or decided by auto mode, like writes in the project). Paths are absolute or start with `~/`.
 Credentials in them are still asked about.
 
-A rule is a tool name, `bash(` command prefix `)`, or `dir(` absolute directory `)`, which in `allow` is the same as
+A rule is a tool name, `bash(` command prefix `)`, `edit(` or `write(` absolute directory `)` (edits or writes of files
+in that directory and below, allow only, never a file that can hold credentials; TUI-013), or `dir(` absolute directory `)`, which in `allow` is the same as
 listing the directory in `additionalDirectories`. A tool name matches every call of that tool; a prefix matches a
 simple command that begins with those words, word for word. `bash(go test)` allows `go test ./... -v` but not `go build`
 or `gotest`. With wrappers removed, `bash(curl)` also denies `sudo curl x`, `env A=1 curl x` and `sh -c 'curl x'`. A
@@ -243,3 +244,13 @@ own jobs, are never asked about. A deny rule still blocks any of them.
 
 A `BeforeToolCall` hook can return `BeforeDecision{Ask: …}` to put a question to the user, or `Block` to refuse
 (`docs/extensions.md`, `core/examples/extensions/permissiongate`).
+
+## Narrower "allow always" in the TUI (TUI-013)
+
+When the TUI asks, `a` (allow always) offers how wide the rule is, narrowest first: for a shell command the command
+exactly as the layer proposed it, the command's first words (`bash(go test)`), or every command (`bash`); for `write` and
+`edit` the file's directory (`edit(/repo/docs)`) or the whole tool. `s` also saves the rule to `permissions.allow` in
+`$LARP_HOME/settings.json`, so it applies to every session from the next call on; otherwise it lasts for the session.
+`/approvals` lists the saved rules and the session's grants, and removes a saved rule (after a y/n question). Rules are
+saved to the user's own settings only: a project's `.larp/settings.json` can only deny (D-102).
+
