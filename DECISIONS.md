@@ -1563,3 +1563,23 @@ does (`packages/coding-agent/src/extensions/tool-search/` at `ab74d4624`). Defer
 **Not done (pi has them).** OAuth sign-in (an HTTP server that answers 401 fails to connect), MCP resources, `/mcp`,
 per-tool `toolExposure` (reported as ignored), tool-list change notifications, saving cut or binary output to files,
 progress updates, and server instructions as `tool_search` namespaces.
+
+### D-103 The tools hook shortlists deferred tools on user requests, settles unsure answers by the tool_search ranking, and only adds (CORE-117, 2026-11-25)
+
+**Decision.** `hooks.tools` (a builder in `decide`, beside the router; the `decide/tools` package the plan reserved is not
+needed) runs in `PrepareRequest` on the first request after a user message, never on a continuation, and only when
+there are deferred tools the request does not declare (MCP tools, D-102; `tool_search` itself is left to its extension).
+- **Questions.** Up to 3 candidates are one Choice (`tool`: the tools and `none`); more are one Bool each
+  (`tool:<name>`), at most 16, the tools the `tool_search` ranking (D-101) matches for the user's request asked first. The
+  state is the router's (the user's latest messages and the previous reply, cut); each question carries the tool's
+  description, cut to 400 characters.
+- **Sure or not.** `thresholds.sure` (default 0.75): a Bool at or above it chooses the tool, at or below 1 - sure drops
+  it; a Choice is sure at that confidence. Unsure answers, missing answers and a backend that is down are settled by the
+  ranking: a tool is chosen when it is among the ranking's top 3 matches for the request.
+- **Acting.** In shadow mode (the default) the hook records what it would choose and changes nothing. On, it appends
+  the chosen tools to `ActiveTools`, in registry order; it never removes a tool, so declarations only grow and the cached
+  prefix moves forward only. Built-in tools are never candidates.
+- **Records** (`hook: tools`, action `shortlist` or `none`) name the tools chosen, dropped, chosen by the ranking, and how
+  many were not asked about.
+- **Order.** `mcp` now comes before the decision layer in `larp` and `larp-rpc`, so the tools MCP registers for the first
+  request are candidates in it.

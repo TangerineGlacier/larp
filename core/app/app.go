@@ -186,9 +186,11 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	// mcp before toolsearch: the MCP tools it registers for the first request are searchable in it.
-	opts.Extensions = append(opts.Extensions, r.perms, layer, background.New(background.Options{}),
-		mcp.New(mcp.Options{Home: r.home, Project: cwd, Approver: cfg.Approver, Logger: logger}), toolsearch.New())
+	// mcp before the decision layer and toolsearch: the MCP tools it registers for the first request
+	// can be shortlisted (decide's tools hook) and searched in it.
+	opts.Extensions = append(opts.Extensions, r.perms,
+		mcp.New(mcp.Options{Home: r.home, Project: cwd, Approver: cfg.Approver, Logger: logger}),
+		layer, background.New(background.Options{}), toolsearch.New())
 	if cfg.RunTask != nil {
 		opts.Extensions = append(opts.Extensions, subagent.New(r.subagentOptions(cfg.RunTask, layer, logger)))
 	}

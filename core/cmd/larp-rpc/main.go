@@ -153,7 +153,7 @@ func serve(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writ
 	}
 	// The permission layer goes first: a call it refuses never reaches the decision hooks.
 	// No one can approve the project's MCP servers here, so only the global ones start.
-	opts.Extensions = append(opts.Extensions, perms, layer, mcp.New(mcp.Options{Home: home, Project: cwd, Logger: logger}), toolsearch.New())
+	opts.Extensions = append(opts.Extensions, perms, mcp.New(mcp.Options{Home: home, Project: cwd, Logger: logger}), layer, toolsearch.New())
 	if b := st.CacheBreakpoints(); b != nil {
 		opts.Extensions = append(opts.Extensions, b) // last: it marks the request that is sent
 	}
