@@ -64,7 +64,7 @@ terminal), permission modes (`ask`, `auto`, `off`) with hard deny and allow rule
 
 ### TUI track: the interactive TUI (planned 2026-11-21)
 
-PLAN M7, built in `core/cmd/larp/internal/tui` on `core/app` (D-071, D-088). Sprint T1 is done; T2 and T3 are planned.
+PLAN M7, built in `core/cmd/larp/internal/tui` on `core/app` (D-071, D-088). Sprint T1 is done; T2 and T3 are planned; T4 (TUI enhancements) is planned 2026-11-25.
 OAuth subscription logins (PLAN L1) are not planned: Anthropic does not allow third-party tools to use Claude
 subscription credentials, so Anthropic stays on API keys (see the Sprint T1 review).
 
@@ -72,7 +72,8 @@ subscription credentials, so Anthropic stays on API keys (see the Sprint T1 revi
 |---|---|---|---|---|
 | T1 | TUI on app.Runtime: models, keys and approvals | TUI decoupled; /model, /login, approvals | 17 | 17 / 0 / 0 |
 | T2 | TUI as a daily driver | A full day in the TUI: editor, sessions, footer, transcript | 19 | 19 / 0 / 0 |
-| T3 | TUI controls and reach | Approvals over RPC, approval rules, custom providers, speed | 16 | 5 / 9 / 2 |
+| T3 | TUI controls and reach | Approvals over RPC, approval rules, custom providers | 11 | 5 / 6 / 0 |
+| T4 | TUI enhancements | Diffs, thinking, collapsible output, settings view, speed, light terminals | 27 | 13 / 14 / 0 |
 
 ## 2. Sprints
 
@@ -2336,11 +2337,11 @@ go run ./core/cmd/larp --approve risky
 
 | ID | Title | Pts | Priority | Depends on |
 |---|---|---|---|---|
-| [TUI-007](tickets/TUI-007.md) | Keep logs off the screen while the TUI runs | 1 | Must-have | TUI-001 |
+| ~~[TUI-007](tickets/TUI-007.md)~~ moved to T4 | Keep logs off the screen while the TUI runs | 1 | Must-have | TUI-001 |
 | [TUI-008](tickets/TUI-008.md) | Prompt editor: multi-line, history, follow-up | 5 | Must-have | TUI-001 |
 | [TUI-009](tickets/TUI-009.md) | Sessions: /resume, /new, /fork, names | 5 | Must-have | TUI-001 |
 | [TUI-010](tickets/TUI-010.md) | Footer: context, cost, cache and thinking; /thinking | 3 | Must-have | TUI-001 |
-| [TUI-011](tickets/TUI-011.md) | Transcript: thinking, diffs and collapsible tool output | 5 | Must-have | TUI-008 |
+| [TUI-011](tickets/TUI-011.md) (split into TUI-017 to TUI-020, T4) | Transcript: thinking, diffs and collapsible tool output | 5 | Must-have | TUI-008 |
 
 #### Tickets
 
@@ -2438,15 +2439,15 @@ go run ./core/cmd/larp -c           # /resume, /thinking high, multi-line prompt
 
 **Sprint goal:** The web UI shares the approval gate, approvals get finer-grained, custom providers can be added, and long sessions stay fast.
 
-**Committed points:** 16
+**Committed points:** 11 (16 before TUI-015 and TUI-016 moved to T4 on 2026-11-25)
 
 | ID | Title | Pts | Priority | Depends on |
 |---|---|---|---|---|
 | [TUI-012](tickets/TUI-012.md) | Approvals over RPC, and larp-rpc on app | 5 | Must-have | TUI-004 |
 | [TUI-013](tickets/TUI-013.md) | Approval rules: always allow a command or a path | 3 | Should-have | TUI-004 |
 | [TUI-014](tickets/TUI-014.md) | Custom OpenAI-compatible providers | 3 | Should-have | TUI-002 |
-| [TUI-015](tickets/TUI-015.md) | Long transcripts stay fast | 3 | Should-have | TUI-011 |
-| [TUI-016](tickets/TUI-016.md) | Light terminals | 2 | Nice-to-have | none |
+| ~~[TUI-015](tickets/TUI-015.md)~~ moved to T4 | Long transcripts stay fast | 3 | Should-have | TUI-011 |
+| ~~[TUI-016](tickets/TUI-016.md)~~ moved to T4 | Light terminals | 2 | Nice-to-have | none |
 
 #### Tickets
 
@@ -2486,7 +2487,7 @@ Add a provider by URL (a proxy, vLLM, LM Studio, a company gateway) without code
 - [ ] The provider appears in `/model` and `/login`, and resolves like a built-in one
 - [ ] Tested against a fake OpenAI-compatible server
 
-##### TUI-015: Long transcripts stay fast
+##### TUI-015 (moved to Sprint T4): Long transcripts stay fast
 
 **Sprint:** T3 · **Points:** 3 · **Priority:** Should-have · **Area:** `tui` · **Depends on:** TUI-011
 
@@ -2497,7 +2498,7 @@ PLAN M7's note: re-render only the streaming message, on a ~50 ms tick, and cach
 - [ ] Finished messages are rendered once per width; the streaming one at most every 50 ms
 - [ ] A 2,000-message session scrolls and streams without visible lag; a benchmark records render time per frame in `docs/perf.md`
 
-##### TUI-016: Light terminals
+##### TUI-016 (moved to Sprint T4): Light terminals
 
 **Sprint:** T3 · **Points:** 2 · **Priority:** Nice-to-have · **Area:** `tui` · **Depends on:** none
 
@@ -2907,7 +2908,58 @@ flowchart LR
   classDef should stroke-dasharray: 5 5
 ```
 
-### TUI track (Sprints T1–T3)
+### Sprint T4: TUI enhancements
+
+**Sprint goal:** The transcript shows what the agent did (diffs, thinking, expandable output, the same after a resume),
+settings have one view, and the TUI stays fast and readable on long sessions and light terminals. Planned 2026-11-25
+from the team's list; MCP and tool search are Tejas's (CORE-116 to CORE-121) and not in this sprint. TUI-011 is split
+into TUI-017 to TUI-020; TUI-007 moves here from T2, TUI-015 and TUI-016 from T3.
+
+**Committed points:** 27
+
+**Build order:** TUI-017 first (diffs), then TUI-018 and TUI-019, then TUI-020; TUI-007 any time; the rest after.
+
+| ID | Title | Pts | Priority | Depends on |
+|---|---|---|---|---|
+| [TUI-017](tickets/TUI-017.md) | Diffs for edit and write in the transcript | 3 | Must-have | TUI-008 |
+| [TUI-018](tickets/TUI-018.md) | Thinking blocks | 2 | Must-have | TUI-008 |
+| [TUI-019](tickets/TUI-019.md) | Collapsible tool output: ctrl+o and /expand | 3 | Must-have | TUI-017 |
+| [TUI-020](tickets/TUI-020.md) | A resumed session renders like the live run | 2 | Must-have | TUI-017, TUI-018, TUI-019 |
+| [TUI-007](tickets/TUI-007.md) | Keep logs off the screen while the TUI runs | 1 | Must-have | TUI-001 |
+| [TUI-015](tickets/TUI-015.md) | Long transcripts stay fast | 3 | Should-have | TUI-019 |
+| [TUI-016](tickets/TUI-016.md) | Light terminals | 2 | Should-have | none |
+| [TUI-021](tickets/TUI-021.md) | Settings view: /settings | 5 | Should-have | TUI-008 |
+| [TUI-022](tickets/TUI-022.md) | Paste images into the prompt | 2 | Should-have | TUI-008 |
+| [TUI-023](tickets/TUI-023.md) | See running subagents and background jobs | 3 | Should-have | CORE-127, CORE-128 |
+| [TUI-024](tickets/TUI-024.md) | Slash commands and help: the "/" polish | 2 | Should-have | TUI-008 |
+
+Must-have: 11 points (TUI-007, TUI-017 to TUI-020). TUI-016 is raised from Nice-to-have to Should-have (on the team's
+list). Not ticketed here, from the same list: agent memory, telemetry and OAuth (core, not TUI; OAuth stays limited to
+providers that allow third-party logins, see the Sprint T1 review).
+
+#### Definition of done
+
+- [ ] All committed tickets meet their acceptance criteria
+- [ ] `make check` and `make test` (`-race`) green on Linux, macOS, Windows
+- [ ] TUI-015's render benchmark recorded in `docs/perf.md`
+- [ ] `SPRINT_PLAN.md` §8 updated (done / slipped / re-estimates)
+
+#### Risks
+
+| Risk | Mitigation |
+|---|---|
+| Collapsible blocks and diffs make every frame slower | TUI-015's benchmark runs before and after TUI-017 and TUI-019 |
+| Phase 3's paste routing conflicts with TUI-022 | Port by hand onto `main`; keep Phase 3's tests passing |
+
+#### Demo
+
+```bash
+larp --mock core/examples/scripts/edit.json   # an edit's diff, ctrl+o to expand, /resume shows the same
+```
+
+---
+
+### TUI track (Sprints T1–T4)
 
 ```mermaid
 flowchart LR
@@ -2923,20 +2975,33 @@ flowchart LR
     TUI008["TUI-008<br/>Editor"]
     TUI009["TUI-009<br/>Sessions"]
     TUI010["TUI-010<br/>Footer, /thinking"]
-    TUI011["TUI-011<br/>Transcript"]
+    TUI011["TUI-011<br/>Transcript (split into T4)"]
   end
   subgraph T3["Sprint T3: TUI controls and reach"]
     TUI012["TUI-012<br/>Approvals over RPC"]
     TUI013["TUI-013<br/>Approval rules"]
     TUI014["TUI-014<br/>Custom providers"]
+  end
+  subgraph T4["Sprint T4: TUI enhancements"]
+    TUI017["TUI-017<br/>Diffs"]
+    TUI018["TUI-018<br/>Thinking"]
+    TUI019["TUI-019<br/>Collapsible output"]
+    TUI020["TUI-020<br/>Resume = live"]
     TUI015["TUI-015<br/>Fast transcripts"]
     TUI016["TUI-016<br/>Light terminals"]
+    TUI021["TUI-021<br/>/settings"]
+    TUI022["TUI-022<br/>Image paste"]
+    TUI023["TUI-023<br/>Subagents view"]
+    TUI024["TUI-024<br/>/ polish"]
   end
   TUI001 --> TUI002 --> TUI003
   TUI001 --> TUI004
   TUI002 & TUI003 & TUI004 --> TUI005
   TUI001 --> TUI007 & TUI008 & TUI009 & TUI010
-  TUI008 --> TUI011 --> TUI015
+  TUI008 --> TUI011
+  TUI008 --> TUI017 --> TUI019 --> TUI015
+  TUI008 --> TUI018 & TUI021 & TUI022 & TUI024
+  TUI017 & TUI018 & TUI019 --> TUI020
   TUI004 --> TUI012 & TUI013
   TUI002 --> TUI014
 ```
