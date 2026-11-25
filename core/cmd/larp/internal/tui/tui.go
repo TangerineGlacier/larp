@@ -236,6 +236,9 @@ func renderNoResult(width int) string {
 // Init implements tea.Model: it starts the event wait and sends the first message.
 func (m *tuiModel) Init() tea.Cmd {
 	cmds := []tea.Cmd{m.next(), textarea.Blink, m.waitWarnings()}
+	if _, forced := forcedTheme(); !forced {
+		cmds = append(cmds, tea.RequestBackgroundColor) // dark or light palette (TUI-016)
+	}
 	if len(m.pendingMsgs) > 0 {
 		msg := m.pendingMsgs[0]
 		m.pendingMsgs = m.pendingMsgs[1:]
@@ -275,6 +278,10 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.streamTick = false
 		m.refresh()
 		return m, m.streamTickCmd()
+
+	case tea.BackgroundColorMsg:
+		m.applyBackground(msg.IsDark())
+		return m, nil
 
 	case warningsMsg:
 		m.showWarnings(msg)

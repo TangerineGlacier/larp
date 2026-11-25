@@ -80,7 +80,8 @@ defaults (`actions.auto.<tier>`, `thresholds.intent_mismatch`, `floors`), and th
 mode would have done while `ask` acts. The classifier sees the call, the command's analysis and your last few messages,
 never tool output or the model's own text (D-082).
 
-While the TUI runs, logs go to `$LARP_HOME/logs/larp.log` (`-v` for debug output) and warnings also show in the status
+The TUI follows the terminal's background (a Catppuccin Latte palette on light ones); `LARP_THEME=light` or `dark`
+chooses one. While the TUI runs, logs go to `$LARP_HOME/logs/larp.log` (`-v` for debug output) and warnings also show in the status
 bar; print mode logs to stderr.
 
 The models larp knows come from [models.dev](https://models.dev) over pi's catalog (D-101): a snapshot built in, the

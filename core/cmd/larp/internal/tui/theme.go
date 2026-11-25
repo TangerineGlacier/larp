@@ -4,51 +4,115 @@ import (
 	"encoding/json"
 	"fmt"
 	"image/color"
+	"os"
 	"sort"
 	"strings"
 
 	"charm.land/lipgloss/v2"
 )
 
-// The TUI's palette. Mid-saturation colours that read on dark and light terminals; glamour and the
-// code blocks keep their own dark styles.
-var (
-	colAccent  = lipgloss.Color("#7D7CF9") // larp, the input frame, the user bar
-	colUser    = lipgloss.Color("#5FAFD7")
-	colTool    = lipgloss.Color("#E5A55B")
-	colOK      = lipgloss.Color("#73C991")
-	colErr     = lipgloss.Color("#F0626E")
-	colMuted   = lipgloss.Color("#7A7F8C")
-	colFaint   = lipgloss.Color("#4A4F5C")
-	colPillTxt = lipgloss.Color("#16161E")
-)
+// The TUI's palettes (TUI-016): one for dark terminals and one for light ones (Catppuccin
+// Latte), chosen from the terminal's background colour, or by LARP_THEME=light|dark. Markdown and
+// code blocks switch with them (glamour's dark and light styles; Catppuccin Mocha and Latte).
+
+// palette is a theme's colours and the styles of the renderers that are not lipgloss.
+type palette struct {
+	dark                                            bool
+	accent, user, tool, ok, err, muted, faint, pill string
+	logo                                            []string // the start screen's gradient
+	glamour, chroma, codeHeader, codeGutter         string
+}
 
 var (
-	tuiBrandStyle  = lipgloss.NewStyle().Foreground(colAccent).Bold(true)
-	tuiUserStyle   = lipgloss.NewStyle().Foreground(colUser).Bold(true)
-	tuiUserBar     = lipgloss.NewStyle().Foreground(colUser)
-	tuiToolStyle   = lipgloss.NewStyle().Foreground(colTool)
-	tuiToolName    = lipgloss.NewStyle().Foreground(colTool).Bold(true)
-	tuiErrorStyle  = lipgloss.NewStyle().Foreground(colErr)
-	tuiStatusStyle = lipgloss.NewStyle().Foreground(colMuted)
-	tuiFaintStyle  = lipgloss.NewStyle().Foreground(colFaint)
-	tuiOkStyle     = lipgloss.NewStyle().Foreground(colOK)
-	tuiKeyStyle    = lipgloss.NewStyle().Foreground(colMuted).Bold(true)
+	darkPalette = palette{
+		dark: true, accent: "#7D7CF9", user: "#5FAFD7", tool: "#E5A55B", ok: "#73C991", err: "#F0626E",
+		muted: "#7A7F8C", faint: "#4A4F5C", pill: "#16161E",
+		logo:    []string{"#CBA6F7", "#F5C2E7", "#B4BEFE", "#74C7EC"}, // Catppuccin Mocha
+		glamour: "dark", chroma: "catppuccin-mocha", codeHeader: "#7A7A7A", codeGutter: "#5C6370",
+	}
+	lightPalette = palette{ // Catppuccin Latte
+		accent: "#7287FD", user: "#1E66F5", tool: "#FE640B", ok: "#40A02B", err: "#D20F39",
+		muted: "#6C6F85", faint: "#9CA0B0", pill: "#EFF1F5",
+		logo:    []string{"#8839EF", "#EA76CB", "#7287FD", "#209FB5"},
+		glamour: "light", chroma: "catppuccin-latte", codeHeader: "#7C7F93", codeGutter: "#9CA0B0",
+	}
+)
+
+// The current theme's colours and styles; setTheme sets them.
+var (
+	theme palette
+
+	colAccent, colUser, colTool, colOK, colErr, colMuted, colFaint, colPillTxt color.Color
+
+	tuiBrandStyle, tuiUserStyle, tuiUserBar, tuiToolStyle, tuiToolName, tuiErrorStyle lipgloss.Style
+	tuiStatusStyle, tuiFaintStyle, tuiOkStyle, tuiKeyStyle                            lipgloss.Style
 
 	// Thinking (TUI-018): dim and italic, set apart from the reply.
-	tuiThinkHead = lipgloss.NewStyle().Foreground(colMuted).Italic(true)
-	tuiThinkText = lipgloss.NewStyle().Foreground(colFaint).Italic(true)
+	tuiThinkHead, tuiThinkText lipgloss.Style
 
-	// Diffs (TUI-017): foreground colours only, so they read on any background (TUI-016).
-	tuiDiffAdd    = lipgloss.NewStyle().Foreground(colOK)
-	tuiDiffDel    = lipgloss.NewStyle().Foreground(colErr)
-	tuiDiffCtx    = lipgloss.NewStyle().Foreground(colMuted)
-	tuiDiffGutter = lipgloss.NewStyle().Foreground(colFaint)
-	tuiDiffMeta   = lipgloss.NewStyle().Foreground(colMuted).Italic(true)
+	// Diffs (TUI-017): foreground colours only, so they read on any background.
+	tuiDiffAdd, tuiDiffDel, tuiDiffCtx, tuiDiffGutter, tuiDiffMeta lipgloss.Style
 
-	tuiInputFrame = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colAccent).Padding(0, 1)
-	tuiPill       = lipgloss.NewStyle().Foreground(colPillTxt).Bold(true).Padding(0, 1)
+	tuiInputFrame, tuiPill lipgloss.Style
 )
+
+func init() {
+	dark, _ := forcedTheme()
+	setTheme(dark)
+}
+
+// forcedTheme reads LARP_THEME: dark reports whether it asks for the dark theme, and forced
+// whether it asks for either.
+func forcedTheme() (dark, forced bool) {
+	switch strings.ToLower(os.Getenv("LARP_THEME")) {
+	case "light":
+		return false, true
+	case "dark":
+		return true, true
+	}
+	return true, false
+}
+
+// setTheme switches every colour and style to the dark or the light palette.
+func setTheme(dark bool) {
+	theme = lightPalette
+	if dark {
+		theme = darkPalette
+	}
+	c := lipgloss.Color
+	colAccent, colUser, colTool, colOK = c(theme.accent), c(theme.user), c(theme.tool), c(theme.ok)
+	colErr, colMuted, colFaint, colPillTxt = c(theme.err), c(theme.muted), c(theme.faint), c(theme.pill)
+	fg := func(col color.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(col) }
+
+	tuiBrandStyle, tuiUserStyle, tuiUserBar = fg(colAccent).Bold(true), fg(colUser).Bold(true), fg(colUser)
+	tuiToolStyle, tuiToolName, tuiErrorStyle = fg(colTool), fg(colTool).Bold(true), fg(colErr)
+	tuiStatusStyle, tuiFaintStyle, tuiOkStyle, tuiKeyStyle = fg(colMuted), fg(colFaint), fg(colOK), fg(colMuted).Bold(true)
+	tuiThinkHead, tuiThinkText = fg(colMuted).Italic(true), fg(colFaint).Italic(true)
+	tuiDiffAdd, tuiDiffDel, tuiDiffCtx = fg(colOK), fg(colErr), fg(colMuted)
+	tuiDiffGutter, tuiDiffMeta = fg(colFaint), fg(colMuted).Italic(true)
+	tuiInputFrame = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colAccent).Padding(0, 1)
+	tuiPill = fg(colPillTxt).Bold(true).Padding(0, 1)
+	codeHeaderStyle, codeGutterStyle = fg(c(theme.codeHeader)), fg(c(theme.codeGutter))
+	logoStops = theme.logo
+}
+
+// applyBackground switches the theme for the terminal's background, unless LARP_THEME chose one,
+// and re-renders everything that was drawn in the old one. It reports whether anything changed.
+func (m *tuiModel) applyBackground(dark bool) bool {
+	if _, forced := forcedTheme(); forced || dark == theme.dark {
+		return false
+	}
+	setTheme(dark)
+	m.md = newMarkdownRenderer(76)
+	m.editor.restyle()
+	m.spin.Style = lipgloss.NewStyle().Foreground(colTool)
+	for _, b := range m.blocks {
+		b.width = 0 // render again, in the new colours
+	}
+	m.streamOut = streamRender{}
+	m.refresh()
+	return true
+}
 
 // renderUser renders a user message as a labelled block behind a coloured bar.
 func renderUser(text string, width int) string {

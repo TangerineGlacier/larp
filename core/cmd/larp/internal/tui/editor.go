@@ -54,16 +54,22 @@ func newEditor() *editor {
 	// enter sends, so a new line is shift+enter, or ctrl+j where the terminal cannot tell
 	// shift+enter apart; alt+enter queues a follow-up while the agent works (see Update).
 	ta.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("shift+enter", "ctrl+j"))
-	st := ta.Styles()
+	e := &editor{ta: ta}
+	e.restyle()
+	e.ta.Focus()
+	return e
+}
+
+// restyle applies the current theme (TUI-016).
+func (e *editor) restyle() {
+	st := e.ta.Styles()
 	st.Focused.Prompt = tuiBrandStyle
 	st.Focused.Placeholder = tuiFaintStyle
 	st.Focused.CursorLine = lipgloss.NewStyle()
 	st.Blurred.Prompt = tuiFaintStyle
 	st.Blurred.CursorLine = lipgloss.NewStyle()
 	st.Cursor.Color = colAccent
-	ta.SetStyles(st)
-	ta.Focus()
-	return &editor{ta: ta}
+	e.ta.SetStyles(st)
 }
 
 func (e *editor) value() string { return e.ta.Value() }

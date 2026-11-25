@@ -21,9 +21,9 @@ var logo = []string{
 	"╚══════╝╚═╝  ╚═╝╚═╝  ╚═╝╚═╝     ",
 }
 
-// logoStops are the gradient's colours, left to right: Catppuccin Mocha's mauve, pink, lavender
-// and sapphire.
-var logoStops = []string{"#CBA6F7", "#F5C2E7", "#B4BEFE", "#74C7EC"}
+// logoStops are the gradient's colours, left to right: mauve, pink, lavender and sapphire, from
+// Catppuccin Mocha on dark terminals and Latte on light ones (setTheme).
+var logoStops []string
 
 // splashNoteWidth caps the width of the notes under the logo.
 const splashNoteWidth = 72
