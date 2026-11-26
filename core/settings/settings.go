@@ -51,6 +51,11 @@ type Settings struct {
 	// model's limit (a larp extra pi ignores). OpenRouter reserves credit for the whole cap, so a
 	// small balance needs one. --max-output-tokens wins over it.
 	MaxOutputTokens int `json:"maxOutputTokens,omitempty"`
+	// MaxTurns is the most turns (model calls) one message may take before the run stops; 0 means
+	// the engine's default (50). --max-turns wins over it (a larp extra pi ignores).
+	MaxTurns int `json:"maxTurns,omitempty"`
+	// SubagentMaxTurns is the same cap for each subagent; 0 means 30.
+	SubagentMaxTurns int `json:"subagentMaxTurns,omitempty"`
 	// RecentModels are the models last switched to ("provider/id"), the latest first; the TUI's
 	// model picker lists them first. SaveRecentModel keeps it.
 	RecentModels []string `json:"recentModels,omitempty"`
@@ -98,6 +103,8 @@ type Compaction struct {
 	Enabled          *bool `json:"enabled,omitempty"`
 	ReserveTokens    *int  `json:"reserveTokens,omitempty"`
 	KeepRecentTokens *int  `json:"keepRecentTokens,omitempty"`
+	// DefaultContextWindow is the window assumed for a model that reports none (default 128k).
+	DefaultContextWindow *int `json:"defaultContextWindow,omitempty"`
 }
 
 // Load reads the settings in home. A missing file gives empty settings; a file that cannot be
@@ -119,7 +126,7 @@ func Load(home string) (Settings, error) {
 		return Settings{}, fmt.Errorf("settings: %s: unknown defaultThinkingLevel %q", path, s.DefaultThinkingLevel)
 	}
 	if c := s.Compaction; c != nil {
-		for name, v := range map[string]*int{"reserveTokens": c.ReserveTokens, "keepRecentTokens": c.KeepRecentTokens} {
+		for name, v := range map[string]*int{"reserveTokens": c.ReserveTokens, "keepRecentTokens": c.KeepRecentTokens, "defaultContextWindow": c.DefaultContextWindow} {
 			if v != nil && *v < 0 {
 				return Settings{}, fmt.Errorf("settings: %s: compaction.%s must not be negative", path, name)
 			}
@@ -134,6 +141,9 @@ func Load(home string) (Settings, error) {
 	}
 	if s.MaxOutputTokens < 0 {
 		return Settings{}, fmt.Errorf("settings: %s: maxOutputTokens must not be negative", path)
+	}
+	if s.MaxTurns < 0 || s.SubagentMaxTurns < 0 {
+		return Settings{}, fmt.Errorf("settings: %s: maxTurns and subagentMaxTurns must not be negative", path)
 	}
 	if e := s.Eviction; e != nil {
 		for name, v := range map[string]int{
@@ -232,6 +242,9 @@ func (s Settings) CompactionSettings() compaction.Settings {
 		}
 		if c.KeepRecentTokens != nil {
 			out.KeepRecentTokens = *c.KeepRecentTokens
+		}
+		if c.DefaultContextWindow != nil {
+			out.DefaultContextWindow = *c.DefaultContextWindow
 		}
 	}
 	return out

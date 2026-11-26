@@ -24,6 +24,10 @@ import (
 	"github.com/TangerineGlacier/larp/core/settings"
 )
 
+// Tests do not depend on the local model servers this machine runs (llama.cpp, LM Studio,
+// Ollama): discovery is off unless a test turns it on.
+func init() { _ = os.Setenv("LARP_NO_LOCAL_DISCOVERY", "1") }
+
 func TestMain(m *testing.M) {
 	// Opening a real provider may start fasthttp's idle-connection cleaners (see cmd/larp's tests).
 	goleak.VerifyTestMain(m,

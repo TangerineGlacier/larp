@@ -438,6 +438,20 @@ func TestFailuresAreReportedPerChild(t *testing.T) {
 			t.Errorf("%q %v", text, isErr)
 		}
 	})
+	t.Run("the current turn limit wins", func(t *testing.T) {
+		var got int
+		r := &runner{reply: func(_ int, o contract.TaskOptions) contract.TaskResult {
+			got = o.MaxTurns
+			res := done("partial")
+			res.EndReason = contract.EndMaxTurns
+			return res
+		}}
+		opts := subagent.Options{Run: r.run, MaxTurns: 7, CurrentMaxTurns: func() int { return 12 }}
+		h := newHarness(t, setup{opts: opts}, call(`{"task":"a"}`))
+		if text, _ := h.run(); got != 12 || !strings.Contains(text, "turn limit (12)") {
+			t.Errorf("child MaxTurns %d, report %q", got, text)
+		}
+	})
 	t.Run("no report", func(t *testing.T) {
 		r := &runner{reply: func(int, contract.TaskOptions) contract.TaskResult {
 			return contract.TaskResult{EndReason: contract.EndCompleted}

@@ -114,6 +114,9 @@ func serve(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writ
 	if err := app.UseCustomProviders(st); err != nil { // settings.json's providers (TUI-014)
 		return err
 	}
+	if f.mock == "" {
+		app.UseLocalProviders(ctx, st, logger) // llama-server, LM Studio, Ollama: their models
+	}
 	creds, err := app.UseCredentials(home) // keys stored by larp's /login, then the environment
 	if err != nil {
 		return err
@@ -129,7 +132,7 @@ func serve(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writ
 		provider = rec
 	}
 	cs := st.CompactionSettings()
-	opts := rpc.Options{Provider: provider, CWD: f.cwd, MaxTurns: f.maxTurns, MaxOutputTokens: cmp.Or(f.maxOutput, st.MaxOutputTokens), Logger: logger, Compaction: &cs, Thinking: thinking, ApprovalTimeout: f.approvalTimeout}
+	opts := rpc.Options{Provider: provider, CWD: f.cwd, MaxTurns: cmp.Or(f.maxTurns, st.MaxTurns), MaxOutputTokens: cmp.Or(f.maxOutput, st.MaxOutputTokens), Logger: logger, Compaction: &cs, Thinking: thinking, ApprovalTimeout: f.approvalTimeout}
 	opts.GlobalDir = home
 	cwd, err := filepath.Abs(f.cwd)
 	if err != nil {

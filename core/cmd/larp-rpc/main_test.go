@@ -17,6 +17,10 @@ import (
 	"github.com/TangerineGlacier/larp/core/larptest"
 )
 
+// Tests do not depend on the local model servers this machine runs (llama.cpp, LM Studio,
+// Ollama): discovery is off unless a test turns it on.
+func init() { _ = os.Setenv("LARP_NO_LOCAL_DISCOVERY", "1") }
+
 func runCmd(t *testing.T, stdin string, args ...string) (string, error) {
 	t.Helper()
 	var out, errOut bytes.Buffer

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"os"
 	"testing"
 
 	"github.com/TangerineGlacier/larp/core/app"
@@ -11,6 +12,10 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"go.uber.org/goleak"
 )
+
+// Tests do not depend on the local model servers this machine runs (llama.cpp, LM Studio,
+// Ollama): discovery is off unless a test turns it on.
+func init() { _ = os.Setenv("LARP_NO_LOCAL_DISCOVERY", "1") }
 
 // plain strips styling, so tests can look for text that the renderers colour word by word.
 func plain(s string) string { return ansi.Strip(s) }

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -21,6 +22,10 @@ import (
 	"github.com/TangerineGlacier/larp/core/decide/decisionlog"
 	"github.com/TangerineGlacier/larp/core/session"
 )
+
+// Tests do not depend on the local model servers this machine runs (llama.cpp, LM Studio,
+// Ollama): discovery is off unless a test turns it on.
+func init() { _ = os.Setenv("LARP_NO_LOCAL_DISCOVERY", "1") }
 
 type result struct {
 	out, errOut string
@@ -714,5 +719,31 @@ func TestPickSessionErrors(t *testing.T) {
 		if r.err == nil || !strings.Contains(r.err.Error(), want) {
 			t.Errorf("%s: %v, want %q", args, r.err, want)
 		}
+	}
+}
+
+// TestReadMessagesStopsOnInterrupt: ctrl+c while print mode reads a pipe that never closes ends
+// the read (larp exits 130) instead of waiting on the pipe forever.
+func TestReadMessagesStopsOnInterrupt(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close() // open: the pipe never ends
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := readMessages(ctx, []string{"hi"}, r, true, true)
+		done <- err
+	}()
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want context.Canceled", err)
+	}
+	// A pipe that ends is read as before.
+	msgs, err := readMessages(context.Background(), []string{"task"}, strings.NewReader("piped\n"), true, true)
+	if err != nil || len(msgs) != 1 || msgs[0] != "task\n\npiped" {
+		t.Errorf("%q %v", msgs, err)
 	}
 }

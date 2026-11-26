@@ -138,7 +138,7 @@ func TestCompactCommandAbort(t *testing.T) {
 }
 
 // TestCompactSkipIsANotice: the engine's "compaction skipped" answers a /compact as a notice, once;
-// the same event during a run's own compaction is still shown as an error.
+// during a run's own compaction it is a note too (nothing was lost), once a session.
 func TestCompactSkipIsANotice(t *testing.T) {
 	defer verifyNoLeaks(t)
 	m := newTUIModel(context.Background(), newRuntime(t, larptest.NewMockProvider(), ""), nil)
@@ -155,9 +155,17 @@ func TestCompactSkipIsANotice(t *testing.T) {
 		t.Errorf("manual skip:\n%s", got)
 	}
 
-	m.blocks, m.manualCompact = nil, false // a run's own compaction: still an error
+	m.blocks, m.manualCompact = nil, false // a run's own compaction: a note, once
 	m.apply(&contract.ErrorEvent{Message: "Compaction skipped: x", Code: "compaction_skipped"})
-	if len(m.blocks) == 0 || !strings.Contains(plain(m.blocks[len(m.blocks)-1].render(80)), "✗") {
-		t.Error("a skip outside /compact is no longer an error")
+	m.apply(&contract.ErrorEvent{Message: "Compaction skipped: x", Code: "compaction_skipped"})
+	if len(m.blocks) == 0 || strings.Contains(plain(m.blocks[len(m.blocks)-1].render(80)), "✗") {
+		t.Error("a skip outside /compact shows as an error")
+	}
+	var notes int
+	for _, bl := range m.blocks {
+		notes += strings.Count(plain(bl.render(80)), "Compaction skipped")
+	}
+	if notes != 1 {
+		t.Errorf("%d notes, want 1", notes)
 	}
 }

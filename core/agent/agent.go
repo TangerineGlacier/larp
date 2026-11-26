@@ -135,6 +135,8 @@ type Agent struct {
 	// pendingBash holds user bash commands recorded during a run; they join the conversation
 	// when the run ends, so they cannot split a tool call from its result.
 	pendingBash []*contract.BashExecutionMessage
+	// maxTurns overrides Options.MaxTurns once SetMaxTurns was called (0: not set).
+	maxTurns atomic.Int64
 	// autoCompaction overrides Options.Compaction.Enabled once SetAutoCompaction was called.
 	autoCompaction atomic.Int32 // 0 not set, 1 on, 2 off
 	// autoRetry is the last SetAutoRetry value; nil if never set.
@@ -507,6 +509,18 @@ func (a *Agent) ClearQueue() (steering, followUp []string) {
 	return steering, followUp
 }
 
+// SetMaxTurns changes the most turns a run may take, from the next turn on; n <= 0 restores
+// Options.MaxTurns.
+func (a *Agent) SetMaxTurns(n int) { a.maxTurns.Store(int64(max(n, 0))) }
+
+// MaxTurns is the most turns a run may take.
+func (a *Agent) MaxTurns() int {
+	if n := a.maxTurns.Load(); n > 0 {
+		return int(n)
+	}
+	return a.opts.MaxTurns
+}
+
 // SetSteeringMode and SetFollowUpMode say how many queued messages one delivery takes. They
 // may be called at any time; a mode that is not valid is ignored.
 func (a *Agent) SetSteeringMode(m contract.QueueMode) {
@@ -781,8 +795,10 @@ func (a *Agent) SetThinking(level contract.ThinkingLevel) (contract.ThinkingLeve
 func (a *Agent) ContextUsage() contract.ContextUsage {
 	req := a.contextRequest()
 	a.mu.Lock()
-	window := a.provider.Info().ContextWindow
+	info := a.provider.Info()
 	a.mu.Unlock()
+	// A model that reports no window is measured against the one compaction assumes for it.
+	window := a.settings().Window(info)
 	u := contract.ContextUsage{Tokens: compaction.Estimate(req), ContextWindow: window}
 	if window > 0 {
 		u.Percent = float64(u.Tokens) / float64(window) * 100

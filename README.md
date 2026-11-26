@@ -87,6 +87,13 @@ never tool output or the model's own text (D-082).
 chooses one. While the TUI runs, logs go to `$LARP_HOME/logs/larp.log` (`-v` for debug output) and warnings also show in the status
 bar; print mode logs to stderr.
 
+Local models need no setup: start llama.cpp (`llama serve -hf <model>`, or `llama-server`), LM Studio or Ollama and its
+models show in `/model` as `llamacpp/…`, `lmstudio/…` and `ollama/…`, with no key. larp asks each server at start
+what it serves and, for llama.cpp and LM Studio, the context size it runs at. `LLAMACPP_HOST`, `LMSTUDIO_HOST` and
+`OLLAMA_HOST` (`host:port`) point at another address; `LARP_NO_LOCAL_DISCOVERY=1` stops the probes. A model that
+reports no context window is compacted at `compaction.defaultContextWindow` (128k by default), so a long session
+never grows without bound.
+
 Any OpenAI-compatible server (a proxy, vLLM, LM Studio, a company gateway) can be added under `providers` in
 `$LARP_HOME/settings.json`:
 `{"providers": {"lm-studio": {"baseUrl": "http://localhost:1234/v1", "keyless": true, "models": ["qwen3-coder-30b"]}}}`.

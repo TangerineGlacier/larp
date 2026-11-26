@@ -5,6 +5,40 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **Local models with no configuration**: `llamacpp` (llama.cpp: `llama serve` on :9931, else `llama-server` on
+  :8080; `LLAMACPP_HOST` overrides) and `lmstudio` (:1234; `LMSTUDIO_HOST`) are keyless providers. At start larp asks
+  each local server which models it serves (they, Ollama's pulled models, and settings.json's keyless providers that
+  list none), so they show in `/model`; llama.cpp's and LM Studio's real context size is read (`/slots`, `/v1/models`
+  meta, `/props`; `/api/v0/models`), so compaction fires at the window the server runs. Embedding models are left out.
+  `LARP_NO_LOCAL_DISCOVERY=1` turns the probes off. Checked live against `llama serve` with Qwen3.5-0.8B: chat, tool
+  calls, the 118,528-token window. The model catalog now takes models.dev's data for built-in providers only.
+
+- **Fixed: a model that reports no context window was never compacted**: its context grew, and cost, without bound.
+  It is now measured against `compaction.defaultContextWindow` (default 128k, also in `/settings`); a smaller real
+  window still compacts on the provider's overflow error, as before. The footer shows that window.
+
+- **A reply that stops short says why**: in the TUI, a reply cut off at the output limit, an empty reply, the model
+  thinking without answering, a provider failure (rate limit, overloaded, auth, network, still too long after
+  compacting, a dropped stream; each with what to do and the provider's message) and the turn limit each leave a line
+  in the transcript; after 30 s without an event from the model (no tool running, no question open) the status bar
+  says so. `larp -p` prints the same notes on stderr.
+
+- **Fixed: ctrl+c could not stop `larp -p` while it read a pipe that never closes** (and nor could SIGTERM): it now
+  exits at once with code 130. After the first ctrl+c or SIGTERM, a second one quits larp whatever it is doing. In the
+  TUI, ctrl+c is unchanged: once stops the reply, twice quits.
+
+- **An automatic compaction with nothing to do is a note, once a session**, not a red error on every message. On a
+  window under 16k it says the window is the cause (larp's prompt and tools fill it) and how to give the model more.
+
+- **Turn limits are settings**: `maxTurns` (default 50; `--max-turns` wins) and `subagentMaxTurns` (default 30) in
+  settings.json and `/settings` ("Agents"); a change applies to the next message, and to the next subagent, without a
+  restart. New: `Agent.SetMaxTurns`, `Agent.MaxTurns`, `subagent.Options.CurrentMaxTurns`.
+
+- **Fixed: `--resume <name>` and `/resume <name>` did not find a named session**: both now take a session's name
+  (case-insensitive; the newest if reused), its ID, or a unique ID prefix (`Runtime.FindSession`). While a `!` command
+  runs, `/new`, `/resume`, `/fork`, `/larp` and `/compact` wait for it (switching lost its result). `/export ~` writes
+  in the home directory.
+
 - **Fixed: the summary compactor ignored `compaction.keepRecentTokens`** (found in TUI-029): `--compactor summary`, in
   larp and `larp-rpc`, always kept its default 20k recent tokens, so a smaller setting never took effect and short
   histories were never summarized. Both now build it with `app.NewCompactor` from the settings, as the digest is.

@@ -117,6 +117,9 @@ type tuiModel struct {
 	quitting      bool
 	pickSession   bool      // open the /resume list at start (Options.PickSession)
 	bash          *userBash // a running "!" command (TUI-028)
+	lastEvent     time.Time // when the agent's last event arrived, to see a model gone quiet
+	stalled       bool      // the status says the model has gone quiet
+	skipNoted     bool      // this session has shown that automatic compaction found nothing to do
 	manualCompact bool      // a /compact is under way: its result goes in the transcript (TUI-029)
 	compactNoted  bool      // the engine explained the /compact's outcome (skipped, failed)
 	compactFrom   int       // the context's tokens when the compaction under way started
@@ -416,6 +419,11 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case teabridge.EventMsg:
 		wasRunning := m.running
+		m.lastEvent = time.Now()
+		if m.stalled {
+			m.stalled = false
+			m.status = "the model is responding again"
+		}
 		m.apply(msg.Event)
 		m.refresh()
 		cmds := []tea.Cmd{m.next(), m.streamTickCmd()}
@@ -450,6 +458,7 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !m.running && m.bash == nil {
 			return m, nil
 		}
+		m.checkStall()
 		var cmd tea.Cmd
 		m.spin, cmd = m.spin.Update(msg)
 		return m, cmd
@@ -643,7 +652,7 @@ func (m *tuiModel) sendPrompt(text string, images ...*attachment) {
 			return
 		}
 	}
-	m.running = true
+	m.running, m.lastEvent = true, time.Now()
 	m.state = stateWorking
 	m.status = "starting"
 	if _, err := m.agent.Prompt(m.ctx, withImages(expanded, images)); err != nil {
@@ -658,7 +667,7 @@ func (m *tuiModel) sendPrompt(text string, images ...*attachment) {
 func (m *tuiModel) apply(e contract.Event) {
 	switch e := e.(type) {
 	case *contract.AgentStart:
-		m.running = true
+		m.running, m.lastEvent = true, time.Now()
 		m.state = stateWorking
 		m.status = "starting"
 	case *contract.TurnStart:
@@ -724,6 +733,9 @@ func (m *tuiModel) apply(e contract.Event) {
 			if text := msg.Content.Text(); text != "" {
 				m.appendAssistantMarkdown(text)
 			}
+			if label, why := replyNotice(msg); why != "" {
+				m.appendError(label, why)
+			}
 		}
 	case *contract.DecisionMade:
 		m.showDecision(e)
@@ -763,6 +775,13 @@ func (m *tuiModel) apply(e contract.Event) {
 		case m.manualCompact && strings.HasPrefix(e.Code, "compaction_"):
 			m.appendError("compact", e.Message)
 			m.compactNoted = true
+		case e.Code == "compaction_skipped": // automatic: nothing lost, so a note, once a session
+			if !m.skipNoted {
+				m.skipNoted = true
+				m.appendInfo(compactionSkippedNote(e.Message, m.agent.ContextUsage().ContextWindow))
+			}
+		case e.Source == contract.SourceProvider && e.Fatal:
+			m.appendError(providerErrorText(e.Code, e.Message))
 		default:
 			m.appendError("error", e.Message)
 		}
@@ -789,6 +808,10 @@ func (m *tuiModel) apply(e contract.Event) {
 		}
 		if m.quitArm != 0 {
 			m.status += " · " + quitHint // the run a ctrl+c stopped ended; a second one still quits
+		}
+		if e.Reason == contract.EndMaxTurns {
+			m.appendError("turn limit", fmt.Sprintf("Stopped after %s, the most one message may take. Say \"continue\" to go on, "+
+				"or raise Max turns in /settings (maxTurns).", plural(e.Turns, "turn")))
 		}
 		m.refreshStats()
 		if len(m.pendingMsgs) > 0 && e.Reason == contract.EndCompleted {

@@ -30,19 +30,19 @@ func TestLoad(t *testing.T) {
 		t.Fatalf("missing file: %+v %v", s, err)
 	}
 	home := writeSettings(t, `{"defaultProvider":"anthropic","defaultModel":"claude-sonnet-5-5","defaultThinkingLevel":"high",
-		"compaction":{"enabled":false,"keepRecentTokens":5000},"someOtherPiSetting":true}`)
+		"compaction":{"enabled":false,"keepRecentTokens":5000,"defaultContextWindow":64000},"someOtherPiSetting":true}`)
 	s, err = Load(home)
 	if err != nil || s.DefaultProvider != "anthropic" || s.DefaultModel != "claude-sonnet-5-5" || s.DefaultThinkingLevel != contract.ThinkingHigh {
 		t.Fatalf("%+v %v", s, err)
 	}
 	cs := s.CompactionSettings()
-	if cs.Enabled || cs.KeepRecentTokens != 5000 || cs.ReserveTokens != compaction.DefaultSettings.ReserveTokens {
+	if cs.Enabled || cs.KeepRecentTokens != 5000 || cs.DefaultContextWindow != 64000 || cs.ReserveTokens != compaction.DefaultSettings.ReserveTokens {
 		t.Errorf("compaction %+v", cs)
 	}
 	if got := (Settings{}).CompactionSettings(); got != compaction.DefaultSettings {
 		t.Errorf("defaults %+v", got)
 	}
-	for _, bad := range []string{`{`, `{"defaultThinkingLevel":"huge"}`, `{"compaction":{"reserveTokens":-1}}`, `{"maxOutputTokens":-1}`, `{"promptCache":{"ttl":"2h"}}`, `{"eviction":{"everyTurns":-1}}`} {
+	for _, bad := range []string{`{`, `{"defaultThinkingLevel":"huge"}`, `{"compaction":{"reserveTokens":-1}}`, `{"compaction":{"defaultContextWindow":-1}}`, `{"maxOutputTokens":-1}`, `{"maxTurns":-1}`, `{"subagentMaxTurns":-2}`, `{"promptCache":{"ttl":"2h"}}`, `{"eviction":{"everyTurns":-1}}`} {
 		if _, err := Load(writeSettings(t, bad)); err == nil || !strings.Contains(err.Error(), FileName) {
 			t.Errorf("%s: %v", bad, err)
 		}

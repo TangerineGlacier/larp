@@ -24,6 +24,9 @@ type ExtensionConfig struct {
 	// Home is the L.A.R.P. home (absolute); CWD the project directory (absolute).
 	Home, CWD string
 	Settings  settings.Settings
+	// CurrentSettings, when set, returns the settings as they are now (after /settings saves),
+	// for what can change while larp runs (the subagents' turn limit).
+	CurrentSettings func() settings.Settings
 	// PermissionMode is the starting mode; "" means the settings' permissions.mode, else ask.
 	PermissionMode string
 	// HasKey reports whether a provider can be used, for the model tiers and subagent models.
@@ -121,7 +124,14 @@ func subagentOptions(cfg ExtensionConfig, resolver settings.Resolver, hasKey fun
 			return exts
 		},
 		NewSession: cfg.NewSession,
-		Builtin:    builtin.Options{AllowWritesOutsideCWD: cfg.Settings.PermissionConfig().AllowWritesOutsideCWD},
-		Logger:     logger,
+		MaxTurns:   cfg.Settings.SubagentMaxTurns,
+		CurrentMaxTurns: func() int {
+			if cfg.CurrentSettings != nil {
+				return cfg.CurrentSettings().SubagentMaxTurns
+			}
+			return 0
+		},
+		Builtin: builtin.Options{AllowWritesOutsideCWD: cfg.Settings.PermissionConfig().AllowWritesOutsideCWD},
+		Logger:  logger,
 	}
 }

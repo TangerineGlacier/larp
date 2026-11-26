@@ -91,7 +91,7 @@ func (a *Agent) runLoop(ctx context.Context, r *Run, input []*contract.UserMessa
 			a.requeue(pending)
 			return
 		}
-		if st.turns >= a.opts.MaxTurns {
+		if st.turns >= a.MaxTurns() {
 			reason = contract.EndMaxTurns
 			a.requeue(pending)
 			return

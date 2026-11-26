@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -13,10 +14,12 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/TangerineGlacier/larp/core/agent"
 	"github.com/TangerineGlacier/larp/core/compaction"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/permission"
 	"github.com/TangerineGlacier/larp/core/settings"
+	"github.com/TangerineGlacier/larp/core/subagent"
 )
 
 // The settings view (/settings, TUI-021): the settings people change most, by section, each with
@@ -98,6 +101,24 @@ func settingRows() []settingRow {
 			},
 		},
 		{
+			group: "Agents", label: "Max turns", kind: settingNumber, path: []string{"maxTurns"},
+			help:  "the most turns (model calls) one message may take before the run stops; --max-turns wins",
+			value: func(st settings.Settings) string { return strings.TrimPrefix(strconv.Itoa(st.MaxTurns), "0") },
+			def:   strconv.Itoa(agent.DefaultMaxTurns),
+			apply: func(m *tuiModel, v string) (bool, tea.Cmd) {
+				n, _ := strconv.Atoi(v)
+				m.agent.SetMaxTurns(cmp.Or(n, agent.DefaultMaxTurns))
+				return true, nil
+			},
+		},
+		{
+			group: "Agents", label: "Subagent max turns", kind: settingNumber, path: []string{"subagentMaxTurns"},
+			help:  "the same limit for each subagent the model starts; applies to the next one",
+			value: func(st settings.Settings) string { return strings.TrimPrefix(strconv.Itoa(st.SubagentMaxTurns), "0") },
+			def:   strconv.Itoa(subagent.DefaultMaxTurns),
+			apply: func(*tuiModel, string) (bool, tea.Cmd) { return true, nil }, // read as each subagent starts
+		},
+		{
 			group: "Context", label: "Max output tokens", kind: settingNumber, path: []string{"maxOutputTokens"},
 			help:  "caps each response; empty means the model's whole limit (OpenRouter reserves credit for it)",
 			value: func(st settings.Settings) string { return strings.TrimPrefix(strconv.Itoa(st.MaxOutputTokens), "0") }, def: "the model's limit",
@@ -125,6 +146,14 @@ func settingRows() []settingRow {
 				c := st.Compaction
 				return intPtr(c, func(c *settings.Compaction) *int { return c.KeepRecentTokens })
 			}, def: strconv.Itoa(cd.KeepRecentTokens),
+		},
+		{
+			group: "Context", label: "Default context window", kind: settingNumber, path: []string{"compaction", "defaultContextWindow"},
+			help: "the window assumed for a model that reports none (local and custom models), so its context is still compacted",
+			value: func(st settings.Settings) string {
+				c := st.Compaction
+				return intPtr(c, func(c *settings.Compaction) *int { return c.DefaultContextWindow })
+			}, def: strconv.Itoa(compaction.DefaultContextWindow),
 		},
 		{
 			group: "Context", label: "Prompt cache", kind: settingSwitch, path: []string{"promptCache", "enabled"},

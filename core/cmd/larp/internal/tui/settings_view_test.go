@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/TangerineGlacier/larp/core/agent"
 	"github.com/TangerineGlacier/larp/core/app"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/larptest"
@@ -203,5 +204,35 @@ func TestThemeFromSettings(t *testing.T) {
 	}
 	if m.applyBackground(true) || theme.dark {
 		t.Error("a dark terminal overrode tui.theme light")
+	}
+}
+
+// TestSettingsViewTurnLimits: Max turns applies to this session at once; Subagent max turns is
+// saved and read as each subagent starts; emptying Max turns restores the default.
+func TestSettingsViewTurnLimits(t *testing.T) {
+	m, home := settingsTUI(t, "")
+	submit(m, "/settings")
+	if view := plain(m.View().Content); !strings.Contains(view, "Agents") || !strings.Contains(view, "50  default") || !strings.Contains(view, "30  default") {
+		t.Errorf("turn limit rows:\n%s", view)
+	}
+	row(t, m, "Max turns")
+	m.Update(press("enter"))
+	m.settings.input.SetValue("120")
+	m.Update(press("enter"))
+	if st := loadSettings(t, home); st.MaxTurns != 120 || m.agent.MaxTurns() != 120 || !strings.Contains(m.status, "applied now") {
+		t.Errorf("max turns: file %d, agent %d, status %q", st.MaxTurns, m.agent.MaxTurns(), m.status)
+	}
+	m.Update(press("enter"))
+	m.settings.input.SetValue("")
+	m.Update(press("enter"))
+	if st := loadSettings(t, home); st.MaxTurns != 0 || m.agent.MaxTurns() != agent.DefaultMaxTurns {
+		t.Errorf("emptied: file %d, agent %d", st.MaxTurns, m.agent.MaxTurns())
+	}
+	row(t, m, "Subagent max turns")
+	m.Update(press("enter"))
+	m.settings.input.SetValue("12")
+	m.Update(press("enter"))
+	if st := m.rt.Settings(); st.SubagentMaxTurns != 12 || !strings.Contains(m.status, "applied now") {
+		t.Errorf("subagent max turns %d, status %q", st.SubagentMaxTurns, m.status)
 	}
 }

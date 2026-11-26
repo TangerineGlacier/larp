@@ -715,3 +715,24 @@ func TestAgentEventsIteratorAndEdgeResults(t *testing.T) {
 		t.Errorf("unknown tool text = %q", got)
 	}
 }
+
+// TestSetMaxTurns: a changed limit applies to the next run; 0 restores Options.MaxTurns.
+func TestSetMaxTurns(t *testing.T) {
+	m := larptest.NewMockProviderFunc(func(*contract.Request, int) larptest.TurnScript {
+		return larptest.Turn().ToolCall("echo", `{"text":"again"}`).Build()
+	})
+	reg, _ := tool.NewRegistry(echoTool())
+	a, err := New(Options{Provider: m, Tools: reg, MaxTurns: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	a.SetMaxTurns(3)
+	if _, res := run(t, a, "loop"); res.Reason != contract.EndMaxTurns || res.Turns != 3 || a.MaxTurns() != 3 {
+		t.Errorf("result %+v, limit %d", res, a.MaxTurns())
+	}
+	a.SetMaxTurns(0)
+	if _, res := run(t, a, "loop"); res.Turns != 2 {
+		t.Errorf("restored: %d turns", res.Turns)
+	}
+}

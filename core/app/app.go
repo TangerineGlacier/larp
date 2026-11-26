@@ -147,6 +147,9 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 	if err := UseCustomProviders(r.settings); err != nil {
 		return nil, err
 	}
+	if cfg.Provider == nil && cfg.Mock == "" { // a test's or script's model needs no local servers
+		UseLocalProviders(ctx, r.settings, r.logger)
+	}
 	if r.creds, err = UseCredentials(r.home); err != nil {
 		return nil, err
 	}
@@ -176,7 +179,7 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 		return nil, err
 	}
 	x, err := BuildExtensions(ExtensionConfig{
-		Home: r.home, CWD: cwd, Settings: r.settings, PermissionMode: cfg.PermissionMode, HasKey: r.hasKey,
+		Home: r.home, CWD: cwd, Settings: r.settings, CurrentSettings: r.Settings, PermissionMode: cfg.PermissionMode, HasKey: r.hasKey,
 		RunTask: cfg.RunTask, ParentProvider: func() contract.Provider { return r.Agent().Provider() },
 		NewSession: func(ctx context.Context, cwd, name string) (contract.Session, error) {
 			s, err := r.store.Create(ctx, contract.CreateOptions{CWD: cwd, ParentSession: r.parentRef(ctx, r.Session())})
@@ -225,7 +228,7 @@ func (r *Runtime) Close() {
 
 // catalogOptions are where the models.dev copy is cached and which providers it keeps.
 func (r *Runtime) catalogOptions() catalog.Options {
-	return catalog.Options{CacheDir: filepath.Join(r.home, "cache"), Providers: bifrostx.Providers()}
+	return catalog.Options{CacheDir: filepath.Join(r.home, "cache"), Providers: bifrostx.BuiltinProviders()}
 }
 
 // useCatalog overlays the cached models.dev copy on the model catalog (D-101). A copy that cannot
@@ -237,7 +240,8 @@ func (r *Runtime) useCatalog() { UseCatalog(r.home, r.logger) }
 // (larp-rpc). A copy that cannot be read is logged at debug level and ignored: the embedded
 // catalog stays. logger may be nil.
 func UseCatalog(home string, logger *slog.Logger) {
-	err := catalog.Use(catalog.Options{CacheDir: filepath.Join(home, "cache"), Providers: bifrostx.Providers()})
+	// Custom and local providers list their own models (settings.json, or what the server serves).
+	err := catalog.Use(catalog.Options{CacheDir: filepath.Join(home, "cache"), Providers: bifrostx.BuiltinProviders()})
 	if err != nil && logger != nil {
 		logger.Debug("model catalog: cached models.dev copy ignored", "err", err)
 	}
@@ -415,7 +419,7 @@ func (r *Runtime) agentOptions(cfg Config) (agent.Options, error) {
 	cs := r.settings.CompactionSettings()
 	home := r.home
 	opts := agent.Options{
-		Tools: reg, Env: r.env, Files: execenv.NewTracker(), CWD: r.env.CWD(), MaxTurns: cfg.MaxTurns, MaxOutputTokens: cmp.Or(cfg.MaxOutputTokens, r.settings.MaxOutputTokens),
+		Tools: reg, Env: r.env, Files: execenv.NewTracker(), CWD: r.env.CWD(), MaxTurns: cmp.Or(cfg.MaxTurns, r.settings.MaxTurns), MaxOutputTokens: cmp.Or(cfg.MaxOutputTokens, r.settings.MaxOutputTokens),
 		Logger: r.logger, Compaction: &cs,
 		SystemBuilder: func(ctx context.Context, pc contract.PromptContext) ([]contract.Section, error) {
 			pc.GlobalDir = home

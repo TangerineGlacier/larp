@@ -52,6 +52,12 @@ import (
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	go func() {
+		// The first ctrl+c (or SIGTERM) stops what is running; from then on the signals act as
+		// they normally do, so a second one quits even if something does not let go.
+		<-ctx.Done()
+		stop()
+	}()
 	code := 0
 	cmd := newRootCmd(io.Reader(os.Stdin), stdinPiped(), os.Stdout, os.Stderr, &code)
 	cmd.SetArgs(resumeArgs(os.Args[1:]))
@@ -149,7 +155,7 @@ func newRootCmd(stdin io.Reader, piped bool, stdout, stderr io.Writer, code *int
 	fl.StringVarP(&f.resume, "resume", "r", "", "resume a session by name, ID (or ID prefix) or .jsonl path; without one, choose from this directory's sessions")
 	fl.BoolVar(&f.noSession, "no-session", false, "do not save the session")
 	fl.StringVar(&f.home, "home", "", "L.A.R.P. home for sessions and settings (default $LARP_HOME or ~/.larp)")
-	fl.IntVar(&f.maxTurns, "max-turns", 0, "maximum turns per message (0 = default)")
+	fl.IntVar(&f.maxTurns, "max-turns", 0, "maximum turns per message (0 = maxTurns in settings.json, else 50)")
 	fl.IntVar(&f.maxOutput, "max-output-tokens", 0, "cap each response's output tokens below the model's limit (0 = maxOutputTokens in settings.json, else the model's limit); providers such as OpenRouter reserve credit for the whole limit")
 	fl.StringVar(&f.compactor, "compactor", "digest", `context compaction: "digest" or "summary"`)
 	fl.StringVar(&f.mock, "mock", "", "replay a MockProvider script instead of a real model (testing)")
@@ -293,7 +299,11 @@ func run(ctx context.Context, f flags, args []string, stdin io.Reader, piped boo
 		handler := log.NewWithOptions(file, log.Options{Level: level, Prefix: "larp", ReportTimestamp: true})
 		logger = slog.New(warnTee{Handler: handler, warn: warnings.Add})
 	}
-	messages, err := readMessages(args, stdin, piped, f.print)
+	messages, err := readMessages(ctx, args, stdin, piped, f.print)
+	if errors.Is(err, context.Canceled) {
+		fmt.Fprintln(stderr, "interrupted while reading stdin")
+		return exitError{130}
+	}
 	if err != nil {
 		return err
 	}
@@ -357,13 +367,14 @@ func printMode(ctx context.Context, rt *app.Runtime, mode string, messages []str
 }
 
 // readMessages returns the messages to send: the arguments, with piped stdin added to the first
-// (or as the only message when there are no arguments).
-func readMessages(args []string, stdin io.Reader, piped, requireOne bool) ([]string, error) {
+// (or as the only message when there are no arguments). It returns context.Canceled when ctx
+// ends first (ctrl+c while a pipe that never closes is read).
+func readMessages(ctx context.Context, args []string, stdin io.Reader, piped, requireOne bool) ([]string, error) {
 	messages := append([]string(nil), args...)
 	if piped && stdin != nil {
-		data, err := io.ReadAll(stdin)
+		data, err := readAll(ctx, stdin)
 		if err != nil {
-			return nil, fmt.Errorf("read stdin: %w", err)
+			return nil, err
 		}
 		if in := strings.TrimRight(string(data), "\n"); strings.TrimSpace(in) != "" {
 			if len(messages) == 0 {
@@ -377,6 +388,29 @@ func readMessages(args []string, stdin io.Reader, piped, requireOne bool) ([]str
 		return nil, errors.New(`no message: larp -p "your task" (or pipe it on stdin)`)
 	}
 	return messages, nil
+}
+
+// readAll reads r to its end, or returns ctx's error when ctx ends first. A read blocked on a
+// pipe cannot be interrupted, so it goes on in the background; the process exits right after.
+func readAll(ctx context.Context, r io.Reader) ([]byte, error) {
+	type result struct {
+		data []byte
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		data, err := io.ReadAll(r)
+		done <- result{data, err}
+	}()
+	select {
+	case res := <-done:
+		if res.err != nil {
+			return nil, fmt.Errorf("read stdin: %w", res.err)
+		}
+		return res.data, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // report prints the result in text mode and turns a failed run into an exit code (1, or 130 after
@@ -408,7 +442,34 @@ func report(mode string, res agent.RunResult, stdout, stderr io.Writer) error {
 			fmt.Fprintln(stdout, text)
 		}
 	}
+	if mode == "text" {
+		if note := stopNote(res); note != "" {
+			fmt.Fprintln(stderr, "larp: "+note)
+		}
+	}
 	return nil
+}
+
+// stopNote says why a run that did not fail still stopped short, or "": a reply cut off at the
+// output limit, an empty reply, or the turn limit. Without it the reply just ended, or nothing
+// was printed at all.
+func stopNote(res agent.RunResult) string {
+	msg := res.FinalMessage
+	switch {
+	case res.Reason == contract.EndMaxTurns:
+		turns := fmt.Sprintf("%d turns", res.Turns)
+		if res.Turns == 1 {
+			turns = "1 turn"
+		}
+		return "stopped after " + turns + ", the turn limit; raise it with --max-turns or maxTurns in settings.json"
+	case msg == nil:
+		return ""
+	case msg.StopReason == contract.StopMaxTokens:
+		return "the reply was cut off at the model's output limit; raise it with --max-output-tokens or maxOutputTokens in settings.json"
+	case (msg.StopReason == contract.StopEndTurn || msg.StopReason == "") && len(msg.ToolCalls()) == 0 && strings.TrimSpace(msg.Content.Text()) == "":
+		return "the model sent an empty reply (no text and no tool calls); try again or another model"
+	}
+	return ""
 }
 
 // maxLogBytes is how large larp.log grows before it is moved to larp.log.1.

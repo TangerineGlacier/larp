@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/maximhq/bifrost/core/schemas"
@@ -67,3 +68,22 @@ func IsCustom(name string) bool {
 	p, ok := lookup(name)
 	return ok && p.custom
 }
+
+// BuiltinProviders returns the providers this package knows itself, without those added with
+// RegisterCustom, sorted: the ones whose models come from the model catalog.
+func BuiltinProviders() []string {
+	provMu.RLock()
+	defer provMu.RUnlock()
+	var names []string
+	for n, p := range providers {
+		if !p.custom {
+			names = append(names, n)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// BaseURL is where the default client reaches a provider: a custom provider's address, Ollama's
+// (OLLAMA_HOST, else localhost:11434), or "" for a hosted provider's default.
+func BaseURL(name string) string { return Default().baseURL(name) }

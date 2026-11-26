@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -260,7 +261,7 @@ func (m *tuiModel) cmdCompact(args string) tea.Cmd {
 		return nil
 	}
 	m.manualCompact = true
-	m.running = true
+	m.running, m.lastEvent = true, time.Now()
 	m.state = stateWorking
 	m.status = "compacting"
 	return m.spin.Tick

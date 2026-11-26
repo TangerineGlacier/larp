@@ -38,8 +38,9 @@ const (
 	// MaxTasks is the most tasks one call may run (pi's limit).
 	MaxTasks = 8
 	// maxParallel is how many of them run at once.
-	maxParallel     = 4
-	defaultMaxTurns = 30
+	maxParallel = 4
+	// DefaultMaxTurns caps a child when Options.MaxTurns is 0.
+	DefaultMaxTurns = 30
 	defaultTimeout  = 10 * time.Minute
 	maxReportBytes  = 50 * 1024
 	maxProgressArgs = 100
@@ -78,6 +79,9 @@ type Options struct {
 	Builtin builtin.Options
 	// MaxTurns caps a child; 0 means 30.
 	MaxTurns int
+	// CurrentMaxTurns, when set, is asked as each child starts and wins over MaxTurns when it
+	// returns more than 0, so a changed setting applies to the next child.
+	CurrentMaxTurns func() int
 	// Timeout caps a child; 0 means 10 minutes.
 	Timeout time.Duration
 	// Logger receives diagnostics; nil discards them.
@@ -90,7 +94,7 @@ type Extension struct{ opts Options }
 // New returns the extension.
 func New(opts Options) *Extension {
 	if opts.MaxTurns <= 0 {
-		opts.MaxTurns = defaultMaxTurns
+		opts.MaxTurns = DefaultMaxTurns
 	}
 	if opts.Timeout <= 0 {
 		opts.Timeout = defaultTimeout
@@ -467,13 +471,19 @@ func (e *Extension) child(ctx context.Context, api contract.ExtensionAPI, st *pa
 	}
 	sendStatus(func(*Status) {})
 
+	maxTurns := e.opts.MaxTurns
+	if e.opts.CurrentMaxTurns != nil {
+		if n := e.opts.CurrentMaxTurns(); n > 0 {
+			maxTurns = n
+		}
+	}
 	res := e.opts.Run(ctx, contract.TaskOptions{
 		Prompt:       prompt,
 		CWD:          tc.CWD,
 		Env:          tc.Env,
 		Provider:     prov,
 		Tools:        e.tools(a),
-		MaxTurns:     e.opts.MaxTurns,
+		MaxTurns:     maxTurns,
 		Timeout:      e.opts.Timeout,
 		Extensions:   exts,
 		SystemPrompt: strings.TrimSpace(basePrompt + "\n\n" + a.Prompt),
@@ -510,7 +520,7 @@ func (e *Extension) child(ctx context.Context, api contract.ExtensionAPI, st *pa
 			report = "(the subagent finished without a report)"
 		}
 	case contract.EndMaxTurns:
-		report = strings.TrimSpace(report + fmt.Sprintf("\n\n[The subagent stopped after reaching its turn limit (%d); the work may be incomplete.]", e.opts.MaxTurns))
+		report = strings.TrimSpace(report + fmt.Sprintf("\n\n[The subagent stopped after reaching its turn limit (%d); the work may be incomplete.]", maxTurns))
 	default:
 		c.Error = fmt.Sprintf("the subagent ended with %q", res.EndReason)
 		if res.Error != "" {

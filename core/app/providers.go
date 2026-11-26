@@ -26,7 +26,8 @@ func UseCustomProviders(st settings.Settings) error {
 		if p.API != "" && p.API != "openai" {
 			return fmt.Errorf("settings: providers.%s: api %q is not supported (only %q)", name, p.API, "openai")
 		}
-		if len(p.Models) == 0 {
+		if len(p.Models) == 0 && !p.Keyless {
+			// A keyless (local) server is asked for its models at start (UseLocalProviders).
 			return fmt.Errorf("settings: providers.%s: list its models", name)
 		}
 		if err := bifrostx.RegisterCustom(name, bifrostx.Custom{BaseURL: p.BaseURL, KeyEnv: p.APIKeyEnv, Keyless: p.Keyless}); err != nil {
