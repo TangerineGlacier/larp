@@ -4,18 +4,19 @@ Measures how well the agent solves small coding tasks, through `headless.RunTask
 tool (`read`, `write`, `edit`, `ls`, `bash`, `find`, `grep`), LARP's system prompt and `headless.DefaultMaxTurns`. The
 benchmark scores LARP as it really runs, not a cut-down version of it.
 
-Two scripted fake models prove that marking works. Real models run through any registered provider, always inside a
-Docker sandbox.
+Three scripted fake models prove that marking and the counts work. Real models run through any registered provider,
+always inside a Docker sandbox. The exam has 12 tasks (below).
 
 ## Run it
 
 From `core/`:
 
 ```bash
-go run ./cmd/larp-bench -model fake-good -runs 5   # must solve 15/15
-go run ./cmd/larp-bench -model fake-bad -runs 5    # must solve 0/15
-go test ./cmd/larp-bench                           # checks the benchmark itself
-LARP_BENCH_DOCKER=1 go test ./cmd/larp-bench       # also checks the Docker sandbox
+go run ./cmd/larp-bench -model fake-good -runs 5    # must solve 60/60
+go run ./cmd/larp-bench -model fake-bad -runs 5     # must solve 0/60
+go run ./cmd/larp-bench -model fake-quiet           # solves 0/12, with 12 empty stops
+go test ./cmd/larp-bench                            # checks the benchmark itself (about 3 minutes)
+LARP_BENCH_DOCKER=1 go test -timeout 60m ./cmd/larp-bench   # also checks the Docker sandbox (about 25 minutes)
 ```
 
 A real model, as `provider/model`, with a record of every attempt:
@@ -28,11 +29,20 @@ go run ./cmd/larp-bench -model google/gemini-3.5-flash -runs 1 -pause 10s
 
 The provider's key comes from the usual environment variable (for example `GEMINI_API_KEY`). Ollama needs no key.
 
+**Free OpenRouter models only, by default.** An `openrouter/…` model must end in `:free`, so the run cannot cost money;
+routers such as `openrouter/auto` are refused, because they can pick a paid model. For these runs the benchmark reads the
+key's spend from OpenRouter (`OPENROUTER_API_KEY`) before it starts and after every attempt, stops as soon as it rises,
+and does not start when it cannot read it. `-allow-paid` turns both checks off.
+
+```bash
+go run ./cmd/larp-bench -model openrouter/nvidia/nemotron-3.5-lightning:free -runs 3 -pause 3s
+```
+
 ### Flags
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `-model` | `fake-good` | `fake-good`, `fake-bad` or `provider/model` |
+| `-model` | `fake-good` | `fake-good`, `fake-bad`, `fake-quiet` or `provider/model` |
 | `-runs` | 1 | attempts per task |
 | `-tasks` | all | comma-separated tasks to run, such as `reverse` or `add,max` |
 | `-sandbox` | `docker` for real models, `none` otherwise | `none` or `docker`; real models refuse `none` |
@@ -40,6 +50,7 @@ The provider's key comes from the usual environment variable (for example `GEMIN
 | `-timeout` | 5m | time limit for the agent on one task |
 | `-pause` | 0 | wait between attempts, for providers with request limits |
 | `-log` | none | folder for `report.txt` and one JSON record per attempt (`<task>-<run>.json`) |
+| `-allow-paid` | off | let OpenRouter models that are not `:free` run, without the spend check |
 
 `-tasks` is useful for re-running only the attempts a run lost, for example after a provider failure.
 
@@ -48,10 +59,12 @@ The provider's key comes from the usual environment variable (for example `GEMIN
 Before scoring anything, the benchmark marks every task's correct answer. If one fails, marking does not work on this
 machine and the benchmark stops with an error.
 
-1. The task's broken file is copied into an empty folder as `solution.go`.
+1. The task's start files (code, and for some tasks a `SPEC.md` or a visible failing test) are copied into an empty
+   folder with a `go.mod`.
 2. The agent gets the prompt and works on it through `headless.RunTask`, inside the sandbox (below).
-3. Only `solution.go` is copied into a second folder, next to a test the agent never saw.
-4. The hidden test is compiled, its source files are deleted, and the test binary runs.
+3. Only the folder's Go files that are not tests are copied into a second folder, next to tests the agent never saw. So
+   editing the visible test, or adding a test named like the hidden one, changes nothing.
+4. The hidden tests are compiled, their source files are deleted, and the test binary runs.
 5. The task is solved if `TestHidden` passes and every test finishes. The proof is a code word, new for each marking,
    that only the test binary prints. What the agent claims is ignored.
 
@@ -86,6 +99,11 @@ code word inside the test binary; the sandbox is what keeps that harmless.
 | TOKENS IN, TOKENS OUT | tokens used (input includes cached tokens) |
 | COST USD | cost of the run (0 for local models) |
 | TOOL CALLS | tool calls the agent made |
+| FAILED CALLS | tool calls that returned an error |
+| WS EDITS | edits refused because `oldText` matched only if whitespace was ignored (round 2's finding B) |
+| EMPTY STOPS | replies that ended the turn with no text and no tool call, thinking at most (round 2's finding A) |
+
+The last three are also totalled in a `friction:` line, and saved in each attempt's record (`friction`).
 
 "Finished without solving" counts runs that completed normally but failed the hidden test. Setup problems that the
 benchmark detects, such as an agent that cannot start, a sandbox that cannot start, or a Go installation that cannot
@@ -95,13 +113,16 @@ With fake models the tokens and cost are invented by the script.
 
 ## What the tests check
 
-`go test ./cmd/larp-bench` has 15 tests; the two named `TestDocker…` run only with `LARP_BENCH_DOCKER=1` (or a Go image
+`go test ./cmd/larp-bench` has 24 tests; the two named `TestDocker…` run only with `LARP_BENCH_DOCKER=1` (or a Go image
 name). Among them:
 
-- every task's broken code fails and its fixed code passes, in each sandbox;
+- every task's start fails and its fixed answer passes, in each sandbox, and every task has something to fix;
 - bad and cheating answers are marked wrong: code that does not compile, an empty file, the wrong package, exiting
-  early, exiting inside the test, printing a fake pass;
-- `fake-good` solves 15/15 and `fake-bad` 0/15, also inside Docker;
+  early, exiting inside the test, printing a fake pass, a rewritten visible test, an added test named like the hidden one;
+- `fake-good` solves every task and `fake-bad` none, also inside Docker; `fake-quiet`'s empty stop is counted and saved;
+- failed tool calls, whitespace refusals and empty stops are counted from a run's events;
+- paid OpenRouter models are refused; the spend is read with the key, a rise stops the run after that attempt, and a
+  free model does not start without the check;
 - the agent cannot reach the answer key through `read`, `ls`, `find`, `grep` or `..`;
 - the agent gets every built-in tool, and `find` and `grep` work inside the sandbox;
 - the container has no network and cannot see outside its folder;
@@ -112,19 +133,36 @@ Each new check was also run against a deliberately broken benchmark, to confirm 
 
 ## Add a task
 
-Create `tasks/<name>/` with these four files. `go test ./cmd/larp-bench` then checks that the broken code fails and
-the fixed code passes; update the expected `3/3` and `0/3` scores in `main_test.go`.
+Create `tasks/<name>/` with `prompt.txt` (what the agent is told) and three folders. Every file name drops a final
+`.txt`, which keeps Go sources out of the build. `go test ./cmd/larp-bench` then checks that the start fails and the
+fixed answer passes.
 
-| File | Contents |
+| Folder | Contents |
 |---|---|
-| `prompt.txt` | what the agent is told |
-| `broken.go.txt` | the code it starts with (`package task`) |
-| `fixed.go.txt` | a correct answer, used by `fake-good` |
-| `hidden_test.go.txt` | the marking test, named `TestHidden` |
+| `start/` | the files the agent starts with: Go code (`package task`), and maybe a `SPEC.md` or a visible `*_test.go` |
+| `fixed/` | the files that, written over `start/`, make a correct answer (used by `fake-good` and the setup check) |
+| `hidden/` | the marking tests; one defines `TestHidden` |
+
+The older single-file form still works: `broken.go.txt`, `fixed.go.txt` and `hidden_test.go.txt` for `solution.go`.
+
+## The tasks
+
+| Task | Kind | What the agent must do |
+|---|---|---|
+| `add`, `max`, `reverse` | one-file bug | fix a small function (rounds 1 and 2) |
+| `insert` | one-file bug | an off-by-one that misplaces a value in a sorted slice |
+| `stack` | bug in one of several files | `Peek` reads the wrong end of the stack |
+| `lru` | two bugs in two files | `Get` does not count as a use, and eviction takes the wrong end; the test needs both fixed |
+| `wordcount` | failing visible test | find why `CountWords` miscounts white space |
+| `minutes` | failing visible test | hours are not multiplied, and an empty input is accepted |
+| `temperature` | spec | implement a conversion with a rounding rule and a lower limit from `SPEC.md` |
+| `slug` | spec | rewrite `Slug` to the four rules in `SPEC.md` |
+| `discount` | refactor | move repeated arithmetic into `applyDiscount` without changing results |
+| `rename` | refactor | rename `calc` to `Total` across two files |
 
 ## Results
 
-The tasks: `add`, `max` and `reverse`, each a small Go function with one bug.
+Rounds 1 and 2 used the first three tasks (`add`, `max`, `reverse`); round 3 uses all twelve.
 
 ### Round 1 (2026-11-23): fake models and first trials
 

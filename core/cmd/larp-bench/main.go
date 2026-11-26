@@ -43,6 +43,12 @@ const (
 	modelGood  = "fake-good"  // writes the correct answer: must solve every task
 	modelBad   = "fake-bad"   // only claims it fixed the bug: must solve none
 	modelQuiet = "fake-quiet" // ends its turn with an empty reply, as round 2's models did: solves none
+	modelDown  = "fake-down"  // its provider always fails, as a dropped stream does: every attempt is an error
+
+	// agentTries is how often an attempt whose provider fails is tried before it is recorded as
+	// an error; retryWait is the pause between tries.
+	agentTries = 3
+	retryWait  = 30 * time.Second
 
 	answerFile     = "solution.go"
 	goMod          = "module task\n\ngo 1.21\n"
@@ -171,6 +177,9 @@ func newModel(name string, t task) (contract.Provider, error) {
 		return larptest.NewMockProvider(done), nil
 	case name == modelQuiet:
 		return larptest.NewMockProvider(larptest.Turn().Usage(200, 0).Build()), nil
+	case name == modelDown:
+		return larptest.NewMockProvider(larptest.Turn().Error(contract.ErrNetwork,
+			"provider closed the stream before sending a completion marker (upstream connection ended mid-stream)").Build()), nil
 	case isReal(name):
 		provider, id, _ := strings.Cut(name, "/")
 		return contract.OpenProvider(provider, id)
@@ -295,8 +304,10 @@ type outcome struct {
 	Model    string              `json:"model"`
 	Solved   bool                `json:"solved"`
 	Friction friction            `json:"friction"`
-	Files    map[string]string   `json:"files"`  // the task folder at the end
-	Result   contract.TaskResult `json:"result"` // every event, usage, and how it ended
+	Tries    int                 `json:"tries"`           // how many times the attempt ran (more after provider errors)
+	Error    string              `json:"error,omitempty"` // the provider error of the last try, when every try failed
+	Files    map[string]string   `json:"files"`           // the task folder at the end
+	Result   contract.TaskResult `json:"result"`          // every event, usage, and how it ended
 }
 
 // friction counts what went wrong between the model and LARP's tools in one attempt.
@@ -366,7 +377,7 @@ func attempt(ctx context.Context, cfg config, t task) (o outcome, err error) {
 	}
 	o.Friction = frictionOf(o.Result)
 	if o.Result.EndReason == contract.EndError {
-		return o, fmt.Errorf("the agent could not run: %s", o.Result.Error)
+		return o, &agentError{msg: o.Result.Error}
 	}
 
 	if o.Files, err = readFolder(dir); err != nil {
@@ -535,6 +546,8 @@ type config struct {
 	// spendCheck, when set, runs after every attempt; an error stops the run (the OpenRouter
 	// spend check, or a test's).
 	spendCheck func(context.Context) error
+	// retryWait is the pause before trying an attempt again after a provider error.
+	retryWait time.Duration
 }
 
 // pickTasks keeps the tasks named in only, in the usual order. An empty only keeps them all.
@@ -614,7 +627,7 @@ func bench(ctx context.Context, cfg config, out io.Writer) error {
 		cfg.model, cfg.sb, cfg.runs, time.Now().Format("2006-01-02 15:04"))
 	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(table, "TASK\tRUN\tSOLVED\tENDED\tAGENT MS\tTOKENS IN\tTOKENS OUT\tCOST USD\tTOOL CALLS\tFAILED CALLS\tWS EDITS\tEMPTY STOPS")
-	passed, falseDone, first := 0, 0, true
+	passed, falseDone, providerErrors, first := 0, 0, 0, true
 	var total friction
 	for _, t := range tasks {
 		for attemptNo := 1; attemptNo <= cfg.runs; attemptNo++ {
@@ -626,8 +639,13 @@ func bench(ctx context.Context, cfg config, out io.Writer) error {
 				}
 			}
 			first = false
-			o, err := attempt(ctx, cfg, t)
+			o, err := attemptWithRetries(ctx, cfg, t)
 			o.Run = attemptNo
+			var agentErr *agentError
+			if errors.As(err, &agentErr) && !agentErr.rateLimited() {
+				o.Error, err = agentErr.msg, nil // recorded as an error attempt; the run goes on
+				providerErrors++
+			}
 			if cfg.log != "" {
 				if lerr := saveOutcome(cfg.log, o); lerr != nil && err == nil {
 					err = lerr
@@ -670,6 +688,9 @@ func bench(ctx context.Context, cfg config, out io.Writer) error {
 	}
 	_, err = fmt.Fprintf(out, "\n%s solved %d/%d (finished without solving: %d)\nfriction: %d failed tool calls, %d edits refused for whitespace, %d empty stops\n",
 		cfg.model, passed, len(tasks)*cfg.runs, falseDone, total.FailedTools, total.WhitespaceEdits, total.EmptyStops)
+	if err == nil && providerErrors > 0 {
+		_, err = fmt.Fprintf(out, "provider errors after %d tries: %d (counted as not solved)\n", agentTries, providerErrors)
+	}
 	if err == nil && spendNote != "" {
 		_, err = fmt.Fprint(out, spendNote)
 	}
@@ -694,7 +715,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) error {
 	if flags.NArg() > 0 {
 		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
 	}
-	cfg := config{model: *model, runs: *runs, pause: *pause, timeout: *timeout, log: *logDir, only: *only, allowPaid: *allowPaid}
+	cfg := config{model: *model, runs: *runs, pause: *pause, timeout: *timeout, log: *logDir, only: *only, allowPaid: *allowPaid, retryWait: retryWait}
 	switch {
 	case *sandboxKind == "docker", *sandboxKind == "" && isReal(*model):
 		cfg.sb = sandbox{image: *image}
@@ -710,4 +731,36 @@ func main() {
 		fmt.Fprintln(os.Stderr, "larp-bench:", err)
 		os.Exit(1)
 	}
+}
+
+// agentError is an attempt whose agent could not run, almost always because the provider failed.
+type agentError struct{ msg string }
+
+func (e *agentError) Error() string { return "the agent could not run: " + e.msg }
+
+// rateLimited reports a provider's request limit: trying again soon will not help (OpenRouter's
+// daily free-model limit, for example), so the run stops instead.
+func (e *agentError) rateLimited() bool {
+	return strings.Contains(e.msg, "rate_limit") || strings.Contains(e.msg, "HTTP 429") || strings.Contains(strings.ToLower(e.msg), "rate limit")
+}
+
+// attemptWithRetries runs an attempt, and runs it again (up to agentTries in all) while its
+// provider fails, pausing cfg.retryWait between tries. A rate limit is not retried.
+func attemptWithRetries(ctx context.Context, cfg config, t task) (outcome, error) {
+	var o outcome
+	var err error
+	for try := 1; try <= agentTries; try++ {
+		o, err = attempt(ctx, cfg, t)
+		o.Tries = try
+		var agentErr *agentError
+		if !errors.As(err, &agentErr) || agentErr.rateLimited() || try == agentTries {
+			return o, err
+		}
+		select {
+		case <-time.After(cfg.retryWait):
+		case <-ctx.Done():
+			return o, ctx.Err()
+		}
+	}
+	return o, err
 }

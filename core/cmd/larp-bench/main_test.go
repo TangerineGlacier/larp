@@ -706,3 +706,37 @@ func TestFreeModelsNeedTheSpendCheck(t *testing.T) {
 		t.Errorf("err %v", err)
 	}
 }
+
+// A provider that fails (round 3: Bifrost closing a slow local model's stream) is retried; when
+// every try fails the attempt is recorded as an error and the run goes on to the next one.
+func TestProviderErrorsAreRetriedThenRecorded(t *testing.T) {
+	needGo(t)
+	dir := filepath.Join(t.TempDir(), "results")
+	cfg := config{model: modelDown, runs: 1, timeout: time.Minute, only: "add,max", log: dir}
+	var out bytes.Buffer
+	if err := bench(context.Background(), cfg, &out); err != nil {
+		t.Fatalf("the run stopped: %v", err)
+	}
+	report := out.String()
+	if strings.Count(report, " error ") < 2 || !strings.Contains(report, "provider errors after 3 tries: 2") {
+		t.Errorf("report:\n%s", report)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "max-1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var o outcome
+	if err := json.Unmarshal(data, &o); err != nil || o.Solved || o.Tries != 3 || !strings.Contains(o.Error, "upstream") {
+		t.Errorf("record: tries %d, error %q, solved %v (%v)", o.Tries, o.Error, o.Solved, err)
+	}
+}
+
+// A rate limit is not retried: OpenRouter's daily limit (as round 3 met it) will not lift in
+// seconds. A dropped stream is.
+func TestRateLimitsAreNotRetried(t *testing.T) {
+	limited := &agentError{msg: "Rate limit exceeded: free-models-per-day-high-balance.  (rate_limit, HTTP 429)"}
+	dropped := &agentError{msg: "provider closed the stream before sending a completion marker (upstream connection ended mid-stream) (network, HTTP 502)"}
+	if !limited.rateLimited() || dropped.rateLimited() {
+		t.Errorf("limited %v, dropped %v", limited.rateLimited(), dropped.rateLimited())
+	}
+}
