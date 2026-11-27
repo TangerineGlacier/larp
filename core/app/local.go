@@ -173,11 +173,19 @@ var probeClient = &http.Client{Transport: &http.Transport{DisableKeepAlives: tru
 
 // getJSON decodes a GET of url into out.
 func getJSON(ctx context.Context, url string, out any) error {
+	return getJSONWith(ctx, probeClient, url, "", out)
+}
+
+// getJSONWith is getJSON with client, sending key as a bearer token when it is not "".
+func getJSONWith(ctx context.Context, client *http.Client, url, key string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
-	res, err := probeClient.Do(req)
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	res, err := client.Do(req)
 	if err != nil {
 		return err
 	}
@@ -191,6 +199,11 @@ func getJSON(ctx context.Context, url string, out any) error {
 // openAIModels lists an OpenAI-compatible server's models (GET /v1/models). Embedding models
 // are left out where the server says which they are.
 func openAIModels(ctx context.Context, provider, base string) ([]contract.ModelInfo, error) {
+	return openAIModelsWith(ctx, probeClient, provider, base, "")
+}
+
+// openAIModelsWith is openAIModels with client and an API key.
+func openAIModelsWith(ctx context.Context, client *http.Client, provider, base, key string) ([]contract.ModelInfo, error) {
 	var body struct {
 		Data []struct {
 			ID   string `json:"id"`
@@ -200,7 +213,7 @@ func openAIModels(ctx context.Context, provider, base string) ([]contract.ModelI
 			} `json:"meta"` // llama-server
 		} `json:"data"`
 	}
-	if err := getJSON(ctx, base+"/v1/models", &body); err != nil {
+	if err := getJSONWith(ctx, client, base+"/v1/models", key, &body); err != nil {
 		return nil, err
 	}
 	var out []contract.ModelInfo

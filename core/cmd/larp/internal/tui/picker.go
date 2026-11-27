@@ -21,9 +21,11 @@ const (
 	pickProvider
 	pickSession
 	pickFork
-	pickChild // /children (TUI-023)
-	pickJob   // /jobs
-	pickRule  // /approvals (TUI-013)
+	pickChild          // /children (TUI-023)
+	pickJob            // /jobs
+	pickRule           // /approvals (TUI-013)
+	pickProviders      // /providers (TUI-033)
+	pickProviderAction // what to do with one of them
 )
 
 // pickItem is one row of a picker.
@@ -366,6 +368,12 @@ func (m *tuiModel) pickerKey(msg tea.KeyPressMsg) tea.Cmd {
 		case kind == pickJob && ok:
 			id, _ := strconv.Atoi(it.value)
 			m.openJob(id)
+		case kind == pickProviders && ok && it.value == "+add":
+			m.openProviderForm("", stepName)
+		case kind == pickProviders && ok:
+			m.openProviderActions(it.value)
+		case kind == pickProviderAction && ok:
+			cmd = m.providerAction(it.value)
 		}
 		m.refresh()
 		return cmd

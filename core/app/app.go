@@ -509,12 +509,6 @@ func UseCredentials(home string) (*auth.Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	byEnv := map[string]string{}
-	for _, p := range bifrostx.Providers() {
-		if env := bifrostx.EnvVar(p); env != "" {
-			byEnv[env] = p
-		}
-	}
 	credsClient.Lock()
 	defer credsClient.Unlock()
 	cur := bifrostx.Default()
@@ -529,9 +523,13 @@ func UseCredentials(home string) (*auth.Store, error) {
 		getenv = credsClient.base
 	}
 	cfg.Getenv = func(name string) string {
-		if p, ok := byEnv[name]; ok {
-			if k := creds.Key(p); k != "" {
-				return k
+		// Looked up at each request: a provider added later (/providers) gets its stored key too.
+		for _, p := range bifrostx.Providers() {
+			if bifrostx.EnvVar(p) == name {
+				if k := creds.Key(p); k != "" {
+					return k
+				}
+				break
 			}
 		}
 		return getenv(name)

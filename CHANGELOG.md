@@ -5,6 +5,16 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **`/providers`: set up custom providers in the TUI** (TUI-033): add an OpenAI-compatible server in a few steps (its
+  name, base URL, whether it takes a key and the key), then tick its models, which larp asks the server for
+  (`GET /v1/models`, with the key; embedding models left out) or, if it cannot list them, type their IDs. A keyless
+  (local) server can instead have every model it serves asked at each start. It is saved to `settings.json` (the key to
+  `auth.json`), registered and in `/model` at once, no restart. The same list edits a provider (enter keeps its key;
+  hand-written model details are kept), refreshes its models, or removes it with its stored key (not the one in use).
+  Fixed on the way: a key stored for a provider added after start was not used (the key lookup was fixed at start).
+  New: `app.Runtime.SaveCustomProvider`, `RemoveCustomProvider`, `ListServerModels`, `ProviderKeySource`;
+  `bifrostx.CheckCustom`, `UnregisterCustom`.
+
 - **Local models with no configuration**: `llamacpp` (llama.cpp: `llama serve` on :9931, else `llama-server` on
   :8080; `LLAMACPP_HOST` overrides) and `lmstudio` (:1234; `LMSTUDIO_HOST`) are keyless providers. At start larp asks
   each local server which models it serves (they, Ollama's pulled models, and settings.json's keyless providers that

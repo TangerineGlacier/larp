@@ -94,8 +94,10 @@ what it serves and, for llama.cpp and LM Studio, the context size it runs at. `L
 reports no context window is compacted at `compaction.defaultContextWindow` (128k by default), so a long session
 never grows without bound.
 
-Any OpenAI-compatible server (a proxy, vLLM, LM Studio, a company gateway) can be added under `providers` in
-`$LARP_HOME/settings.json`:
+Any OpenAI-compatible server (a proxy, vLLM, LM Studio, a company gateway) can be added from the TUI with `/providers`:
+its name, address and key (or none, for a local server), then the models, which larp asks the server for; it is saved
+and in `/model` at once, and the same list edits, refreshes and removes providers. They live under `providers` in
+`$LARP_HOME/settings.json`, which can also be edited by hand:
 `{"providers": {"lm-studio": {"baseUrl": "http://localhost:1234/v1", "keyless": true, "models": ["qwen3-coder-30b"]}}}`.
 A model is an ID or `{"id", "name", "contextWindow", "maxTokens", "reasoning", "images"}`; a provider that takes a key reads
 `apiKeyEnv` (default `LARP_<NAME>_API_KEY`) or the key `/login <name>` stores. It then appears in `/model` and `/login`

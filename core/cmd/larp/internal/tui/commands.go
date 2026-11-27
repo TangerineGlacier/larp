@@ -31,6 +31,7 @@ func init() {
 		{"help", "", "list the commands", (*tuiModel).cmdHelp, "Other"},
 		{"model", "[provider/id[:level]]", "pick a model, or switch to one directly", (*tuiModel).cmdModel, "Model"},
 		{"login", "[provider]", "store an API key for a provider in $LARP_HOME/auth.json", (*tuiModel).cmdLogin, "Model"},
+		{"providers", "", "add, edit or remove OpenAI-compatible providers (a proxy, vLLM, LM Studio)", (*tuiModel).cmdProviders, "Model"},
 		{"logout", "<provider>", "remove a provider's stored API key", (*tuiModel).cmdLogout, "Model"},
 		{"permissions", "[ask|auto|off|save]", "which tool calls ask first (⇧tab cycles; save makes it the default)", (*tuiModel).cmdPermissions, "Permissions"},
 		{"approvals", "", "list the always-allow rules; remove a saved one", (*tuiModel).cmdApprovals, "Permissions"},

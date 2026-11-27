@@ -29,24 +29,55 @@ var customName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 // registered are the custom names given to contract.RegisterProvider, which takes each once.
 var registered = map[string]bool{}
 
-// RegisterCustom adds (or, for a name added before, updates) an OpenAI-compatible provider. Bifrost
-// reaches it through its OpenAI provider at BaseURL. A built-in provider's name is refused.
-func RegisterCustom(name string, c Custom) error {
+// CheckCustom reports whether RegisterCustom would take name and c, without registering anything:
+// the name's spelling, that it is not a built-in provider's, and the address.
+func CheckCustom(name string, c Custom) error {
+	_, _, err := checkCustom(name, c)
+	return err
+}
+
+// checkCustom validates a custom provider and returns its base URL (without "/v1") and key
+// variable.
+func checkCustom(name string, c Custom) (base, env string, err error) {
 	if !customName.MatchString(name) {
-		return fmt.Errorf("provider name %q: use lower-case letters, digits and dashes", name)
+		return "", "", fmt.Errorf("provider name %q: use lower-case letters, digits and dashes", name)
 	}
-	base := strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
-	u, err := url.Parse(base)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return fmt.Errorf("provider %s: baseUrl %q is not an http(s) URL", name, c.BaseURL)
+	if p, ok := lookup(name); ok && !p.custom {
+		return "", "", fmt.Errorf("provider %s is built in; choose another name", name)
+	}
+	base = strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
+	u, perr := url.Parse(base)
+	if perr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", "", fmt.Errorf("provider %s: baseUrl %q is not an http(s) URL", name, c.BaseURL)
 	}
 	base = strings.TrimSuffix(base, "/v1") // Bifrost adds /v1/chat/completions itself
-	env := ""
 	if !c.Keyless {
 		env = c.KeyEnv
 		if env == "" {
 			env = "LARP_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_")) + "_API_KEY"
 		}
+	}
+	return base, env, nil
+}
+
+// UnregisterCustom removes a provider added with RegisterCustom; a model of it no longer opens.
+// It reports whether there was one. A built-in provider is never removed.
+func UnregisterCustom(name string) bool {
+	provMu.Lock()
+	defer provMu.Unlock()
+	if p, ok := providers[name]; ok && p.custom {
+		delete(providers, name)
+		return true
+	}
+	return false
+}
+
+// RegisterCustom adds (or, for a name added before, updates) an OpenAI-compatible provider. Bifrost
+// reaches it through its OpenAI provider at BaseURL. A built-in provider's name is refused.
+func RegisterCustom(name string, c Custom) error {
+	base, env, err := checkCustom(name, c)
+	if err != nil {
+		return err
 	}
 	provMu.Lock()
 	if p, ok := providers[name]; ok && !p.custom {

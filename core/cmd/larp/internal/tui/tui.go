@@ -74,9 +74,10 @@ type tuiModel struct {
 	// approver sends the permission layer's questions to the program; each session's agent gets it.
 	approver contract.Approver
 	// dialogs are the approval questions waiting for an answer; the first one is shown.
-	dialogs  []*approvalDialog
-	picker   *picker   // the model or provider picker, if open
-	keyEntry *keyEntry // the API key prompt, if open
+	dialogs      []*approvalDialog
+	picker       *picker       // the model or provider picker, if open
+	keyEntry     *keyEntry     // the API key prompt, if open
+	providerForm *providerForm // /providers' set-up form, if open (TUI-033)
 
 	view   scroller
 	editor *editor
@@ -331,6 +332,9 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.editor.setWidth(msg.Width)
 		m.picker.setWidth(msg.Width)
 		m.keyEntry.setWidth(msg.Width)
+		if m.providerForm != nil {
+			m.providerForm.input.SetWidth(max(msg.Width-8, 10))
+		}
 		if len(m.blocks) > resizeDebounceBlocks {
 			// A long session re-renders once the window stops changing; meanwhile the visible
 			// lines are clipped to the new width (TUI-015).
@@ -365,6 +369,10 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case userBashDoneMsg:
 		m.userBashDone(msg)
+		return m, nil
+
+	case providerModelsMsg:
+		m.providerModels(msg)
 		return m, nil
 
 	case externalEditorDoneMsg:
@@ -485,6 +493,9 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.keyEntry != nil {
 			return m, m.keyEntryKey(msg)
 		}
+		if m.providerForm != nil {
+			return m, m.providerFormKey(msg)
+		}
 		if m.picker != nil {
 			return m, m.pickerKey(msg)
 		}
@@ -533,6 +544,14 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			var cmd tea.Cmd
 			m.keyEntry.input, cmd = m.keyEntry.input.Update(msg)
 			return m, cmd
+		case m.providerForm != nil:
+			f := m.providerForm
+			if f.step == stepName || f.step == stepURL || f.step == stepKey || f.step == stepManual {
+				var cmd tea.Cmd
+				f.input, cmd = f.input.Update(msg)
+				return m, cmd
+			}
+			return m, nil
 		case m.picker != nil:
 			return m, m.pickerInput(msg)
 		case strings.TrimSpace(msg.Content) == "":
@@ -968,6 +987,8 @@ func (m *tuiModel) bottom() string {
 		return m.approvalView()
 	case m.keyEntry != nil:
 		return m.keyEntry.view(m.width)
+	case m.providerForm != nil:
+		return m.providerForm.view(m.width)
 	case m.confirm != nil:
 		return m.confirmBar()
 	case m.viewing != nil:
@@ -1025,6 +1046,12 @@ func (m *tuiModel) View() tea.View {
 		hints = m.approvalHints()
 	case m.keyEntry != nil:
 		hints = keyHints("enter", "save", "esc", "cancel")
+	case m.providerForm != nil && m.providerForm.step == stepModels:
+		hints = keyHints("↑↓", "move", "space", "tick", "enter", "save", "esc", "cancel")
+	case m.providerForm != nil && m.providerForm.step == stepNeedsKey:
+		hints = keyHints("y", "it needs a key", "n", "it takes none", "esc", "cancel")
+	case m.providerForm != nil:
+		hints = keyHints("enter", "next", "esc", "cancel")
 	case m.confirm != nil:
 		hints = keyHints("y", "yes", "any key", "no")
 	case m.settings != nil && m.picker == nil:

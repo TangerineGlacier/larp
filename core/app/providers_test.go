@@ -24,12 +24,22 @@ type fakeOpenAI struct {
 	paths  []string
 	auth   []string
 	bodies []string
+	// modelsAuth are the Authorization headers of GET /v1/models, which lists tiny, big and an
+	// embedding model (left out of the chat models).
+	modelsAuth []string
 }
 
 func newFakeOpenAI(t *testing.T, reply string) *fakeOpenAI {
 	t.Helper()
 	f := &fakeOpenAI{}
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			f.mu.Lock()
+			f.modelsAuth = append(f.modelsAuth, r.Header.Get("Authorization"))
+			f.mu.Unlock()
+			fmt.Fprint(w, `{"object":"list","data":[{"id":"tiny"},{"id":"big"},{"id":"text-embedding-3"}]}`)
+			return
+		}
 		body, _ := io.ReadAll(r.Body)
 		f.mu.Lock()
 		f.paths, f.auth, f.bodies = append(f.paths, r.URL.Path), append(f.auth, r.Header.Get("Authorization")), append(f.bodies, string(body))
@@ -162,4 +172,163 @@ func TestCustomProviderMistakes(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+}
+
+// TestProvidersSetUpInTheApp (TUI-033): a provider set up while larp runs, after Bifrost has
+// started, lists its server's models with the key typed, is saved to settings.json, opens at once
+// with its stored key, is updated keeping hand-written details, and is removed with its key.
+func TestProvidersSetUpInTheApp(t *testing.T) {
+	noKeys(t)
+	first, second := newFakeOpenAI(t, "from first"), newFakeOpenAI(t, "from second")
+	home := t.TempDir()
+	writeSettingsFile(t, home, `{"providers": {"first": {"baseUrl": "`+first.URL+`", "keyless": true, "models": ["tiny"]}}}`)
+	rt := open(t, Config{Home: home, Model: "first/tiny", Interactive: true, NoSession: true})
+	t.Cleanup(func() { bifrostx.Default().Close() })
+	prompt := func(want string) {
+		t.Helper()
+		run, err := rt.Agent().PromptText(context.Background(), "hi")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res := run.Wait(); res.Reason != contract.EndCompleted || res.FinalMessage.Content.Text() != want {
+			t.Fatalf("reply %v %v", res.Reason, res.Err)
+		}
+	}
+	prompt("from first") // Bifrost is running before the second provider exists
+
+	models, err := rt.ListServerModels(context.Background(), "second", second.URL+"/v1", "sk-typed", false)
+	if err != nil || len(models) != 2 || models[0].ID != "big" || models[1].ID != "tiny" {
+		t.Fatalf("listed %+v, %v", models, err)
+	}
+	if second.modelsAuth[0] != "Bearer sk-typed" {
+		t.Errorf("listing sent %q", second.modelsAuth[0])
+	}
+	if err := rt.SaveCustomProvider(ProviderSetup{Name: "second", BaseURL: second.URL + "/v1", Key: "sk-typed", Models: []string{"tiny"}, Found: models}); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := settings.Load(home)
+	if p := st.Providers["second"]; p.BaseURL != second.URL+"/v1" || p.Keyless || len(p.Models) != 1 || p.Models[0].ID != "tiny" {
+		t.Errorf("saved %+v", p)
+	}
+	if src, _ := rt.ProviderKeySource("second"); src != KeyStored {
+		t.Errorf("key source %s", src)
+	}
+	if _, _, err := rt.SwitchModel("second/tiny"); err != nil {
+		t.Fatal(err)
+	}
+	prompt("from second")
+	second.mu.Lock()
+	if len(second.auth) != 1 || second.auth[0] != "Bearer sk-typed" {
+		t.Errorf("chat sent %q", second.auth)
+	}
+	second.mu.Unlock()
+
+	// Listing again without typing the key uses the stored one.
+	if _, err := rt.ListServerModels(context.Background(), "second", second.URL, "", false); err != nil || second.modelsAuth[1] != "Bearer sk-typed" {
+		t.Errorf("listing with the stored key: %v, sent %q", err, second.modelsAuth)
+	}
+
+	// An update keeps what was written by hand about a kept model, and its key variable.
+	writeSettingsFile(t, home, `{"providers": {"first": {"baseUrl": "`+first.URL+`", "keyless": true, "models": ["tiny"]},
+		"second": {"baseUrl": "`+second.URL+`", "apiKeyEnv": "SECOND_KEY", "models": [{"id": "tiny", "name": "Tiny One", "reasoning": true}]}}}`)
+	if err := rt.SaveSetting([]string{"x"}, nil); err != nil { // reload what was written by hand
+		t.Fatal(err)
+	}
+	if err := rt.SaveCustomProvider(ProviderSetup{Name: "second", BaseURL: second.URL, Models: []string{"tiny", "big"}}); err != nil {
+		t.Fatal(err)
+	}
+	st, _ = settings.Load(home)
+	p := st.Providers["second"]
+	if p.APIKeyEnv != "SECOND_KEY" || len(p.Models) != 2 || p.Models[0].Name != "Tiny One" || !p.Models[0].Reasoning || p.Models[1].ID != "big" {
+		t.Errorf("updated %+v", p)
+	}
+	var big bool
+	for _, m := range rt.Models() {
+		big = big || m.Ref() == "second/big"
+	}
+	if !big {
+		t.Error("an added model is not in the list")
+	}
+
+	// Removing: not while in use; then its settings, models and stored key go.
+	if err := rt.RemoveCustomProvider("second"); err == nil || !strings.Contains(err.Error(), "in use") {
+		t.Errorf("removing the provider in use: %v", err)
+	}
+	if _, _, err := rt.SwitchModel("first/tiny"); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.RemoveCustomProvider("second"); err != nil {
+		t.Fatal(err)
+	}
+	st, _ = settings.Load(home)
+	if _, ok := st.Providers["second"]; ok || st.Providers["first"].BaseURL == "" {
+		t.Errorf("after removing: %+v", st.Providers)
+	}
+	for _, m := range rt.Models() {
+		if m.Info.Provider == "second" {
+			t.Fatalf("a removed provider's model is listed: %s", m.Ref())
+		}
+	}
+	for _, pr := range rt.Providers() {
+		if pr.Name == "second" {
+			t.Error("the removed provider is listed")
+		}
+	}
+	if _, _, err := rt.SwitchModel("second/tiny"); err == nil {
+		t.Error("a removed provider's model opened")
+	}
+	if rt.creds.Key("second") != "" {
+		t.Error("the stored key was kept")
+	}
+	if err := rt.RemoveCustomProvider("nosuch"); err == nil {
+		t.Error("removing an unknown provider worked")
+	}
+}
+
+// TestProviderSetupChecks: what SaveCustomProvider refuses, without writing anything; and a
+// keyless server saved without models uses the ones it listed for this run.
+func TestProviderSetupChecks(t *testing.T) {
+	noKeys(t)
+	srv := newFakeOpenAI(t, "ok")
+	home := t.TempDir()
+	rt := open(t, Config{Home: home, Provider: nil, Interactive: true, NoSession: true})
+	for name, p := range map[string]ProviderSetup{
+		"built-in name":  {Name: "openai", BaseURL: srv.URL, Models: []string{"x"}},
+		"bad name":       {Name: "My Proxy", BaseURL: srv.URL, Models: []string{"x"}},
+		"bad url":        {Name: "p", BaseURL: "localhost:1234", Models: []string{"x"}},
+		"keyed, none":    {Name: "p", BaseURL: srv.URL},
+		"key on keyless": {Name: "p", BaseURL: srv.URL, Keyless: true, Key: "sk", Models: []string{"x"}},
+	} {
+		if err := rt.SaveCustomProvider(p); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(home, settings.FileName)); err == nil {
+		t.Error("a refused provider was written")
+	}
+	if _, err := rt.ListServerModels(context.Background(), "p", "http://127.0.0.1:1", "", true); err == nil || !strings.Contains(err.Error(), "could not list the models") {
+		t.Errorf("an unreachable server: %v", err)
+	}
+
+	found, err := rt.ListServerModels(context.Background(), "local-one", srv.URL, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.SaveCustomProvider(ProviderSetup{Name: "local-one", BaseURL: srv.URL, Keyless: true, Found: found}); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := settings.Load(home)
+	if p := st.Providers["local-one"]; !p.Keyless || len(p.Models) != 0 {
+		t.Errorf("saved %+v", p)
+	}
+	n := 0
+	for _, m := range rt.Models() {
+		if m.Info.Provider == "local-one" {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Errorf("%d models listed for the keyless server, want the 2 it serves", n)
+	}
+	t.Cleanup(func() { bifrostx.Default().Close() })
 }
