@@ -95,8 +95,10 @@ reports no context window is compacted at `compaction.defaultContextWindow` (128
 never grows without bound.
 
 Any OpenAI-compatible server (a proxy, vLLM, LM Studio, a company gateway) can be added from the TUI with `/providers`:
-its name, address and key (or none, for a local server), then the models, which larp asks the server for; it is saved
-and in `/model` at once, and the same list edits, refreshes and removes providers. They live under `providers` in
+its name, address and key (or none, for a local server), then the model (optional: left empty, larp takes every model
+the server lists and you choose in `/model`), then options for its models (context window, output limit, reasoning,
+images, the key's variable), where an empty answer keeps larp's default. It is saved and in `/model` at once, and the
+same list edits, changes the models of, and removes providers. They live under `providers` in
 `$LARP_HOME/settings.json`, which can also be edited by hand:
 `{"providers": {"lm-studio": {"baseUrl": "http://localhost:1234/v1", "keyless": true, "models": ["qwen3-coder-30b"]}}}`.
 A model is an ID or `{"id", "name", "contextWindow", "maxTokens", "reasoning", "images"}`; a provider that takes a key reads

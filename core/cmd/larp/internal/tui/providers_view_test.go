@@ -58,18 +58,10 @@ func typeInto(m *tuiModel, s string) {
 	}
 }
 
-// pressCmd presses key and runs the command it returns, delivering its message (the model list).
-func pressCmd(m *tuiModel, key string) {
-	_, cmd := m.Update(press(key))
-	for _, msg := range runBatch(cmd) {
-		if _, ok := msg.(providerModelsMsg); ok {
-			m.Update(msg)
-		}
-	}
-}
-
-// TestProvidersView (TUI-033): a provider is added, edited and removed from /providers, without
-// editing settings.json, and its models are usable at once.
+// TestProvidersView (TUI-033, TUI-034): a provider is added, edited and removed from /providers,
+// without editing settings.json, and its models are usable at once. The model is optional (empty:
+// every model the server lists, chosen in /model), and the options after it keep larp's defaults
+// when left empty.
 func TestProvidersView(t *testing.T) {
 	defer verifyNoLeaks(t)
 	defer func() { bifrostx.Default().Close() }() // before the leak check: the Bifrost this test started
@@ -87,6 +79,11 @@ func TestProvidersView(t *testing.T) {
 	m := newTUIModel(context.Background(), rt, nil)
 	defer m.close()
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	answer := func(v string) { // types an answer and presses enter
+		t.Helper()
+		m.providerForm.input.SetValue(v)
+		m.Update(press("enter"))
+	}
 
 	// The list: "add a provider" first.
 	submit(m, "/providers")
@@ -98,21 +95,17 @@ func TestProvidersView(t *testing.T) {
 		t.Fatal("add did not open the form")
 	}
 
-	// Name: checked as it is entered.
+	// Name and URL are checked as they are entered.
 	typeInto(m, "openai")
 	m.Update(press("enter"))
 	if !strings.Contains(m.providerForm.err, "built in") {
 		t.Errorf("a built-in name: %q", m.providerForm.err)
 	}
-	m.providerForm.input.SetValue("")
-	typeInto(m, "my-proxy")
-	m.Update(press("enter"))
+	answer("my-proxy")
 	if m.providerForm.step != stepURL || m.providerForm.name != "my-proxy" {
 		t.Fatalf("after the name: step %d, err %q", m.providerForm.step, m.providerForm.err)
 	}
-
-	// URL without a scheme; a local one defaults to no key, but this one needs a key.
-	typeInto(m, strings.TrimPrefix(srv.URL, "http://")+"/v1")
+	typeInto(m, strings.TrimPrefix(srv.URL, "http://")+"/v1") // no scheme
 	m.Update(press("enter"))
 	if f := m.providerForm; f.step != stepNeedsKey || f.baseURL != srv.URL+"/v1" || !f.keyless {
 		t.Fatalf("after the URL: %+v", f)
@@ -121,9 +114,6 @@ func TestProvidersView(t *testing.T) {
 		t.Errorf("the key question:\n%s", view)
 	}
 	m.Update(press("y"))
-	if m.providerForm.step != stepKey {
-		t.Fatal("y did not ask for the key")
-	}
 	m.Update(press("enter"))
 	if !strings.Contains(m.providerForm.err, "paste the key") {
 		t.Errorf("an empty key: %q", m.providerForm.err)
@@ -132,38 +122,74 @@ func TestProvidersView(t *testing.T) {
 	if strings.Contains(plain(m.View().Content), "sk-test-key") {
 		t.Error("the key is shown in clear")
 	}
-	pressCmd(m, "enter") // lists the models
+
+	// The model: the server is asked in the background; enter before its list comes waits for it.
+	_, listing := m.Update(press("enter"))
+	if m.providerForm.step != stepModel || listing == nil {
+		t.Fatalf("after the key: step %d", m.providerForm.step)
+	}
+	m.Update(press("enter")) // empty, before the list came
+	if !m.providerForm.waiting || !strings.Contains(plain(m.View().Content), "Waiting for the server's list") {
+		t.Fatal("an empty model did not wait for the list")
+	}
+	for _, msg := range runBatch(listing) {
+		m.Update(msg)
+	}
 	f := m.providerForm
-	if f.step != stepModels || len(f.found) != 2 || !f.selected["tiny"] || !f.selected["big"] {
-		t.Fatalf("models step: %+v", f)
+	if f.step != stepOption || strings.Join(f.ids, ",") != "big,tiny" || f.typed {
+		t.Fatalf("an empty model: %+v", f)
 	}
 	if reqs := srv.requests(); len(reqs) != 1 || reqs[0] != "/v1/models Bearer sk-test-key" {
 		t.Errorf("listing sent %q", reqs)
 	}
-	view := plain(m.View().Content)
-	if !strings.Contains(view, "[x] big") || !strings.Contains(view, "[x] tiny") || strings.Contains(view, "embedding") {
-		t.Errorf("model list:\n%s", view)
+
+	// Options: checked; an empty answer keeps the default.
+	if view := plain(m.View().Content); !strings.Contains(view, "Options for 2 models (1 of 5)") || !strings.Contains(view, "context window") {
+		t.Errorf("first option:\n%s", view)
 	}
-	m.Update(press("space")) // untick big (the first row)
-	m.Update(press("enter"))
+	answer("lots")
+	if !strings.Contains(m.providerForm.err, "not a token count") {
+		t.Errorf("a bad window: %q", m.providerForm.err)
+	}
+	answer("32k")
+	answer("40k")
+	if !strings.Contains(m.providerForm.err, "does not fit the context window") {
+		t.Errorf("an output limit over the window: %q", m.providerForm.err)
+	}
+	answer("")      // output limit: the default
+	answer("maybe") // reasoning
+	if !strings.Contains(m.providerForm.err, "answer y or n") {
+		t.Errorf("a bad yes/no: %q", m.providerForm.err)
+	}
+	answer("y")
+	answer("") // images: the default
+	answer("") // key variable: the default
 	if m.providerForm != nil {
 		t.Fatalf("not saved: %q", m.providerForm.err)
 	}
 	st, _ := settings.Load(home)
-	if p := st.Providers["my-proxy"]; p.BaseURL != srv.URL+"/v1" || p.Keyless || len(p.Models) != 1 || p.Models[0].ID != "tiny" {
-		t.Errorf("settings.json: %+v", p)
+	p := st.Providers["my-proxy"]
+	if p.BaseURL != srv.URL+"/v1" || p.Keyless || p.APIKeyEnv != "" || len(p.Models) != 2 {
+		t.Fatalf("settings.json: %+v", p)
+	}
+	for _, mo := range p.Models {
+		if mo.ContextWindow != 32000 || mo.MaxTokens != 0 || !mo.Reasoning || mo.Images {
+			t.Errorf("model %+v", mo)
+		}
 	}
 	if !strings.Contains(transcript(m), "Added provider my-proxy") {
 		t.Error("no confirmation")
 	}
 
-	// Its models are offered at once; choosing one and asking works, with the stored key.
+	// No model was named: /model opens on its models. Choosing one and asking works, with the
+	// stored key and the options.
 	if m.picker == nil || m.picker.kind != pickModel || !strings.Contains(plain(m.picker.view()), "my-proxy") {
 		t.Fatal("the new provider's models were not offered")
 	}
 	m.Update(press("enter"))
-	if info := rt.Agent().Provider().Info(); info.Provider != "my-proxy" || info.ID != "tiny" {
-		t.Fatalf("switched to %s/%s", info.Provider, info.ID)
+	info := rt.Agent().Provider().Info()
+	if info.Provider != "my-proxy" || info.ContextWindow != 32000 || info.MaxOutputTokens != 8000 || !info.SupportsThinking {
+		t.Fatalf("switched to %+v", info)
 	}
 	submit(m, "hi")
 	drainRun(t, m)
@@ -174,82 +200,108 @@ func TestProvidersView(t *testing.T) {
 		t.Errorf("chat sent %q", reqs[len(reqs)-1])
 	}
 
-	// Edit: enter keeps the stored key; both models are ticked now.
+	// A model named: it is used at once, no picker.
 	submit(m, "/providers")
-	if view := plain(m.picker.view()); !strings.Contains(view, "my-proxy") || !strings.Contains(view, "1 model · key stored · in use") {
-		t.Errorf("the list:\n%s", view)
-	}
-	m.Update(press("down"))
-	m.Update(press("enter")) // its actions
-	if m.picker == nil || m.picker.kind != pickProviderAction {
-		t.Fatal("no actions")
-	}
-	m.Update(press("enter")) // Edit
-	if f := m.providerForm; f == nil || f.step != stepURL || !f.editing || !f.hasKey {
-		t.Fatalf("edit: %+v", f)
-	}
-	m.Update(press("enter")) // the URL as it is
-	m.Update(press("enter")) // it needs a key (as before)
-	pressCmd(m, "enter")     // the key as it is
-	if f := m.providerForm; f.step != stepModels || !f.selected["tiny"] || f.selected["big"] {
-		t.Fatalf("edit, models: %+v", f)
-	}
-	if reqs := srv.requests(); !strings.HasSuffix(reqs[len(reqs)-1], "Bearer sk-test-key") {
-		t.Errorf("listing while editing sent %q", reqs[len(reqs)-1])
-	}
-	m.Update(press("a"))
 	m.Update(press("enter"))
+	answer("named")
+	answer(srv.URL)
+	m.Update(press("y"))
+	m.Update(tea.PasteMsg{Content: "sk-2"})
+	_, listing = m.Update(press("enter"))
+	answer("tiny")
+	for range 5 {
+		answer("")
+	}
+	if m.providerForm != nil {
+		t.Fatalf("named: not saved: %q", m.providerForm.err)
+	}
+	runBatch(listing) // the list it no longer waits for
+	if info := rt.Agent().Provider().Info(); info.Provider != "named" || info.ID != "tiny" || m.picker != nil {
+		t.Errorf("a named model: %s/%s, picker %v", info.Provider, info.ID, m.picker != nil)
+	}
 	st, _ = settings.Load(home)
-	if p := st.Providers["my-proxy"]; len(p.Models) != 2 {
-		t.Errorf("after the edit: %+v", p)
+	if mo := st.Providers["named"].Models; len(mo) != 1 || mo[0].ContextWindow != 0 || mo[0].Reasoning {
+		t.Errorf("named, all defaults: %+v", mo)
 	}
-	m.Update(press("esc")) // the model picker it offers
 
-	// A local server: no key by default, and every model, asked at each start.
+	// Edit: "Change its models" starts at the model, prefilled; empty options keep each model's.
+	submit(m, "/providers") // add, my-proxy, named
+	m.Update(press("down"))
+	m.Update(press("enter"))
+	m.Update(press("down"))
+	_, listing = m.Update(press("enter")) // Change its models
+	for _, msg := range runBatch(listing) {
+		m.Update(msg)
+	}
+	if f := m.providerForm; f == nil || f.step != stepModel || f.input.Value() != "big, tiny" {
+		t.Fatalf("change models: %+v", f)
+	}
+	answer("tiny")
+	for range 5 {
+		answer("")
+	}
+	st, _ = settings.Load(home)
+	if mo := st.Providers["my-proxy"].Models; len(mo) != 1 || mo[0].ID != "tiny" || mo[0].ContextWindow != 32000 || !mo[0].Reasoning {
+		t.Errorf("after the edit: %+v", mo)
+	}
+	if m.picker != nil {
+		m.Update(press("esc"))
+	}
+
+	// A local server: no key by default; an empty model means every model, asked at each start.
 	submit(m, "/providers")
 	m.Update(press("enter"))
-	typeInto(m, "local-one")
-	m.Update(press("enter"))
-	typeInto(m, srv.URL)
-	m.Update(press("enter"))
-	pressCmd(m, "n")
-	if f := m.providerForm; f.step != stepModels || !f.askEach {
-		t.Fatalf("keyless models step: %+v", f)
+	answer("local-one")
+	answer(srv.URL)
+	_, listing = m.Update(press("n"))
+	for _, msg := range runBatch(listing) {
+		m.Update(msg)
 	}
-	if view := plain(m.View().Content); !strings.Contains(view, "[x] Every model it serves, asked at each start") {
-		t.Errorf("keyless list:\n%s", view)
+	answer("")
+	if m.providerForm != nil {
+		t.Fatalf("local-one: %q", m.providerForm.err)
 	}
-	m.Update(press("enter"))
 	st, _ = settings.Load(home)
 	if p := st.Providers["local-one"]; !p.Keyless || len(p.Models) != 0 {
 		t.Errorf("local-one: %+v", p)
 	}
-	m.Update(press("esc"))
+	if m.picker != nil {
+		m.Update(press("esc"))
+	}
 
-	// A server that lists nothing: the IDs are typed.
+	// A server that lists nothing: an empty model is refused, a typed one taken.
 	submit(m, "/providers")
 	m.Update(press("enter"))
-	typeInto(m, "far-away")
-	m.Update(press("enter"))
-	typeInto(m, "http://127.0.0.1:1/v1")
-	m.Update(press("enter"))
+	answer("far-away")
+	answer("http://127.0.0.1:1/v1")
 	m.Update(press("y"))
 	m.Update(tea.PasteMsg{Content: "sk-x"})
-	pressCmd(m, "enter")
-	if f := m.providerForm; f.step != stepManual || !strings.Contains(f.listErr, "could not list the models") {
-		t.Fatalf("unreachable server: %+v", f)
+	_, listing = m.Update(press("enter"))
+	for _, msg := range runBatch(listing) {
+		m.Update(msg)
 	}
-	typeInto(m, "model-a, model-b")
-	m.Update(press("enter"))
+	if !strings.Contains(plain(m.View().Content), "The server did not list its models") {
+		t.Errorf("no list:\n%s", plain(m.View().Content))
+	}
+	answer("")
+	if !strings.Contains(m.providerForm.err, "type a model ID") {
+		t.Errorf("an empty model without a list: %q", m.providerForm.err)
+	}
+	answer("model-a, model-b")
+	for range 5 {
+		answer("")
+	}
 	st, _ = settings.Load(home)
 	if p := st.Providers["far-away"]; len(p.Models) != 2 || p.Models[1].ID != "model-b" {
 		t.Errorf("far-away: %+v", p)
 	}
-	m.Update(press("esc"))
+	if m.picker != nil {
+		m.Update(press("esc"))
+	}
 
 	// Remove: the provider in use is refused; another goes, with confirmation.
-	submit(m, "/providers") // add, far-away, local-one, my-proxy
-	for range 3 {
+	submit(m, "/providers") // add, far-away, local-one, my-proxy, named (in use)
+	for range 4 {
 		m.Update(press("down"))
 	}
 	m.Update(press("enter"))
@@ -260,7 +312,7 @@ func TestProvidersView(t *testing.T) {
 		t.Fatal("remove did not ask")
 	}
 	m.Update(press("y"))
-	if !strings.Contains(transcript(m), "my-proxy is in use") {
+	if !strings.Contains(transcript(m), "named is in use") {
 		t.Error("removing the provider in use was not refused")
 	}
 	submit(m, "/providers")
@@ -281,12 +333,32 @@ func TestProvidersView(t *testing.T) {
 	// esc anywhere in the form saves nothing.
 	submit(m, "/providers")
 	m.Update(press("enter"))
-	typeInto(m, "never")
-	m.Update(press("enter"))
+	answer("never")
 	m.Update(press("esc"))
 	st, _ = settings.Load(home)
 	if _, ok := st.Providers["never"]; ok || m.providerForm != nil || m.status != "provider not saved" {
 		t.Errorf("esc: %q", m.status)
+	}
+}
+
+func TestParseTokensAndYesNo(t *testing.T) {
+	for in, want := range map[string]int{"32000": 32000, "32,000": 32000, "32k": 32000, "32K": 32000, "1M": 1_000_000, "1.5m": 1_500_000, "128_000": 128000} {
+		if got, err := parseTokens(in); err != nil || got != want {
+			t.Errorf("parseTokens(%q) = %d, %v", in, got, err)
+		}
+	}
+	for _, bad := range []string{"", "lots", "-5", "0", "100", "1e12"} {
+		if _, err := parseTokens(bad); err == nil {
+			t.Errorf("parseTokens(%q) accepted", bad)
+		}
+	}
+	for in, want := range map[string]bool{"y": true, "Yes": true, "n": false, "NO": false} {
+		if got, err := parseYesNo(in); err != nil || got != want {
+			t.Errorf("parseYesNo(%q) = %v, %v", in, got, err)
+		}
+	}
+	if _, err := parseYesNo("maybe"); err == nil {
+		t.Error("maybe accepted")
 	}
 }
 

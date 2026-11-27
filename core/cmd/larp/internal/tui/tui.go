@@ -546,7 +546,7 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		case m.providerForm != nil:
 			f := m.providerForm
-			if f.step == stepName || f.step == stepURL || f.step == stepKey || f.step == stepManual {
+			if f.step != stepNeedsKey {
 				var cmd tea.Cmd
 				f.input, cmd = f.input.Update(msg)
 				return m, cmd
@@ -1046,8 +1046,10 @@ func (m *tuiModel) View() tea.View {
 		hints = m.approvalHints()
 	case m.keyEntry != nil:
 		hints = keyHints("enter", "save", "esc", "cancel")
-	case m.providerForm != nil && m.providerForm.step == stepModels:
-		hints = keyHints("↑↓", "move", "space", "tick", "enter", "save", "esc", "cancel")
+	case m.providerForm != nil && m.providerForm.step == stepModel:
+		hints = keyHints("enter", "next (empty: every model listed)", "esc", "cancel")
+	case m.providerForm != nil && m.providerForm.step == stepOption:
+		hints = keyHints("enter", "next (empty: the default)", "esc", "cancel")
 	case m.providerForm != nil && m.providerForm.step == stepNeedsKey:
 		hints = keyHints("y", "it needs a key", "n", "it takes none", "esc", "cancel")
 	case m.providerForm != nil:

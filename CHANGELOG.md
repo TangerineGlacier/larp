@@ -5,6 +5,15 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **`/providers`: the model is optional, and options follow** (TUI-034): instead of ticking models, type the model ID
+  (or several); left empty, every model the server lists is taken and `/model` opens on them (a model named is switched
+  to at once; a keyless server left empty has its models asked at each start). Then the options for those models: the
+  context window (32000, 32k, 1M), the output limit, reasoning, images and, for a server that takes a key, the key's
+  environment variable. An empty answer keeps larp's default (the server's window, else 128k; an output limit of 8,192,
+  or a quarter of a small window; no reasoning, no images; `LARP_<NAME>_API_KEY`), and, when editing, each model's own
+  setting. An output limit that does not fit the window is refused. New: `app.ProviderOptions`. A custom model's default
+  output limit is now a quarter of its window when that is under 32k (it was always 8,192).
+
 - **`/providers`: set up custom providers in the TUI** (TUI-033): add an OpenAI-compatible server in a few steps (its
   name, base URL, whether it takes a key and the key), then tick its models, which larp asks the server for
   (`GET /v1/models`, with the key; embedding models left out) or, if it cannot list them, type their IDs. A keyless

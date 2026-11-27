@@ -1,12 +1,15 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -76,7 +79,7 @@ func registerCustom(name string, p settings.CustomProvider) error {
 			info.ContextWindow = customContextWindow
 		}
 		if info.MaxOutputTokens == 0 {
-			info.MaxOutputTokens = customMaxTokens
+			info.MaxOutputTokens = localOutput(info.ContextWindow) // 8,192, or a quarter of a small window
 		}
 		models = append(models, info)
 	}
@@ -106,6 +109,21 @@ type ProviderSetup struct {
 	// Found are the models the server listed (ListServerModels), whose context windows are kept
 	// with the chosen ones, and which a keyless server listing no models uses for this run.
 	Found []contract.ModelInfo
+	// Options set details for every model in Models; what they leave unset keeps larp's defaults
+	// (or, when editing, what each model had).
+	Options ProviderOptions
+}
+
+// ProviderOptions are what /providers asks after the models (TUI-034). A zero field is unset.
+type ProviderOptions struct {
+	// ContextWindow and MaxTokens are in tokens; 0 keeps the server's size or the default (128k,
+	// and 8,192 output).
+	ContextWindow, MaxTokens int
+	// Reasoning and Images say whether the models think and take images; nil keeps the default (no).
+	Reasoning, Images *bool
+	// KeyEnv names the environment variable holding the key; "" keeps LARP_<NAME>_API_KEY (or,
+	// when editing, the variable set before).
+	KeyEnv string
 }
 
 // SaveCustomProvider writes p to settings.json's providers and registers it, so its models are
@@ -116,6 +134,22 @@ func (r *Runtime) SaveCustomProvider(p ProviderSetup) error {
 	cp := settings.CustomProvider{BaseURL: strings.TrimSpace(p.BaseURL), Keyless: p.Keyless}
 	if existed {
 		cp.APIKeyEnv, cp.API = old.APIKeyEnv, old.API
+	}
+	opt := p.Options
+	if opt.KeyEnv = strings.TrimSpace(opt.KeyEnv); opt.KeyEnv != "" {
+		if !envName.MatchString(opt.KeyEnv) {
+			return fmt.Errorf("key variable %q: use letters, digits and underscores, not starting with a digit", opt.KeyEnv)
+		}
+		if p.Keyless {
+			return fmt.Errorf("%s takes no key, so it needs no key variable", p.Name)
+		}
+		cp.APIKeyEnv = opt.KeyEnv
+	}
+	switch {
+	case opt.ContextWindow < 0 || opt.MaxTokens < 0:
+		return errors.New("the context window and the output limit are a number of tokens")
+	case opt.ContextWindow > 0 && opt.MaxTokens >= opt.ContextWindow:
+		return fmt.Errorf("an output limit of %d tokens does not fit a context window of %d", opt.MaxTokens, opt.ContextWindow)
 	}
 	found := map[string]contract.ModelInfo{}
 	for _, m := range p.Found {
@@ -128,6 +162,24 @@ func (r *Runtime) SaveCustomProvider(p ProviderSetup) error {
 		}
 		if f, ok := found[id]; ok && f.ContextWindow > 0 && f.ContextWindow != customContextWindow {
 			m.ContextWindow, m.MaxTokens = f.ContextWindow, f.MaxOutputTokens // the window the server reported
+		}
+		if opt.ContextWindow > 0 {
+			m.ContextWindow = opt.ContextWindow
+			if opt.MaxTokens == 0 && m.MaxTokens >= m.ContextWindow {
+				m.MaxTokens = 0 // the server's output cap does not fit the window set: the default
+			}
+		}
+		if opt.MaxTokens > 0 {
+			m.MaxTokens = opt.MaxTokens
+		}
+		if opt.Reasoning != nil {
+			m.Reasoning = *opt.Reasoning
+		}
+		if opt.Images != nil {
+			m.Images = *opt.Images
+		}
+		if window := cmp.Or(m.ContextWindow, customContextWindow); m.MaxTokens >= window { // the window it will have
+			return fmt.Errorf("%s: an output limit of %d tokens does not fit its context window of %d", id, m.MaxTokens, window)
 		}
 		cp.Models = append(cp.Models, m)
 	}
@@ -183,6 +235,9 @@ func (r *Runtime) RemoveCustomProvider(name string) error {
 	}
 	return nil
 }
+
+// envName is what an environment variable may be called.
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // listTimeout bounds asking a server for its models.
 const listTimeout = 10 * time.Second

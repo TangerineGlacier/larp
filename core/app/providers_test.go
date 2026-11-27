@@ -332,3 +332,61 @@ func TestProviderSetupChecks(t *testing.T) {
 	}
 	t.Cleanup(func() { bifrostx.Default().Close() })
 }
+
+// TestProviderOptions (TUI-034): the options set details for every chosen model, unset ones keep
+// the defaults (an output limit of a quarter of a small window), and bad ones are refused before
+// anything is written.
+func TestProviderOptions(t *testing.T) {
+	noKeys(t)
+	srv := newFakeOpenAI(t, "ok")
+	home := t.TempDir()
+	rt := open(t, Config{Home: home, Interactive: true, NoSession: true})
+	t.Cleanup(func() { bifrostx.Default().Close() })
+	yes := true
+	for name, o := range map[string]ProviderOptions{
+		"bad key variable":      {KeyEnv: "1BAD-NAME"},
+		"output over window":    {ContextWindow: 8000, MaxTokens: 8000},
+		"negative window":       {ContextWindow: -1},
+		"over the default 128k": {MaxTokens: 200_000},
+	} {
+		if err := rt.SaveCustomProvider(ProviderSetup{Name: "p", BaseURL: srv.URL, Models: []string{"m"}, Options: o}); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if err := rt.SaveCustomProvider(ProviderSetup{Name: "p", BaseURL: srv.URL, Keyless: true, Models: []string{"m"}, Options: ProviderOptions{KeyEnv: "X"}}); err == nil {
+		t.Error("a key variable for a keyless server was accepted")
+	}
+	if _, err := os.Stat(filepath.Join(home, settings.FileName)); err == nil {
+		t.Fatal("a refused setup was written")
+	}
+
+	err := rt.SaveCustomProvider(ProviderSetup{
+		Name: "gw", BaseURL: srv.URL, Models: []string{"a", "b"},
+		Options: ProviderOptions{ContextWindow: 16000, Reasoning: &yes, KeyEnv: "WORK_GW_KEY"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, _ := settings.Load(home)
+	p := st.Providers["gw"]
+	if p.APIKeyEnv != "WORK_GW_KEY" || len(p.Models) != 2 || p.Models[1].ContextWindow != 16000 || !p.Models[1].Reasoning || p.Models[1].Images || p.Models[1].MaxTokens != 0 {
+		t.Fatalf("saved %+v", p)
+	}
+	t.Setenv("WORK_GW_KEY", "sk-env")
+	if src, env := rt.ProviderKeySource("gw"); src != KeyEnv || env != "WORK_GW_KEY" {
+		t.Errorf("key source %s %s", src, env)
+	}
+	for _, m := range rt.Models() {
+		if m.Ref() == "gw/a" && (m.Info.ContextWindow != 16000 || m.Info.MaxOutputTokens != 4000 || !m.Info.SupportsThinking) {
+			t.Errorf("gw/a: %+v (want a 4,000 output limit, a quarter of 16k)", m.Info)
+		}
+	}
+	// Unset options keep what was set before; the key variable stays.
+	if err := rt.SaveCustomProvider(ProviderSetup{Name: "gw", BaseURL: srv.URL, Models: []string{"a"}}); err != nil {
+		t.Fatal(err)
+	}
+	st, _ = settings.Load(home)
+	if p := st.Providers["gw"]; p.APIKeyEnv != "WORK_GW_KEY" || p.Models[0].ContextWindow != 16000 || !p.Models[0].Reasoning {
+		t.Errorf("after an update with no options: %+v", p)
+	}
+}
