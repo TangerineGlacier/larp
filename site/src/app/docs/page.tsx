@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 };
 
 const START = [
-  { slug: "quick-start", icon: LightningIcon, title: "Install and quick start", body: "Build both binaries and run a scripted model with no API key." },
+  { slug: "quick-start", icon: LightningIcon, title: "Install and quick start", body: "Build both binaries and run your first task, with a hosted or a local model." },
   { slug: "tui", icon: TerminalWindowIcon, title: "The interactive TUI", body: "Slash commands, keys, the approval dialog and running commands yourself." },
   { slug: "permissions", icon: ShieldCheckIcon, title: "Permissions", body: "Modes, hard deny, rules and what allow always really grants." },
   { slug: "rpc", icon: PlugIcon, title: "JSON lines RPC", body: "Drive the engine from any language over stdin and stdout." },

@@ -21,7 +21,7 @@ export function FinalCta() {
             and watch every step
           </h2>
           <p className="mt-4 max-w-[680px] body-3 text-fg-muted">
-            Build it in one command and try it without an API key. Every hook starts in shadow mode, so nothing acts until you turn it on.
+            Build it in one command and run it on a local model with no API key. Every hook starts in shadow mode, so nothing acts until you turn it on.
           </p>
           <div className="mt-8 flex w-full flex-col items-center justify-center gap-3 sm:flex-row">
             <Button href="/docs/quick-start" className="max-sm:w-full">

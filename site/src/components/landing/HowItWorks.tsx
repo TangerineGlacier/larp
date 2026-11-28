@@ -12,7 +12,7 @@ const steps = [
   {
     n: "02",
     title: "Pick a model, or none at all",
-    body: "Export a provider key, store one with /login, or start llama.cpp, LM Studio or Ollama and pick it in /model. No key yet? Replay a scripted model with --mock.",
+    body: "Export a provider key, store one with /login, or start llama.cpp, LM Studio or Ollama and pick it in /model. No key at all? A local model works with no setup.",
     code: "export ANTHROPIC_API_KEY=...\nlarp                # the interactive TUI\n/model ollama/qwen3-coder",
   },
   {

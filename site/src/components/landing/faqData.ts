@@ -1,7 +1,7 @@
 export const FAQ = [
   {
     q: "Do I need an API key to try it?",
-    a: "No. The demos replay a scripted model with larptest.MockProvider, and larp -p --mock runs the CLI against a script. For a real model without a key, start llama.cpp, LM Studio or Ollama and pick it in /model. larp finds local servers on its own.",
+    a: "No. Start llama.cpp, LM Studio or Ollama and pick its model in /model. larp asks each local server which models it serves at start, and reads the context size it really runs at, so there is nothing to configure.",
   },
   {
     q: "Which models and providers does it support?",

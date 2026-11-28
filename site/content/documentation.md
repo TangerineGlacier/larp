@@ -139,19 +139,6 @@ cd core
 go run ./examples/minimal                          # a scripted run, one styled line per event
 go run ./examples/minimal -scenario fix-bug        # read, edit and test a real Go package (see -h for all)
 go run ./examples/tea                              # the same engine inside a Bubble Tea program
-go run ./cmd/larp-rpc --mock examples/scripts/hello.json --cwd . --memory   # JSON-lines RPC on stdin/stdout
-go run ./cmd/larp -p --mock examples/scripts/hello.json "look around"         # the CLI, scripted
-```
-
-A mock script is a list of turns, each with text and optional tool calls:
-
-```json
-{
-  "turns": [
-    {"text": "Let me look around.", "toolCalls": [{"name": "ls", "args": {}}]},
-    {"text": "The workspace is ready."}
-  ]
-}
 ```
 
 ### Run with a real model
@@ -199,7 +186,6 @@ Without `-p`, `larp` opens the [interactive TUI](#5-the-interactive-tui). With `
 | `--max-turns` | 0 | Maximum turns per message (0 = `maxTurns` in settings, else 50) |
 | `--max-output-tokens` | 0 | Cap each response's output tokens below the model's limit (0 = `maxOutputTokens` in settings, else the model's limit). OpenRouter reserves credit for the whole limit, so a small balance needs a cap |
 | `--compactor` | `digest` | Context compaction: `digest` (deterministic) or `summary` (asks the model, falls back to digest) |
-| `--mock` | | Replay a MockProvider script instead of a real model (testing) |
 | `--approve-tty` | false | With `-p`, ask on the controlling terminal before a tool call that needs approval |
 | `--permission-mode` | `ask` | `ask`, `auto` or `off` (hard deny rules still apply in `off`) |
 | `--show-policy` | | Print the decision-layer policy (`hooks.json`) as loaded, and exit |
@@ -1535,14 +1521,13 @@ flat stream (D-055).
 ### Running it
 
 ```bash
-larp-rpc --mock script.json --cwd ./repo          # replay a MockProvider script (no API key)
 larp-rpc --model anthropic/claude-sonnet-5-5:high # a real model
 larp-rpc --model sonnet                            # part of an id
 larp-rpc                                           # model from settings.json, else pi's default
 larp-rpc --provider anthropic --model claude-x     # exact id on a provider, unresolved
 larp-rpc --memory ...                              # sessions in memory
 larp-rpc --compactor summary ...                   # LLM compaction summaries
-larp-rpc --provider p --model m --record rec.json  # record replies; replay with --mock rec.json
+larp-rpc --provider p --model m --record rec.json  # record replies
 ```
 
 Other flags: `--cwd`, `--home`, `--max-turns`, `--max-output-tokens`, `--permission-mode` (default `ask`),
