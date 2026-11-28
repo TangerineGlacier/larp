@@ -8,7 +8,6 @@ coverage*.html
 core/larp
 # Go workspace sums are machine-local
 go.work.sum
-
 # OS / editor
 .DS_Store
 *.swp
