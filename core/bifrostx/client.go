@@ -25,20 +25,35 @@ import (
 type provider struct {
 	bifrost schemas.ModelProvider
 	env     string
+	// custom marks a provider added from settings.json (RegisterCustom, TUI-014): an
+	// OpenAI-compatible server at baseURL.
+	custom  bool
+	baseURL string
+}
+
+// provMu guards providers: RegisterCustom adds to it at startup.
+var provMu sync.RWMutex
+
+// lookup returns the provider registered as name.
+func lookup(name string) (provider, bool) {
+	provMu.RLock()
+	defer provMu.RUnlock()
+	p, ok := providers[name]
+	return p, ok
 }
 
 // providers are the registered provider names (pi's names) and how Bifrost reaches them.
 var providers = map[string]provider{
-	"anthropic":  {schemas.Anthropic, "ANTHROPIC_API_KEY"},
-	"openai":     {schemas.OpenAI, "OPENAI_API_KEY"},
-	"google":     {schemas.Gemini, "GEMINI_API_KEY"},
-	"openrouter": {schemas.OpenRouter, "OPENROUTER_API_KEY"},
-	"groq":       {schemas.Groq, "GROQ_API_KEY"},
-	"mistral":    {schemas.Mistral, "MISTRAL_API_KEY"},
-	"xai":        {schemas.XAI, "XAI_API_KEY"},
-	"deepseek":   {schemas.DeepSeek, "DEEPSEEK_API_KEY"},
-	"cerebras":   {schemas.Cerebras, "CEREBRAS_API_KEY"},
-	"ollama":     {schemas.Ollama, ""},
+	"anthropic":  {bifrost: schemas.Anthropic, env: "ANTHROPIC_API_KEY"},
+	"openai":     {bifrost: schemas.OpenAI, env: "OPENAI_API_KEY"},
+	"google":     {bifrost: schemas.Gemini, env: "GEMINI_API_KEY"},
+	"openrouter": {bifrost: schemas.OpenRouter, env: "OPENROUTER_API_KEY"},
+	"groq":       {bifrost: schemas.Groq, env: "GROQ_API_KEY"},
+	"mistral":    {bifrost: schemas.Mistral, env: "MISTRAL_API_KEY"},
+	"xai":        {bifrost: schemas.XAI, env: "XAI_API_KEY"},
+	"deepseek":   {bifrost: schemas.DeepSeek, env: "DEEPSEEK_API_KEY"},
+	"cerebras":   {bifrost: schemas.Cerebras, env: "CEREBRAS_API_KEY"},
+	"ollama":     {bifrost: schemas.Ollama, env: ""},
 }
 
 // defaultOllamaHost is where Ollama listens unless OLLAMA_HOST says otherwise.
@@ -46,6 +61,8 @@ const defaultOllamaHost = "http://localhost:11434"
 
 // Providers returns the provider names this package registers, sorted.
 func Providers() []string {
+	provMu.RLock()
+	defer provMu.RUnlock()
 	names := make([]string, 0, len(providers))
 	for n := range providers {
 		names = append(names, n)
@@ -56,11 +73,11 @@ func Providers() []string {
 
 // EnvVar returns the environment variable that holds the API key of a registered provider, or ""
 // for a keyless provider or an unknown name.
-func EnvVar(name string) string { return providers[name].env }
+func EnvVar(name string) string { p, _ := lookup(name); return p.env }
 
 // Keyless reports whether a registered provider is a local server that needs no API key.
 func Keyless(name string) bool {
-	p, ok := providers[name]
+	p, ok := lookup(name)
 	return ok && p.env == ""
 }
 
@@ -142,7 +159,7 @@ func (c *Client) start() (*bifrost.Bifrost, error) {
 
 // Open returns a provider for model on the provider registered as name.
 func (c *Client) Open(name, model string) (contract.Provider, error) {
-	p, ok := providers[name]
+	p, ok := lookup(name)
 	if !ok {
 		return nil, fmt.Errorf("bifrostx: unknown provider %q (known: %v)", name, Providers())
 	}
@@ -168,7 +185,7 @@ func (c *Client) key(name string) string {
 	if Keyless(name) {
 		return ""
 	}
-	return c.cfg.Getenv(providers[name].env)
+	return c.cfg.Getenv(EnvVar(name))
 }
 
 // baseURL is a provider's endpoint: the configured override, else OLLAMA_HOST (as Ollama reads
@@ -176,6 +193,9 @@ func (c *Client) key(name string) string {
 func (c *Client) baseURL(name string) string {
 	if u := c.cfg.BaseURLs[name]; u != "" {
 		return u
+	}
+	if p, _ := lookup(name); p.custom {
+		return p.baseURL
 	}
 	if name != "ollama" {
 		return ""
@@ -196,9 +216,11 @@ type account struct{ c *Client }
 
 // GetConfiguredProviders lists every provider this package registers.
 func (a account) GetConfiguredProviders() ([]schemas.ModelProvider, error) {
-	out := make([]schemas.ModelProvider, 0, len(providers))
-	for _, n := range Providers() {
-		out = append(out, providers[n].bifrost)
+	names := Providers()
+	out := make([]schemas.ModelProvider, 0, len(names))
+	for _, n := range names {
+		p, _ := lookup(n)
+		out = append(out, p.bifrost)
 	}
 	return out, nil
 }
@@ -215,25 +237,34 @@ func (a account) GetKeysForProvider(_ context.Context, bp schemas.ModelProvider)
 		}}, nil
 	}
 	if key == "" {
-		return nil, fmt.Errorf("no API key for %s: set %s", name, providers[name].env)
+		return nil, fmt.Errorf("no API key for %s: set %s", name, EnvVar(name))
 	}
 	return []schemas.Key{{ID: name, Value: *schemas.NewSecretVar(key), Models: schemas.WhiteList{"*"}, Weight: 1}}, nil
 }
 
 // GetConfigForProvider returns the endpoint, timeout, retries and concurrency for a provider.
 func (a account) GetConfigForProvider(bp schemas.ModelProvider) (*schemas.ProviderConfig, error) {
-	return &schemas.ProviderConfig{
+	name := nameOf(bp)
+	p, _ := lookup(name)
+	cfg := &schemas.ProviderConfig{
 		NetworkConfig: schemas.NetworkConfig{
-			BaseURL:                        a.c.baseURL(nameOf(bp)),
-			AllowPrivateNetwork:            Keyless(nameOf(bp)), // a local server may sit on the LAN
+			BaseURL: a.c.baseURL(name),
+			// A local server may sit on the LAN, and so may a custom one (LM Studio, vLLM, a gateway).
+			AllowPrivateNetwork:            Keyless(name) || p.custom,
 			DefaultRequestTimeoutInSeconds: 600,
 			MaxRetries:                     0, // bifrostx retries itself, so each retry is reported
 		},
 		ConcurrencyAndBufferSize: schemas.ConcurrencyAndBufferSize{Concurrency: 16, BufferSize: 64},
-	}, nil
+	}
+	if p.custom {
+		cfg.CustomProviderConfig = &schemas.CustomProviderConfig{BaseProviderType: schemas.OpenAI, IsKeyLess: p.env == ""}
+	}
+	return cfg, nil
 }
 
 func nameOf(bp schemas.ModelProvider) string {
+	provMu.RLock()
+	defer provMu.RUnlock()
 	for n, p := range providers {
 		if p.bifrost == bp {
 			return n

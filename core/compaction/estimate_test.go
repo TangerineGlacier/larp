@@ -88,8 +88,17 @@ func TestShouldCompact(t *testing.T) {
 	if ShouldCompact(1_000_000, model, Settings{}) {
 		t.Error("disabled settings compacted")
 	}
-	if ShouldCompact(10, contract.ModelInfo{}, s) {
-		t.Error("unknown context window compacted")
+	// A model that reports no window is compacted against the assumed one, not never.
+	unknown := contract.ModelInfo{}
+	if s.Window(unknown) != DefaultContextWindow || s.Limit(unknown) != DefaultContextWindow-16_000 {
+		t.Errorf("unknown window: window %d, limit %d", s.Window(unknown), s.Limit(unknown))
+	}
+	if ShouldCompact(10, unknown, s) || !ShouldCompact(DefaultContextWindow, unknown, s) {
+		t.Error("unknown context window: threshold")
+	}
+	set := Settings{Enabled: true, DefaultContextWindow: 32_000}
+	if set.Window(unknown) != 32_000 || set.Window(model) != 200_000 || !ShouldCompact(16_000, unknown, set) {
+		t.Errorf("defaultContextWindow: window %d, limit %d", set.Window(unknown), set.Limit(unknown))
 	}
 	if (Settings{ReserveTokens: 1 << 30}).Limit(model) != 0 {
 		t.Error("limit must not go negative")

@@ -48,7 +48,7 @@ func TestStatusBarFitsWidth(t *testing.T) {
 }
 
 func TestRenderUserWraps(t *testing.T) {
-	out := renderUser(strings.Repeat("word ", 20), 30)
+	out := renderUser(strings.Repeat("word ", 20), 0, 30)
 	lines := strings.Split(out, "\n")
 	if len(lines) < 3 || !strings.Contains(lines[0], "you") {
 		t.Fatalf("%q", out)

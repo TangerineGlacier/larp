@@ -12,12 +12,14 @@ package app
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/TangerineGlacier/larp/core/agent"
 	"github.com/TangerineGlacier/larp/core/auth"
@@ -26,7 +28,6 @@ import (
 	"github.com/TangerineGlacier/larp/core/catalog"
 	"github.com/TangerineGlacier/larp/core/compaction"
 	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/decide"
 	"github.com/TangerineGlacier/larp/core/decide/route"
 	"github.com/TangerineGlacier/larp/core/execenv"
 	"github.com/TangerineGlacier/larp/core/larptest"
@@ -72,6 +73,10 @@ type Config struct {
 	// Interactive means a missing model is not fatal: the runtime starts without one and
 	// Runtime.Notice says how to choose one.
 	Interactive bool
+	// FetchModels refreshes the model catalog from models.dev in the background when the cached
+	// copy is over an hour old (D-101), unless LARP_NO_MODELS_FETCH is set. The cached copy is
+	// read either way. Close stops the fetch.
+	FetchModels bool
 	// PermissionMode is the starting permission mode ("ask", "auto" or "off"); "" means the
 	// settings' permissions.mode, else ask. The permission layer judges every tool call in every
 	// front end; a call it asks about goes to Approver.
@@ -103,8 +108,10 @@ type Runtime struct {
 	store contract.SessionStore
 	opts  agent.Options // the agent options of the first session, reused by later ones
 
-	mu       sync.Mutex             // guards agent, sess and thinking
-	thinking contract.ThinkingLevel // the level asked for, re-applied (and clamped) on every model switch
+	stopFetch func()                 // stops the models.dev refreshes and waits for them; nil when none run
+	bg        *background.Extension  // the background-job tools, for Jobs and KillJob
+	mu        sync.Mutex             // guards agent, sess and thinking
+	thinking  contract.ThinkingLevel // the level asked for, re-applied (and clamped) on every model switch
 }
 
 // Open assembles a Runtime.
@@ -137,9 +144,16 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 	if r.settings, err = settings.Load(r.home); err != nil {
 		return nil, err
 	}
+	if err := UseCustomProviders(r.settings); err != nil {
+		return nil, err
+	}
+	if cfg.Provider == nil && cfg.Mock == "" { // a test's or script's model needs no local servers
+		UseLocalProviders(ctx, r.settings, r.logger)
+	}
 	if r.creds, err = UseCredentials(r.home); err != nil {
 		return nil, err
 	}
+	r.useCatalog()
 	cwd := cfg.CWD
 	if cwd == "" {
 		cwd = "."
@@ -164,33 +178,26 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 	if err := r.chooseModel(cfg, &opts, resumed); err != nil {
 		return nil, err
 	}
-	tiers, warnings, err := r.resolver().Tiers(r.settings)
-	if err != nil {
-		return nil, err
-	}
-	for _, w := range warnings {
-		logger.Warn(w)
-	}
-	r.tiers = tiers
-	layer, err := decide.Load(decide.LoadOptions{Home: r.home, Project: cwd, Backends: r.settings.DecideBackends(), Tiers: tiers, Evict: r.settings.EvictionSettings(), Compaction: r.settings.CompactionSettings(), Logger: logger})
-	if err != nil {
-		return nil, err
-	}
-	// The permission layer goes first: a call it refuses never reaches the decision hooks.
-	r.perms, err = permission.Load(permission.LoadOptions{
-		Config: r.settings.PermissionConfig(), Mode: cfg.PermissionMode, Project: cwd, Auto: layer.PermissionDecider(),
-		Secrets: []string{filepath.Join(r.home, auth.FileName)}, Logger: logger,
+	x, err := BuildExtensions(ExtensionConfig{
+		Home: r.home, CWD: cwd, Settings: r.settings, CurrentSettings: r.Settings, PermissionMode: cfg.PermissionMode, HasKey: r.hasKey,
+		RunTask: cfg.RunTask, ParentProvider: func() contract.Provider { return r.Agent().Provider() },
+		NewSession: func(ctx context.Context, cwd, name string) (contract.Session, error) {
+			s, err := r.store.Create(ctx, contract.CreateOptions{CWD: cwd, ParentSession: r.parentRef(ctx, r.Session())})
+			if err != nil {
+				return nil, err
+			}
+			if _, err := s.Append(ctx, &contract.SessionInfoEntry{Name: name}); err != nil {
+				return nil, err
+			}
+			return s, nil
+		},
+		Logger: logger,
 	})
 	if err != nil {
 		return nil, err
 	}
-	opts.Extensions = append(opts.Extensions, r.perms, layer, background.New(background.Options{}))
-	if cfg.RunTask != nil {
-		opts.Extensions = append(opts.Extensions, subagent.New(r.subagentOptions(cfg.RunTask, layer, logger)))
-	}
-	if b := r.settings.CacheBreakpoints(); b != nil {
-		opts.Extensions = append(opts.Extensions, b) // last: it marks the request that is sent
-	}
+	r.tiers, r.perms, r.bg = x.Tiers, x.Perms, x.Background
+	opts.Extensions = append(opts.Extensions, x.List...)
 	opts.Approver = cfg.Approver
 	r.opts = opts // the template for the agents of later sessions (see sessions.go)
 
@@ -204,53 +211,78 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 	}
 	r.skills = prompt.DiscoverSkills(ctx, contract.PromptContext{Env: r.env, CWD: r.env.CWD(), GlobalDir: r.home},
 		func(msg string) { logger.Warn(msg) })
-	return r, nil
-}
-
-// subagentOptions wires the subagent tool to the runtime: children run on the parent's model, or the
-// model their agent names (a tier included), under the parent's permission layer, the decision
-// layer and the cache breakpoints, and write sessions of their own that name the parent's.
-func (r *Runtime) subagentOptions(run contract.TaskRunner, layer *decide.Layer, logger *slog.Logger) subagent.Options {
-	return subagent.Options{
-		Run:      run,
-		Home:     r.home,
-		Provider: func() contract.Provider { return r.Agent().Provider() },
-		Resolve: func(ref string) (contract.Provider, error) {
-			c, err := r.resolver().Pick(ref, r.settings)
-			if err != nil {
-				return nil, err
-			}
-			if !r.hasKey(c.Model.Provider) {
-				return nil, &NeedKeyError{Provider: c.Model.Provider, EnvVar: bifrostx.EnvVar(c.Model.Provider)}
-			}
-			return contract.OpenProvider(c.Model.Provider, c.Model.ID)
-		},
-		Inherit: func(p subagent.Parent) []contract.Extension {
-			exts := []contract.Extension{r.perms.ForChild(p.CustomEntries(permission.GrantEntryType), permission.UserMessages(p.Messages)), layer}
-			if b := r.settings.CacheBreakpoints(); b != nil {
-				exts = append(exts, b)
-			}
-			return exts
-		},
-		NewSession: func(ctx context.Context, cwd, name string) (contract.Session, error) {
-			s, err := r.store.Create(ctx, contract.CreateOptions{CWD: cwd, ParentSession: r.parentRef(ctx, r.Session())})
-			if err != nil {
-				return nil, err
-			}
-			if _, err := s.Append(ctx, &contract.SessionInfoEntry{Name: name}); err != nil {
-				return nil, err
-			}
-			return s, nil
-		},
-		Builtin: builtin.Options{AllowWritesOutsideCWD: r.settings.PermissionConfig().AllowWritesOutsideCWD},
-		Logger:  logger,
+	if cfg.FetchModels {
+		r.fetchCatalog(ctx) // last: nothing below can fail and leave it running
 	}
+	return r, nil
 }
 
 // Close ends the agent's session, removing its file when nothing was said in it.
 func (r *Runtime) Close() {
+	if r.stopFetch != nil {
+		r.stopFetch()
+	}
 	r.Agent().Close()
 	discardIfEmpty(r.Session(), r.logger)
+}
+
+// catalogOptions are where the models.dev copy is cached and which providers it keeps.
+func (r *Runtime) catalogOptions() catalog.Options {
+	return catalog.Options{CacheDir: filepath.Join(r.home, "cache"), Providers: bifrostx.BuiltinProviders()}
+}
+
+// useCatalog overlays the cached models.dev copy on the model catalog (D-101). A copy that cannot
+// be read is ignored: the embedded catalog stays.
+func (r *Runtime) useCatalog() { UseCatalog(r.home, r.logger) }
+
+// UseCatalog overlays the models.dev copy cached in home (by larp's TUI) on the model catalog,
+// without touching the network, for front ends that do not build their agent through Open
+// (larp-rpc). A copy that cannot be read is logged at debug level and ignored: the embedded
+// catalog stays. logger may be nil.
+func UseCatalog(home string, logger *slog.Logger) {
+	// Custom and local providers list their own models (settings.json, or what the server serves).
+	err := catalog.Use(catalog.Options{CacheDir: filepath.Join(home, "cache"), Providers: bifrostx.BuiltinProviders()})
+	if err != nil && logger != nil {
+		logger.Debug("model catalog: cached models.dev copy ignored", "err", err)
+	}
+}
+
+// catalogCheckEvery is how often a long-running front end checks whether the cached models.dev
+// copy has gone stale (catalog.Stale: 8 hours, or a new day); a variable for tests.
+var catalogCheckEvery = 30 * time.Minute
+
+// fetchCatalog refreshes the cached models.dev copy in the background: now if it is stale, then
+// whenever it goes stale while the runtime is open. A failure (offline, an error reply) keeps the
+// cached or embedded copy and is tried again at the next check. Close stops it.
+func (r *Runtime) fetchCatalog(ctx context.Context) {
+	if catalog.FetchDisabled() {
+		return
+	}
+	opts := r.catalogOptions()
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(catalogCheckEvery)
+		defer tick.Stop()
+		for {
+			if catalog.Stale(opts) {
+				changed, err := catalog.Refresh(ctx, opts)
+				switch {
+				case err != nil && ctx.Err() == nil:
+					r.logger.Debug("model catalog: models.dev refresh failed; using the cached or embedded copy", "err", err)
+				case changed:
+					r.logger.Debug("model catalog: refreshed from models.dev", "source", catalog.DevSource())
+				}
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+	r.stopFetch = func() { cancel(); <-done }
 }
 
 // Agent returns the agent. Front ends drive it directly (Prompt, Steer, Abort, …).
@@ -274,6 +306,30 @@ func (r *Runtime) Env() contract.ExecEnv { return r.env }
 
 // Home returns the L.A.R.P. home directory.
 func (r *Runtime) Home() string { return r.home }
+
+// Settings returns the settings as read from $LARP_HOME/settings.json (Open, then each SaveSetting).
+func (r *Runtime) Settings() settings.Settings {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.settings
+}
+
+// SaveSetting writes value (JSON; nil removes the key) at path in $LARP_HOME/settings.json (see
+// settings.Set) and reloads the
+// settings. Most take effect for new sessions; the caller applies what it can to this one.
+func (r *Runtime) SaveSetting(path []string, value json.RawMessage) error {
+	if err := settings.Set(r.home, path, value); err != nil {
+		return err
+	}
+	st, err := settings.Load(r.home)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.settings = st
+	r.mu.Unlock()
+	return nil
+}
 
 // Skills returns the skills found for the working directory.
 func (r *Runtime) Skills() []prompt.Skill { return r.skills }
@@ -323,7 +379,11 @@ func openSession(ctx context.Context, cfg Config, home, cwd string) (store contr
 		s, err = jsonl.OpenFile(ctx, cfg.Resume)
 		return jsonl, s, true, err
 	case cfg.Resume != "":
-		s, err = jsonl.Open(ctx, cfg.Resume)
+		id, err := findSession(ctx, jsonl, cwd, cfg.Resume)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		s, err = jsonl.Open(ctx, id)
 		return jsonl, s, true, err
 	case cfg.Continue:
 		list, err := jsonl.List(ctx, contract.ListFilter{CWD: cwd})
@@ -359,21 +419,32 @@ func (r *Runtime) agentOptions(cfg Config) (agent.Options, error) {
 	cs := r.settings.CompactionSettings()
 	home := r.home
 	opts := agent.Options{
-		Tools: reg, Env: r.env, Files: execenv.NewTracker(), CWD: r.env.CWD(), MaxTurns: cfg.MaxTurns, MaxOutputTokens: cmp.Or(cfg.MaxOutputTokens, r.settings.MaxOutputTokens),
+		Tools: reg, Env: r.env, Files: execenv.NewTracker(), CWD: r.env.CWD(), MaxTurns: cmp.Or(cfg.MaxTurns, r.settings.MaxTurns), MaxOutputTokens: cmp.Or(cfg.MaxOutputTokens, r.settings.MaxOutputTokens),
 		Logger: r.logger, Compaction: &cs,
 		SystemBuilder: func(ctx context.Context, pc contract.PromptContext) ([]contract.Section, error) {
 			pc.GlobalDir = home
 			return prompts.Build(ctx, pc)
 		},
 	}
-	switch cfg.Compactor {
-	case "", "digest":
-	case "summary":
-		opts.Compactor = &compaction.Summary{}
-	default:
-		return agent.Options{}, fmt.Errorf(`--compactor must be "digest" or "summary", not %q`, cfg.Compactor)
+	c, err := NewCompactor(cfg.Compactor, cs)
+	if err != nil {
+		return agent.Options{}, err
 	}
+	opts.Compactor = c
 	return opts, nil
+}
+
+// NewCompactor returns the compactor --compactor names, set up from settings.json's compaction
+// settings: nil for "digest" (or ""), which the agent builds itself from the same settings, and a
+// summary compactor that keeps the same recent tail (keepRecentTokens) for "summary".
+func NewCompactor(name string, cs compaction.Settings) (contract.Compactor, error) {
+	switch name {
+	case "", "digest":
+		return nil, nil
+	case "summary":
+		return &compaction.Summary{KeepRecentTokens: cs.KeepRecent()}, nil
+	}
+	return nil, fmt.Errorf(`--compactor must be "digest" or "summary", not %q`, name)
 }
 
 // chooseModel sets the provider and thinking level. A resumed session keeps its own model and level
@@ -438,12 +509,6 @@ func UseCredentials(home string) (*auth.Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	byEnv := map[string]string{}
-	for _, p := range bifrostx.Providers() {
-		if env := bifrostx.EnvVar(p); env != "" {
-			byEnv[env] = p
-		}
-	}
 	credsClient.Lock()
 	defer credsClient.Unlock()
 	cur := bifrostx.Default()
@@ -458,9 +523,13 @@ func UseCredentials(home string) (*auth.Store, error) {
 		getenv = credsClient.base
 	}
 	cfg.Getenv = func(name string) string {
-		if p, ok := byEnv[name]; ok {
-			if k := creds.Key(p); k != "" {
-				return k
+		// Looked up at each request: a provider added later (/providers) gets its stored key too.
+		for _, p := range bifrostx.Providers() {
+			if bifrostx.EnvVar(p) == name {
+				if k := creds.Key(p); k != "" {
+					return k
+				}
+				break
 			}
 		}
 		return getenv(name)

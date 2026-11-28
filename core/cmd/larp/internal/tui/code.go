@@ -14,8 +14,8 @@ import (
 )
 
 var (
-	codeHeaderStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#7A7A7A"))
-	codeGutterStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#5C6370"))
+	codeHeaderStyle lipgloss.Style // set by setTheme
+	codeGutterStyle lipgloss.Style
 )
 
 type codeBlock struct {
@@ -48,7 +48,7 @@ func highlightCode(code, hint string, lineNumbers bool) (rendered, lang string) 
 	lexer, lang := resolveLexer(hint, code)
 
 	highlighted := code
-	style := styles.Get("monokai")
+	style := styles.Get(theme.chroma)
 	if style == nil {
 		style = styles.Fallback
 	}

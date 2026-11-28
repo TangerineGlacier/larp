@@ -51,6 +51,19 @@ type Settings struct {
 	// model's limit (a larp extra pi ignores). OpenRouter reserves credit for the whole cap, so a
 	// small balance needs one. --max-output-tokens wins over it.
 	MaxOutputTokens int `json:"maxOutputTokens,omitempty"`
+	// MaxTurns is the most turns (model calls) one message may take before the run stops; 0 means
+	// the engine's default (50). --max-turns wins over it (a larp extra pi ignores).
+	MaxTurns int `json:"maxTurns,omitempty"`
+	// SubagentMaxTurns is the same cap for each subagent; 0 means 30.
+	SubagentMaxTurns int `json:"subagentMaxTurns,omitempty"`
+	// RecentModels are the models last switched to ("provider/id"), the latest first; the TUI's
+	// model picker lists them first. SaveRecentModel keeps it.
+	RecentModels []string `json:"recentModels,omitempty"`
+	// TUI holds the interactive UI's own settings (TUI-021).
+	TUI *TUI `json:"tui,omitempty"`
+	// Providers adds OpenAI-compatible providers by name (TUI-014): a proxy, vLLM, LM Studio, a
+	// company gateway.
+	Providers map[string]CustomProvider `json:"providers,omitempty"`
 	// Eviction tunes the evict decision hook (a larp extra pi ignores); unset fields keep the
 	// defaults.
 	Eviction *compaction.EvictionSettings `json:"eviction,omitempty"`
@@ -90,6 +103,8 @@ type Compaction struct {
 	Enabled          *bool `json:"enabled,omitempty"`
 	ReserveTokens    *int  `json:"reserveTokens,omitempty"`
 	KeepRecentTokens *int  `json:"keepRecentTokens,omitempty"`
+	// DefaultContextWindow is the window assumed for a model that reports none (default 128k).
+	DefaultContextWindow *int `json:"defaultContextWindow,omitempty"`
 }
 
 // Load reads the settings in home. A missing file gives empty settings; a file that cannot be
@@ -111,7 +126,7 @@ func Load(home string) (Settings, error) {
 		return Settings{}, fmt.Errorf("settings: %s: unknown defaultThinkingLevel %q", path, s.DefaultThinkingLevel)
 	}
 	if c := s.Compaction; c != nil {
-		for name, v := range map[string]*int{"reserveTokens": c.ReserveTokens, "keepRecentTokens": c.KeepRecentTokens} {
+		for name, v := range map[string]*int{"reserveTokens": c.ReserveTokens, "keepRecentTokens": c.KeepRecentTokens, "defaultContextWindow": c.DefaultContextWindow} {
 			if v != nil && *v < 0 {
 				return Settings{}, fmt.Errorf("settings: %s: compaction.%s must not be negative", path, name)
 			}
@@ -126,6 +141,9 @@ func Load(home string) (Settings, error) {
 	}
 	if s.MaxOutputTokens < 0 {
 		return Settings{}, fmt.Errorf("settings: %s: maxOutputTokens must not be negative", path)
+	}
+	if s.MaxTurns < 0 || s.SubagentMaxTurns < 0 {
+		return Settings{}, fmt.Errorf("settings: %s: maxTurns and subagentMaxTurns must not be negative", path)
 	}
 	if e := s.Eviction; e != nil {
 		for name, v := range map[string]int{
@@ -225,6 +243,9 @@ func (s Settings) CompactionSettings() compaction.Settings {
 		if c.KeepRecentTokens != nil {
 			out.KeepRecentTokens = *c.KeepRecentTokens
 		}
+		if c.DefaultContextWindow != nil {
+			out.DefaultContextWindow = *c.DefaultContextWindow
+		}
 	}
 	return out
 }
@@ -233,6 +254,150 @@ func (s Settings) CompactionSettings() compaction.Settings {
 // model selector does. Every other field in the file, including ones larp does not read, is kept.
 func SaveDefaultModel(home, provider, model string) error {
 	return update(home, map[string]any{"defaultProvider": provider, "defaultModel": model})
+}
+
+// CustomProvider is an OpenAI-compatible server added in settings.json.
+type CustomProvider struct {
+	// BaseURL is its address ("http://localhost:1234/v1"; a trailing /v1 is optional).
+	BaseURL string `json:"baseUrl"`
+	// API is the wire format; only "openai" (the default) is supported.
+	API string `json:"api,omitempty"`
+	// APIKeyEnv names the environment variable holding its key; "" means LARP_<NAME>_API_KEY.
+	// /login <name> stores one in auth.json instead.
+	APIKeyEnv string `json:"apiKeyEnv,omitempty"`
+	// Keyless marks a server that takes no key (a local one).
+	Keyless bool `json:"keyless,omitempty"`
+	// Models are the models it serves: an ID, or an object with the ID and what is known of it.
+	Models []CustomModel `json:"models"`
+}
+
+// CustomModel is one model of a custom provider. In settings.json it is a string (the ID) or an
+// object.
+type CustomModel struct {
+	ID            string `json:"id"`
+	Name          string `json:"name,omitempty"`
+	ContextWindow int    `json:"contextWindow,omitempty"`
+	MaxTokens     int    `json:"maxTokens,omitempty"`
+	Reasoning     bool   `json:"reasoning,omitempty"`
+	Images        bool   `json:"images,omitempty"`
+}
+
+// UnmarshalJSON reads a model given as its ID alone, or as an object.
+func (m *CustomModel) UnmarshalJSON(data []byte) error {
+	var id string
+	if json.Unmarshal(data, &id) == nil {
+		*m = CustomModel{ID: id}
+		return nil
+	}
+	type plain CustomModel
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	*m = CustomModel(p)
+	return nil
+}
+
+// TUI is the interactive UI's own settings. A nil field means the default.
+type TUI struct {
+	// Theme is "auto" (follow the terminal's background, the default), "light" or "dark".
+	// LARP_THEME overrides it.
+	Theme string `json:"theme,omitempty"`
+	// ShowThinking shows the model's reasoning (default true).
+	ShowThinking *bool `json:"showThinking,omitempty"`
+	// ExpandOutput shows tool output expanded instead of folded (default false).
+	ExpandOutput *bool `json:"expandOutput,omitempty"`
+}
+
+// TUISettings returns the TUI settings, empty when the file has none.
+func (s Settings) TUISettings() TUI {
+	if s.TUI == nil {
+		return TUI{}
+	}
+	return *s.TUI
+}
+
+// Set writes value (JSON) at path (top-level key first, then nested object keys) in home's
+// settings file, creating the objects on the way; a nil value removes the key. Every other field in the file,
+// including ones larp does not read, is kept, and a file that cannot be parsed is not touched.
+// The new settings are loaded and checked before the file is written.
+func Set(home string, path []string, value json.RawMessage) error {
+	if len(path) == 0 {
+		return errors.New("settings: empty path")
+	}
+	return edit(home, func(raw map[string]json.RawMessage) error {
+		if err := setIn(raw, path, value); err != nil {
+			return err
+		}
+		var check Settings
+		data, err := json.Marshal(raw)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(data, &check); err != nil {
+			return fmt.Errorf("settings: %s: %w", strings.Join(path, "."), err)
+		}
+		if check.DefaultThinkingLevel != "" && !contract.ValidThinkingLevel(check.DefaultThinkingLevel) {
+			return fmt.Errorf("settings: unknown thinking level %q", check.DefaultThinkingLevel)
+		}
+		return nil
+	})
+}
+
+// setIn sets path in raw, recursing into (or creating) objects.
+func setIn(raw map[string]json.RawMessage, path []string, value json.RawMessage) error {
+	key := path[0]
+	if len(path) == 1 {
+		if value == nil {
+			delete(raw, key)
+			return nil
+		}
+		if !json.Valid(value) {
+			return fmt.Errorf("settings: %s: not valid JSON", key)
+		}
+		raw[key] = value
+		return nil
+	}
+	inner := map[string]json.RawMessage{}
+	if b, ok := raw[key]; ok && len(bytes.TrimSpace(b)) > 0 && string(bytes.TrimSpace(b)) != "null" {
+		if err := json.Unmarshal(b, &inner); err != nil {
+			return fmt.Errorf("settings: %s is not an object: %w", key, err)
+		}
+	}
+	if err := setIn(inner, path[1:], value); err != nil {
+		return err
+	}
+	b, err := json.Marshal(inner)
+	if err != nil {
+		return err
+	}
+	raw[key] = b
+	return nil
+}
+
+// MaxRecentModels is how many models RecentModels keeps.
+const MaxRecentModels = 8
+
+// SaveRecentModel puts ref ("provider/id") first in home's recentModels, keeping at most
+// MaxRecentModels, and returns the new list. Every other field in the file is kept.
+func SaveRecentModel(home, ref string) ([]string, error) {
+	var out []string
+	err := edit(home, func(raw map[string]json.RawMessage) error {
+		var old []string
+		if r, ok := raw["recentModels"]; ok {
+			_ = json.Unmarshal(r, &old) // a malformed list is replaced
+		}
+		out = []string{ref}
+		for _, o := range old {
+			if o != ref && len(out) < MaxRecentModels {
+				out = append(out, o)
+			}
+		}
+		b, err := json.Marshal(out)
+		raw["recentModels"] = b
+		return err
+	})
+	return out, err
 }
 
 // SavePermissionMode records mode as permissions.mode in home's settings file, the default for

@@ -12,6 +12,9 @@ fail the test suite when missed (timing budgets are not checked under `-race` or
 | 10,000 session appends (JSONL, one write per entry) | < 1 s | 0.23 s | `go test ./session -run TestPerformance -v` (enforced) |
 | Open a ~50 MB session (20,000 entries) | < 2 s | 0.77 s | same test (enforced) |
 | 10,000 events over RPC across a process boundary | completes, in order | 0.85 s including build and startup | `go test ./rpc -run TestConformanceTenThousandDeltas -v` |
+| TUI: a streaming frame in a 2,000-message session (2026-11-25, Apple M4, Go 1.27.4) | < 25 ms | 1.2 ms (was 176 ms) | `go test ./cmd/larp/internal/tui -bench BenchmarkStreamFrame -run '^$'`; budget: `-run TestLongSessionBudget` (enforced) |
+| TUI: a wheel step through the same session | < 5 ms | 0.4 ms | `-bench BenchmarkWheel`; budget: `-run TestLongSessionBudget` (enforced) |
+| TUI: resizing the same session | interactive while dragging | 0.1 ms per resize event; one full re-render (about 0.8 s) once the window has kept its size for 80 ms | `-bench BenchmarkResize` |
 | Edit "not found" hint on a 10,000-line file | interactive | 9.9 ms | `go test ./internal/textedit -bench BenchmarkHint10kLines -run '^$'` |
 
 ## How the budgets are met
@@ -27,6 +30,13 @@ fail the test suite when missed (timing budgets are not checked under `-race` or
   backlog instead.
 - **Sessions decode in one pass** into wide structs, with the typed decoders as a fallback for precise errors
   (Sprint 5 review).
+
+- **The TUI's transcript costs its visible lines (TUI-015).** Finished blocks render once per width and keep their
+  lines; the transcript view (`scroller.go`) only slices the visible ones. bubbles' viewport measured the width of
+  every line whenever its content was set and, with soft wrap, again on every scroll check: 176 ms a frame with 2,000
+  messages. The streaming reply is rendered as markdown at most every 50 ms; a resize of a session over 300 blocks
+  re-renders once the window settles (the visible lines are clipped meanwhile). Re-rendering every message for a new
+  width is the remaining cost.
 
 ## Measuring memory
 

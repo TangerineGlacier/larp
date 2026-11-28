@@ -438,6 +438,20 @@ func TestFailuresAreReportedPerChild(t *testing.T) {
 			t.Errorf("%q %v", text, isErr)
 		}
 	})
+	t.Run("the current turn limit wins", func(t *testing.T) {
+		var got int
+		r := &runner{reply: func(_ int, o contract.TaskOptions) contract.TaskResult {
+			got = o.MaxTurns
+			res := done("partial")
+			res.EndReason = contract.EndMaxTurns
+			return res
+		}}
+		opts := subagent.Options{Run: r.run, MaxTurns: 7, CurrentMaxTurns: func() int { return 12 }}
+		h := newHarness(t, setup{opts: opts}, call(`{"task":"a"}`))
+		if text, _ := h.run(); got != 12 || !strings.Contains(text, "turn limit (12)") {
+			t.Errorf("child MaxTurns %d, report %q", got, text)
+		}
+	})
 	t.Run("no report", func(t *testing.T) {
 		r := &runner{reply: func(int, contract.TaskOptions) contract.TaskResult {
 			return contract.TaskResult{EndReason: contract.EndCompleted}
@@ -752,14 +766,29 @@ func TestProgressReachesTheParent(t *testing.T) {
 	}}
 	h := newHarness(t, setup{opts: subagent.Options{Run: r.run}}, call(`{"task":"find things"}`))
 	var updates []string
+	var statuses []subagent.Status
 	h.agent.Subscribe(func(e contract.Event) {
-		if u, ok := e.(*contract.ToolExecutionUpdate); ok {
+		u, ok := e.(*contract.ToolExecutionUpdate)
+		switch {
+		case !ok:
+		case u.Update.Kind == contract.UpdateProgress:
 			updates = append(updates, u.Update.Message)
+		case u.Update.Kind == contract.UpdateDetails:
+			var su subagent.StatusUpdate
+			if err := json.Unmarshal(u.Update.Details, &su); err != nil {
+				t.Error(err)
+			}
+			statuses = append(statuses, su.Child)
 		}
 	})
 	h.run()
 	if len(updates) != 2 || updates[0] != "scout started: find things" || !strings.HasPrefix(updates[1], "scout: grep {") || !strings.HasSuffix(updates[1], "…") {
 		t.Errorf("updates %q", updates)
+	}
+	// The structured status (TUI-023): running, its last tool, then done.
+	if len(statuses) != 3 || statuses[0].State != "running" || statuses[0].Tag != "scout" || statuses[0].Task != "find things" ||
+		statuses[1].LastTool != "grep" || statuses[2].State != "done" {
+		t.Errorf("statuses %+v", statuses)
 	}
 }
 

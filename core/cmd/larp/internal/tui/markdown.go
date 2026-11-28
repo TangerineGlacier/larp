@@ -26,7 +26,7 @@ func (m *markdownRenderer) SetWidth(width int) {
 		return
 	}
 	r, err := glamour.NewTermRenderer(
-		glamour.WithStandardStyle("dark"),
+		glamour.WithStandardStyle(theme.glamour),
 		glamour.WithWordWrap(width),
 	)
 	if err == nil {

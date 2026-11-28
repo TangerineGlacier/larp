@@ -4,20 +4,29 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"go.uber.org/goleak"
 
 	"github.com/TangerineGlacier/larp/core/bifrostx"
+	"github.com/TangerineGlacier/larp/core/compaction"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/decide/route"
 	"github.com/TangerineGlacier/larp/core/larptest"
 	"github.com/TangerineGlacier/larp/core/permission"
 	"github.com/TangerineGlacier/larp/core/settings"
 )
+
+// Tests do not depend on the local model servers this machine runs (llama.cpp, LM Studio,
+// Ollama): discovery is off unless a test turns it on.
+func init() { _ = os.Setenv("LARP_NO_LOCAL_DISCOVERY", "1") }
 
 func TestMain(m *testing.M) {
 	// Opening a real provider may start fasthttp's idle-connection cleaners (see cmd/larp's tests).
@@ -460,5 +469,155 @@ func saySomething(t *testing.T, rt *Runtime) {
 		ID: "u-test", Timestamp: 1, Content: contract.Blocks{&contract.TextBlock{Text: "hello"}},
 	}}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestModelsFetchedFromModelsDev(t *testing.T) {
+	noKeys(t)
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte(`{"anthropic": {"models": {"claude-app-test": {"name": "App Test", "release_date": "2099-01-01",
+			"modalities": {"input": ["text"], "output": ["text"]}, "limit": {"context": 1000, "output": 100}}}}}`))
+	}))
+	defer srv.Close()
+	t.Setenv("LARP_MODELS_URL", srv.URL)
+	home := t.TempDir()
+
+	// Off unless asked for, and off with LARP_NO_MODELS_FETCH.
+	open(t, Config{Home: home, Provider: larptest.NewMockProvider()}).Close()
+	t.Setenv("LARP_NO_MODELS_FETCH", "1")
+	open(t, Config{Home: home, Provider: larptest.NewMockProvider(), FetchModels: true}).Close()
+	if hits.Load() != 0 {
+		t.Fatalf("fetched %d times while off", hits.Load())
+	}
+
+	// On: fetched in the background, cached, and in the model list newest first.
+	t.Setenv("LARP_NO_MODELS_FETCH", "")
+	rt := open(t, Config{Home: home, Provider: larptest.NewMockProvider(), FetchModels: true})
+	cached := filepath.Join(home, "cache", "models.dev.json")
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(cached); err == nil {
+			break
+		}
+	}
+	rt.Close() // would cancel a fetch still under way: quitting never waits for the network
+	if hits.Load() != 1 {
+		t.Fatalf("fetched %d times", hits.Load())
+	}
+	if _, err := os.Stat(filepath.Join(home, "cache", "models.dev.json")); err != nil {
+		t.Fatalf("not cached: %v", err)
+	}
+	t.Setenv("ANTHROPIC_API_KEY", "sk-test")
+	rt = open(t, Config{Home: home, Provider: larptest.NewMockProvider(), FetchModels: true})
+	if hits.Load() != 1 {
+		t.Error("a fresh cache was fetched again")
+	}
+	var anthropic []ModelOption
+	for _, m := range rt.Models() {
+		if m.Info.Provider == "anthropic" {
+			anthropic = append(anthropic, m)
+		}
+	}
+	if len(anthropic) == 0 || anthropic[0].Info.ID != "claude-app-test" || anthropic[0].ReleaseDate != "2099-01-01" {
+		t.Errorf("newest first: %+v", anthropic[:min(2, len(anthropic))])
+	}
+}
+
+// TestModelsRefreshedWhileOpen: a runtime that stays open fetches models.dev again once its cached
+// copy goes stale (8 hours, or a new day), checked every catalogCheckEvery.
+func TestModelsRefreshedWhileOpen(t *testing.T) {
+	noKeys(t)
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte(`{"anthropic": {"models": {"claude-app-test": {"name": "App Test", "release_date": "2099-01-01",
+			"modalities": {"input": ["text"], "output": ["text"]}, "limit": {"context": 1000, "output": 100}}}}}`))
+	}))
+	defer srv.Close()
+	t.Setenv("LARP_MODELS_URL", srv.URL)
+	t.Setenv("LARP_NO_MODELS_FETCH", "")
+	old := catalogCheckEvery
+	catalogCheckEvery = 10 * time.Millisecond
+	t.Cleanup(func() { catalogCheckEvery = old })
+	home := t.TempDir()
+	cached := filepath.Join(home, "cache", "models.dev.json")
+
+	waitHits := func(n int32) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if hits.Load() >= n {
+				return
+			}
+		}
+		t.Fatalf("models.dev fetched %d times, want %d", hits.Load(), n)
+	}
+	rt := open(t, Config{Home: home, Provider: larptest.NewMockProvider(), FetchModels: true})
+	defer rt.Close()
+	waitHits(1)
+	time.Sleep(50 * time.Millisecond) // several checks: a fresh copy is not fetched again
+	if hits.Load() != 1 {
+		t.Fatalf("a fresh copy was fetched again: %d", hits.Load())
+	}
+	stale := time.Now().Add(-9 * time.Hour)
+	if err := os.Chtimes(cached, stale, stale); err != nil {
+		t.Fatal(err)
+	}
+	waitHits(2)
+}
+
+// TestSummaryCompactorKeepsTheSettingsTail: the summary compactor keeps settings.json's
+// keepRecentTokens, as the digest does; it kept its default 20k, so a small history was never
+// summarized.
+func TestSummaryCompactorKeepsTheSettingsTail(t *testing.T) {
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "settings.json"), []byte(`{"compaction":{"keepRecentTokens":200}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	long := strings.Repeat("words to fill the context ", 200)
+	p := larptest.NewMockProvider(
+		larptest.Turn().Text("first: "+long).Build(),
+		larptest.Turn().Text("second: "+long).Build(),
+		larptest.Turn().Text("A SUMMARY OF IT ALL").Build(),
+	)
+	rt := open(t, Config{Home: home, Provider: p, NoSession: true, Compactor: "summary"})
+	for _, q := range []string{"one", "two"} {
+		r, err := rt.Agent().PromptText(context.Background(), q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Wait()
+	}
+	r, err := rt.Agent().Compact(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res := r.Wait(); !res.Compacted || p.Calls() != 3 {
+		t.Fatalf("compacted %v after %d model calls; want a summary from the third", res.Compacted, p.Calls())
+	}
+	var summary string
+	for _, m := range rt.Agent().Messages() {
+		if s, ok := m.(*contract.CompactionSummaryMessage); ok {
+			summary = s.Summary
+		}
+	}
+	if !strings.Contains(summary, "A SUMMARY OF IT ALL") {
+		t.Errorf("summary %q", summary)
+	}
+}
+
+func TestNewCompactor(t *testing.T) {
+	cs := compaction.Settings{KeepRecentTokens: 1234}
+	for _, name := range []string{"", "digest"} {
+		if c, err := NewCompactor(name, cs); c != nil || err != nil {
+			t.Errorf("%q: %v %v", name, c, err)
+		}
+	}
+	c, err := NewCompactor("summary", cs)
+	if s, ok := c.(*compaction.Summary); err != nil || !ok || s.KeepRecentTokens != 1234 {
+		t.Errorf("summary: %#v %v", c, err)
+	}
+	if _, err := NewCompactor("magic", cs); err == nil || !strings.Contains(err.Error(), `not "magic"`) {
+		t.Errorf("unknown: %v", err)
 	}
 }

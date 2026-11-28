@@ -48,6 +48,9 @@ type ModelOption struct {
 	Ready bool
 	// Current marks the model in use.
 	Current bool
+	// ReleaseDate ("2026-11-09") and Status ("", "alpha", "beta", "deprecated") come from
+	// models.dev; both are "" for a model it does not list.
+	ReleaseDate, Status string
 }
 
 // Ref returns "provider/id".
@@ -100,12 +103,17 @@ func (r *Runtime) resolver() settings.Resolver {
 }
 
 // Models returns every model of the registered providers: those with a key first, then by
-// provider and ID. The current model is marked.
+// provider, then newest first (models.dev's release dates; undated ones last), then by ID. The
+// current model is marked.
 func (r *Runtime) Models() []ModelOption {
 	cur := r.Agent().Provider().Info()
 	var out []ModelOption
 	for _, m := range r.resolver().Models {
-		out = append(out, ModelOption{Info: m, Ready: r.hasKey(m.Provider), Current: m.Provider == cur.Provider && m.ID == cur.ID})
+		meta, _ := catalog.MetaOf(m.Provider, m.ID)
+		out = append(out, ModelOption{
+			Info: m, Ready: r.hasKey(m.Provider), Current: m.Provider == cur.Provider && m.ID == cur.ID,
+			ReleaseDate: meta.ReleaseDate, Status: meta.Status,
+		})
 	}
 	slices.SortStableFunc(out, func(a, b ModelOption) int {
 		switch {
@@ -116,10 +124,19 @@ func (r *Runtime) Models() []ModelOption {
 			return 1
 		case a.Info.Provider != b.Info.Provider:
 			return strings.Compare(a.Info.Provider, b.Info.Provider)
+		case a.ReleaseDate != b.ReleaseDate:
+			return strings.Compare(b.ReleaseDate, a.ReleaseDate) // newest first; undated last
 		}
 		return strings.Compare(a.Info.ID, b.Info.ID)
 	})
 	return out
+}
+
+// RecentModels returns the models last switched to ("provider/id"), the latest first.
+func (r *Runtime) RecentModels() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.settings.RecentModels)
 }
 
 // HasModel reports whether a real model is in use (false while the runtime waits for /model).
@@ -163,6 +180,11 @@ func (r *Runtime) SwitchModel(ref string) (contract.ModelInfo, string, error) {
 	warning := c.Warning
 	if err := settings.SaveDefaultModel(r.home, info.Provider, info.ID); err != nil {
 		warning = strings.TrimSpace(warning + " (not saved as the default: " + err.Error() + ")")
+	}
+	if recent, err := settings.SaveRecentModel(r.home, info.Provider+"/"+info.ID); err == nil {
+		r.mu.Lock()
+		r.settings.RecentModels = recent
+		r.mu.Unlock()
 	}
 	r.notice = ""
 	return info, warning, nil

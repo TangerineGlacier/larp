@@ -3,7 +3,6 @@ package tui
 import (
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -15,7 +14,11 @@ import (
 // busy reports a session command refused because the agent is working.
 func (m *tuiModel) busy(err error) bool {
 	if errors.Is(err, agent.ErrBusy) || (err == nil && m.running) {
-		m.status = "sessions can change once the agent is idle (esc aborts)"
+		m.fail("sessions can change once the agent is idle (esc aborts)")
+		return true
+	}
+	if m.bash != nil { // its result is recorded in this session's conversation
+		m.fail("sessions can change once the shell command has ended (esc stops it)")
 		return true
 	}
 	return false
@@ -44,16 +47,23 @@ func (m *tuiModel) cmdResume(args string) tea.Cmd {
 	if args != "" {
 		return m.resume(args)
 	}
+	m.openSessionPicker(false)
+	return nil
+}
+
+// openSessionPicker lists the directory's sessions to resume. atStart (larp --resume) leaves out
+// the current session while nothing has been said in it: it is the one larp has just opened.
+func (m *tuiModel) openSessionPicker(atStart bool) {
 	list, err := m.rt.Sessions(m.ctx)
 	if err != nil {
 		m.appendError("resume", err.Error())
-		return nil
+		return
 	}
 	cur := m.rt.Session().Header().ID
 	now := time.Now()
 	var items []pickItem
 	for _, s := range list {
-		if s.ID != cur && s.MessageCount == 0 && s.Name == "" && s.ParentSession == "" {
+		if (s.ID != cur || atStart) && s.MessageCount == 0 && s.Name == "" && s.ParentSession == "" {
 			continue // opened and left without a word: nothing to resume
 		}
 		label := s.Name
@@ -70,37 +80,19 @@ func (m *tuiModel) cmdResume(args string) tea.Cmd {
 		items = append(items, pickItem{value: s.ID, label: truncate(label, 60), detail: detail + " · " + shortID(s.ID), ready: true, current: s.ID == cur})
 	}
 	if len(items) == 0 {
-		m.status = "no earlier sessions in this directory yet"
-		return nil
+		m.fail("no earlier sessions in this directory yet")
+		return
 	}
 	m.picker = newPicker(pickSession, "Resume a session", items, m.width, m.view.Height())
 	m.layout()
-	return nil
 }
 
-// resume switches to the session with this ID (or ID prefix).
-func (m *tuiModel) resume(id string) tea.Cmd {
-	if list, err := m.rt.Sessions(m.ctx); err == nil {
-		var matches []string
-		for _, s := range list {
-			if s.ID == id {
-				matches = []string{s.ID}
-				break
-			}
-			if strings.HasPrefix(s.ID, id) {
-				matches = append(matches, s.ID)
-			}
-		}
-		switch len(matches) {
-		case 0:
-			m.status = "no session " + id + " in this directory (/resume lists them)"
-			return nil
-		case 1:
-			id = matches[0]
-		default:
-			m.status = fmt.Sprintf("%q matches %d sessions; type more of the ID", id, len(matches))
-			return nil
-		}
+// resume switches to the session with this ID, name or ID prefix.
+func (m *tuiModel) resume(ref string) tea.Cmd {
+	id, err := m.rt.FindSession(m.ctx, ref)
+	if err != nil {
+		m.fail(err.Error() + " (/resume lists them)")
+		return nil
 	}
 	if id == m.rt.Session().Header().ID {
 		m.status = "already in this session"
@@ -123,7 +115,7 @@ func (m *tuiModel) cmdFork(string) tea.Cmd {
 	}
 	points := m.rt.ForkPoints()
 	if len(points) == 0 {
-		m.status = "nothing to fork from yet"
+		m.fail("nothing to fork from yet")
 		return nil
 	}
 	var items []pickItem
@@ -156,7 +148,7 @@ func (m *tuiModel) cmdName(args string) tea.Cmd {
 		if name := m.rt.SessionName(); name != "" {
 			m.status = "session name: " + name
 		} else {
-			m.status = "usage: /name <text>"
+			m.fail("usage: /name <text>")
 		}
 		return nil
 	}
@@ -181,8 +173,13 @@ func (m *tuiModel) switched(prefill string) tea.Cmd {
 
 	m.blocks, m.codeBlocks = nil, nil
 	clear(m.activeTools)
+	clear(m.toolArgs)
+	clear(m.toolOut)
+	clear(m.children)
 	m.stream.Reset()
+	m.think.reset()
 	m.last, m.state, m.phase = blockNone, stateReady, ""
+	m.chatted, m.skipNoted = false, false
 	m.steering, m.followUp = 0, 0
 	m.editor.history, m.editor.histAt = nil, 0
 	m.seedHistory(m.agent.Messages())

@@ -47,7 +47,7 @@ func LoadProject(dir string) (deny, warnings []string, err error) {
 		if err != nil {
 			return nil, nil, fmt.Errorf("permissions: %s: permissions.deny: %w", path, err)
 		}
-		if rule.Dir != "" {
+		if rule.Dir != "" || rule.Under != "" {
 			return nil, nil, fmt.Errorf("permissions: %s: permissions.deny: %q: a directory rule can only allow", path, r)
 		}
 	}

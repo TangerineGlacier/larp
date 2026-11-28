@@ -195,7 +195,7 @@ func runScenario(t *testing.T, file, script string) {
 				if err := json.Unmarshal(line, &got); err != nil {
 					t.Fatalf("invalid line %s", line)
 				}
-				isEvent := got["type"] != "response" && got["type"] != "ready" // events are written bare
+				isEvent := got["type"] != "response" && got["type"] != "ready" && got["type"] != "extension_ui_request" // events are written bare
 				if isEvent {
 					e, err := contract.UnmarshalEvent(line)
 					if err != nil {
@@ -212,6 +212,32 @@ func runScenario(t *testing.T, file, script string) {
 				if wantType == "event" && isEvent && matches(got, want) {
 					break
 				}
+			}
+		case step["ask"] != nil:
+			// Read until a question (extension_ui_request) matching "ask", then send "answer" as
+			// its extension_ui_response, with the question's id (TUI-012).
+			for {
+				line := p.next()
+				var got map[string]any
+				if err := json.Unmarshal(line, &got); err != nil {
+					t.Fatalf("invalid line %s", line)
+				}
+				if got["type"] != "extension_ui_request" {
+					if got["type"] != "response" && got["type"] != "ready" {
+						if e, err := contract.UnmarshalEvent(line); err == nil {
+							events = append(events, e)
+						}
+					}
+					continue
+				}
+				if !matches(got, step["ask"]) {
+					t.Fatalf("step %d: question %s does not match %s", i+1, line, mustMarshal(step["ask"]))
+				}
+				answer, _ := step["answer"].(map[string]any)
+				answer["type"], answer["id"] = "extension_ui_response", got["id"]
+				b, _ := json.Marshal(answer)
+				p.write(string(b))
+				break
 			}
 		case step["exit"] != nil:
 			select {

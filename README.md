@@ -6,11 +6,11 @@ Give `larp` a task. It talks to a model, reads and edits your code, runs command
 change it makes passes through a permission layer that asks you first, so it never does more than you allow.
 
 - **Interactive TUI or one-shot CLI.** Chat in the terminal, or script it with `larp -p "fix the failing test"`.
-- **Bring any model.** Anthropic, OpenAI, Google, OpenRouter, Groq, Mistral, xAI, DeepSeek, Cerebras and local models
-  through Ollama.
+- **Bring any model.** Anthropic, OpenAI, Google, OpenRouter, Groq, Mistral, xAI, DeepSeek and Cerebras, any
+  OpenAI-compatible server, and local models through llama.cpp, LM Studio and Ollama, found automatically with no setup.
 - **Safe by default.** Reads run freely. Anything that changes something asks first. Destructive commands such as
   `rm -rf ~`, force pushes and `git reset --hard` are refused in every mode.
-- **Sessions you can resume, fork and branch.** Plain JSONL files that are compatible with
+- **Sessions you can resume, fork, compact and export.** Plain JSONL files that are compatible with
   [pi](https://github.com/earendil-works/pi).
 - **Subagents, skills and `AGENTS.md`.** Send research to child agents, load skills in the Agent Skills format, and give
   the agent project instructions.
@@ -39,11 +39,15 @@ export ANTHROPIC_API_KEY=...        # or any supported provider's key
 larp                                 # open the interactive TUI
 larp -p "fix the failing test"       # run once and print the answer
 larp -p --model sonnet:high "…"      # pick a model and thinking level
+larp -p --mode json "…"              # every event as a JSON line
 git diff | larp -p "review this"     # piped input joins the prompt
 larp -c                              # continue the last session in this directory
+larp --resume                        # choose a session of this directory to resume
+larp --resume <id>                   # resume one by ID or .jsonl path
 ```
 
-You can also store keys from inside the TUI with `/login <provider>`. They're saved in `~/.larp/auth.json`.
+You can also store keys from inside the TUI with `/login <provider>`. They're saved in `~/.larp/auth.json` and take
+precedence over environment variables.
 
 ### Try it without an API key
 
@@ -53,24 +57,77 @@ go run ./examples/minimal                              # a scripted run against 
 go run ./cmd/larp -p --mock examples/scripts/hello.json "look around"
 ```
 
+Or start a local model server (below) and pick it in `/model`.
+
 ## Using the TUI
 
 | Key or command | What it does |
 |---|---|
 | enter | Send. While the agent is working, this steers it |
 | ⌥enter | Queue a follow-up while the agent is working |
-| esc | Abort the current run |
+| shift+enter | New line |
+| ↑ / ↓ | Recall earlier prompts |
+| esc or ctrl+c | Stop the current run (ctrl+c twice quits) |
 | ⇧tab | Cycle the permission mode: `ask` → `auto` → `off` |
 | ctrl+t | Cycle the thinking level |
+| ctrl+g | Write the prompt in `$EDITOR` |
 | ctrl+y | Copy the last code block |
+| `!command` | Run a shell command yourself (`!!command` keeps the output from the model) |
 | `/model` | Pick or switch models |
 | `/login`, `/logout` | Manage API keys |
+| `/providers` | Add, edit or remove OpenAI-compatible providers |
+| `/settings` | Change common settings and save them |
+| `/larp` | Write the project's `AGENTS.md` |
 | `/resume`, `/new`, `/fork`, `/name` | Manage sessions |
+| `/compact`, `/export` | Shrink the context, export the session |
 | `/permissions [ask\|auto\|off\|save]` | Set which tool calls ask first |
+| `/thinking [level]` | Set the thinking level |
 | `/help` | List everything |
 
-When the agent wants to change something, you see the command or diff. Press **y** to allow it once, **a** to always
-allow it this session, or **n** to deny it, with an optional note to the model.
+`/` opens a completion menu. When the agent wants to change something, you see the command or diff. Press **y** to allow
+it once, **a** to always allow it this session, or **n** to deny it, with an optional note to the model.
+
+The TUI follows your terminal's background, with a Catppuccin Latte palette on light terminals. Set `LARP_THEME=light` or
+`dark` to choose one. While it runs, logs go to `~/.larp/logs/larp.log` (`-v` for debug output), and warnings also show
+in the status bar.
+
+## Models
+
+### Local models
+
+Local models need no setup. Start llama.cpp (`llama serve -hf <model>`, or `llama-server`), LM Studio or Ollama, and its
+models show up in `/model` as `llamacpp/…`, `lmstudio/…` and `ollama/…`, with no key needed. When larp starts, it asks each
+server which models it serves and, for llama.cpp and LM Studio, the context size it runs at.
+
+| Variable | Purpose |
+|---|---|
+| `LLAMACPP_HOST`, `LMSTUDIO_HOST`, `OLLAMA_HOST` | Point at another `host:port` |
+| `LARP_NO_LOCAL_DISCOVERY=1` | Stop probing for local servers |
+
+If a model reports no context window, larp compacts at `compaction.defaultContextWindow` (128k by default), so a long
+session never grows without bound.
+
+### Custom providers
+
+You can add any OpenAI-compatible server (a proxy, vLLM, LM Studio, a company gateway) from the TUI with `/providers`.
+Enter its name, address and key (none for a local server), optionally a model, and options such as context window,
+output limit, reasoning and images. If you leave the model empty, larp takes every model the server lists. The provider
+appears in `/model` and `/login` at once. You can also edit providers by hand in `~/.larp/settings.json`:
+
+```json
+{"providers": {"lm-studio": {"baseUrl": "http://localhost:1234/v1", "keyless": true, "models": ["qwen3-coder-30b"]}}}
+```
+
+A provider that takes a key reads `apiKeyEnv` (default `LARP_<NAME>_API_KEY`) or the key `/login <name>` stores.
+
+### Choosing a model
+
+`--model` takes `provider/id`, a bare id, or part of one (`sonnet`), with an optional `:thinking-level`. Without it, larp
+uses the resumed session's model, then `settings.json`, then a default for the first provider with a key.
+
+Model data (context windows, limits, prices) comes from [models.dev](https://models.dev). A snapshot is built in and
+refreshed in the background at most every 8 hours. The request carries nothing about you. Set
+`LARP_NO_MODELS_FETCH=1` to turn the refresh off, or `LARP_MODELS_URL` to use a mirror.
 
 ## Permissions
 
@@ -101,15 +158,17 @@ Everything lives in `~/.larp`. Set `LARP_HOME` to use a different directory.
 
 | File | Purpose |
 |---|---|
-| `settings.json` | Default model, permissions, model tiers, compaction, prompt caching |
+| `settings.json` | Default model, providers, permissions, model tiers, compaction, prompt caching |
 | `hooks.json` | Optional decision-model hooks (auto mode, routing, context management) |
+| `auth.json` | Stored API keys |
 | `AGENTS.md` | Instructions for every project |
 | `skills/` | Your skills |
 | `agents/` | Your subagent definitions |
 | `sessions/` | Saved sessions |
+| `logs/` | TUI logs |
 
 In a project, `AGENTS.md` (or `CLAUDE.md`) files from the repository root down to your working directory are added to
-the prompt. Skills in `.agents/skills` are picked up too.
+the prompt. Skills in `.agents/skills` are picked up too, and `larp -p "/skill:<name> …"` runs one directly.
 
 ## Embedding
 

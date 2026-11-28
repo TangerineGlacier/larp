@@ -54,10 +54,59 @@ func TestTUIRendersRun(t *testing.T) {
 		t.Error("spinner kept ticking after run ended")
 	}
 
-	// ctrl+c quits cleanly.
-	_, cmd := m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+	// ctrl+c twice quits cleanly; once only says how.
+	ctrlC := tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}
+	if _, cmd := m.Update(ctrlC); cmd == nil || m.quitting || m.status != quitHint {
+		t.Errorf("first ctrl+c: quitting %v, status %q", m.quitting, m.status)
+	}
+	_, cmd := m.Update(ctrlC)
 	if cmd == nil || !m.quitting || m.View().Content != "" {
-		t.Error("ctrl+c did not quit")
+		t.Error("second ctrl+c did not quit")
+	}
+}
+
+// TestTUICtrlCStopsTheRun: the first ctrl+c stops the run and leaves larp open; a second within
+// quitWindow quits, and once the window has passed the next ctrl+c starts over.
+func TestTUICtrlCStopsTheRun(t *testing.T) {
+	defer verifyNoLeaks(t)
+
+	p := larptest.NewMockProvider(
+		larptest.Turn().Delay(200 * time.Millisecond).Text("slow response").Build(),
+	)
+	rt := newRuntime(t, p, "")
+	m := newTUIModel(context.Background(), rt, []string{"start"})
+	defer m.close()
+	m.Init()
+
+	ctrlC := tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}
+	_, cmd := m.Update(ctrlC)
+	if cmd == nil || m.quitting {
+		t.Fatal("the first ctrl+c quit")
+	}
+	if !strings.Contains(m.status, "aborting") || !strings.Contains(m.status, quitHint) {
+		t.Errorf("status after the first ctrl+c: %q", m.status)
+	}
+	drainRun(t, m)
+	if label, _ := m.pill(); label != "ABORTED" || m.quitting {
+		t.Errorf("pill %q, quitting %v after the first ctrl+c", label, m.quitting)
+	}
+	if !strings.Contains(m.status, string(contract.EndAborted)) || !strings.HasSuffix(m.status, quitHint) {
+		t.Errorf("status after the run ended: %q", m.status)
+	}
+
+	// The window passes: the hint goes, and the next ctrl+c only arms again.
+	m.Update(quitDisarmMsg{gen: m.quitArm})
+	if m.quitArm != 0 || strings.Contains(m.status, quitHint) || !strings.Contains(m.status, string(contract.EndAborted)) {
+		t.Errorf("after the window: armed %d, status %q", m.quitArm, m.status)
+	}
+	m.Update(ctrlC)
+	stale := m.quitArm - 1
+	m.Update(quitDisarmMsg{gen: stale}) // a late disarm of an older press does not end this one
+	if m.quitting || m.quitArm == 0 || m.status != quitHint {
+		t.Errorf("ctrl+c after the window: quitting %v, armed %d, status %q", m.quitting, m.quitArm, m.status)
+	}
+	if _, cmd := m.Update(ctrlC); cmd == nil || !m.quitting {
+		t.Error("the second ctrl+c did not quit")
 	}
 }
 

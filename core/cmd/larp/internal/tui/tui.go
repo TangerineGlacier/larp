@@ -6,6 +6,8 @@ package tui
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"image/color"
 	"os"
@@ -14,7 +16,6 @@ import (
 
 	"charm.land/bubbles/v2/spinner"
 	"charm.land/bubbles/v2/textarea"
-	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/atotto/clipboard"
@@ -22,6 +23,7 @@ import (
 	"github.com/TangerineGlacier/larp/core/agent"
 	"github.com/TangerineGlacier/larp/core/app"
 	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/subagent"
 	"github.com/TangerineGlacier/larp/core/teabridge"
 )
 
@@ -67,14 +69,17 @@ type tuiModel struct {
 	env   contract.ExecEnv
 	done  chan struct{} // closed when the program ends
 
+	warnings *Warnings // the engine's warnings, for the status bar (TUI-007); nil in tests
+
 	// approver sends the permission layer's questions to the program; each session's agent gets it.
 	approver contract.Approver
 	// dialogs are the approval questions waiting for an answer; the first one is shown.
-	dialogs  []*approvalDialog
-	picker   *picker   // the model or provider picker, if open
-	keyEntry *keyEntry // the API key prompt, if open
+	dialogs      []*approvalDialog
+	picker       *picker       // the model or provider picker, if open
+	keyEntry     *keyEntry     // the API key prompt, if open
+	providerForm *providerForm // /providers' set-up form, if open (TUI-033)
 
-	view   viewport.Model
+	view   scroller
 	editor *editor
 	spin   spinner.Model
 
@@ -83,21 +88,73 @@ type tuiModel struct {
 	usage              contract.Usage        // the session's usage so far
 	ctxUsage           contract.ContextUsage // the context the next request would carry
 
-	blocks      []*block // the transcript, re-rendered for each width (transcript.go)
-	codeBlocks  []codeBlock
-	copyFn      func(string) error
-	stream      strings.Builder
-	activeTools map[string]*block // a running tool call's progress line
-	pendingMsgs []string
-	md          *markdownRenderer
-	last        lastKind
+	blocks       []*block // the transcript, re-rendered for each width (transcript.go)
+	codeBlocks   []codeBlock
+	copyFn       func(string) error
+	stream       strings.Builder
+	think        thinking                     // the streaming message's reasoning (TUI-018)
+	streamOut    streamRender                 // the streaming text's last rendering (TUI-015)
+	streamTick   bool                         // a tick is on its way to render the streaming text again
+	resizeGen    int                          // the latest resize of a long session, waiting to settle
+	activeTools  map[string]*block            // a running tool call's progress line
+	toolArgs     map[string]json.RawMessage   // a running tool call's arguments (a new file's diff)
+	toolOut      map[string]*strings.Builder  // a running tool call's latest output (TUI-019)
+	children     map[string][]subagent.Status // a running subagent call's children (TUI-023)
+	viewing      *viewer                      // a read-only transcript shown instead (/children, /jobs)
+	confirm      *confirm                     // a yes/no question in place of the editor
+	settings     *settingsView                // /settings, when open (TUI-021)
+	hideThinking bool                         // settings: tui.showThinking off
+	expandOutput bool                         // settings: tui.expandOutput on
+	pendingMsgs  []string
+	md           *markdownRenderer
+	last         lastKind
+	chatted      bool // something was said in this session: the start screen gives way
 
-	width    int
-	height   int
-	status   string
-	state    tuiState
-	running  bool
-	quitting bool
+	width         int
+	height        int
+	status        string
+	state         tuiState
+	running       bool
+	quitting      bool
+	pickSession   bool      // open the /resume list at start (Options.PickSession)
+	bash          *userBash // a running "!" command (TUI-028)
+	lastEvent     time.Time // when the agent's last event arrived, to see a model gone quiet
+	stalled       bool      // the status says the model has gone quiet
+	skipNoted     bool      // this session has shown that automatic compaction found nothing to do
+	manualCompact bool      // a /compact is under way: its result goes in the transcript (TUI-029)
+	compactNoted  bool      // the engine explained the /compact's outcome (skipped, failed)
+	compactFrom   int       // the context's tokens when the compaction under way started
+	quitArm       int       // a ctrl+c's generation until quitWindow passes; 0 when none is pending
+	quitGen       int       // the last generation given, so a late disarm does not end a newer press
+}
+
+// quitWindow is how long after a ctrl+c another one quits.
+const quitWindow = 2 * time.Second
+
+// quitHint is the status a first ctrl+c leaves.
+const quitHint = "press ctrl+c again to quit"
+
+// quitDisarmMsg ends the quitWindow of the ctrl+c with generation gen.
+type quitDisarmMsg struct{ gen int }
+
+// interrupt handles ctrl+c: the first one stops the run, if one is going, and arms a second;
+// a second within quitWindow quits.
+func (m *tuiModel) interrupt() tea.Cmd {
+	if m.quitArm != 0 {
+		return m.quit()
+	}
+	m.quitGen++
+	m.quitArm = m.quitGen
+	switch {
+	case m.running && m.agent.Abort():
+		m.status = "aborting... " + quitHint
+	case m.stopUserBash():
+		m.status = "stopping the command... " + quitHint
+	default:
+		m.status = quitHint
+	}
+	gen := m.quitGen
+	return tea.Tick(quitWindow, func(time.Time) tea.Msg { return quitDisarmMsg{gen: gen} })
 }
 
 func newTUIModel(ctx context.Context, rt *app.Runtime, initial []string) *tuiModel {
@@ -113,6 +170,9 @@ func newTUIModel(ctx context.Context, rt *app.Runtime, initial []string) *tuiMod
 		editor:      newEditor(),
 		spin:        spinner.New(spinner.WithSpinner(spinner.MiniDot), spinner.WithStyle(lipgloss.NewStyle().Foreground(colTool))),
 		activeTools: make(map[string]*block),
+		toolArgs:    make(map[string]json.RawMessage),
+		toolOut:     make(map[string]*strings.Builder),
+		children:    make(map[string][]subagent.Status),
 		copyFn:      clipboard.WriteAll,
 		md:          newMarkdownRenderer(76),
 		pendingMsgs: append([]string(nil), initial...),
@@ -120,6 +180,7 @@ func newTUIModel(ctx context.Context, rt *app.Runtime, initial []string) *tuiMod
 		height:      24,
 		status:      "ready",
 	}
+	m.useDisplaySettings()
 	m.seedHistory(a.Messages())
 	if n := rt.Notice(); n != "" {
 		m.appendInfo(n)
@@ -141,9 +202,22 @@ func (m *tuiModel) refreshStats() {
 	m.ctxUsage = m.agent.ContextUsage()
 }
 
-// Run runs the TUI on rt until the person quits. initial messages are sent in turn, as if typed.
-func Run(ctx context.Context, rt *app.Runtime, initial []string) error {
-	m := newTUIModel(ctx, rt, initial)
+// Options says how Run starts.
+type Options struct {
+	// Initial messages are sent in turn, as if typed.
+	Initial []string
+	// Warnings, if not nil, carries the engine's warnings to the status bar.
+	Warnings *Warnings
+	// PickSession opens the list of the directory's sessions to resume, as /resume does
+	// (larp --resume without a session ID).
+	PickSession bool
+}
+
+// Run runs the TUI on rt until the person quits.
+func Run(ctx context.Context, rt *app.Runtime, opts Options) error {
+	m := newTUIModel(ctx, rt, opts.Initial)
+	m.warnings = opts.Warnings
+	m.pickSession = opts.PickSession
 	defer m.close()
 	p := tea.NewProgram(m)
 	// The agent was built before the program existed: questions from the permission layer and the
@@ -157,6 +231,10 @@ func Run(ctx context.Context, rt *app.Runtime, initial []string) error {
 
 // close stops the event subscription. It may be called more than once.
 func (m *tuiModel) close() {
+	if b := m.bash; b != nil { // a "!" command must not outlive the program
+		b.cancel()
+		<-b.done
+	}
 	m.sub.Close()
 	select {
 	case <-m.done:
@@ -177,29 +255,64 @@ func (m *tuiModel) quit() tea.Cmd {
 	return tea.Quit
 }
 
+// seedHistory renders a session's messages as the live run rendered them (TUI-020): the same
+// labels, reasoning, replies, call lines and results, each result under its call. Durations are
+// the recorded ones; a call that never got a result says so.
 func (m *tuiModel) seedHistory(msgs contract.Messages) {
+	args := map[string]json.RawMessage{} // tool call ID → arguments, for a new file's diff
+	slots := map[string]*block{}         // tool call ID → the line its result goes in
 	for _, msg := range msgs {
 		switch msg := msg.(type) {
 		case *contract.UserMessage:
-			if text := msg.Content.Text(); text != "" {
-				m.appendUser(text)
+			text, n := msg.Content.Text(), imageCount(msg.Content)
+			if text != "" || n > 0 {
+				m.appendUser(text, n)
+			}
+			if text != "" && m.viewing == nil {
 				m.editor.remember(text)
 			}
 		case *contract.AssistantMessage:
+			m.appendReasoning(msg.Content, 0)
 			if text := msg.Content.Text(); text != "" {
 				m.appendAssistantMarkdown(text)
 			}
+			for _, b := range msg.Content {
+				tc, ok := b.(*contract.ToolCallBlock)
+				if !ok {
+					continue
+				}
+				args[tc.ID] = tc.Args
+				m.startAssistantBlock()
+				name, a := tc.Name, tc.Args
+				m.add(kindPlain, func(w int) string { return renderToolStart(name, a, w) })
+				slots[tc.ID] = m.add(kindPlain, renderNoResult)
+			}
+		case *contract.BashExecutionMessage:
+			m.appendUserBash(msg)
 		case *contract.ToolResultMessage:
 			m.startAssistantBlock()
-			isErr, summary := msg.IsError, msg.ToolName+": "+firstLine(msg.Content.Text())
-			m.add(kindPlain, func(w int) string { return renderToolEnd(isErr, summary, 0, w) })
+			r := contract.ToolResult{Content: msg.Content, Details: msg.Details, IsError: msg.IsError}
+			m.addToolResult(newToolResult(msg.ToolName, args[msg.ToolCallID], r, msg.DurationMs), slots[msg.ToolCallID])
+			delete(slots, msg.ToolCallID)
 		}
 	}
 }
 
+// renderNoResult is the result line of a call that was never answered (the run was aborted).
+func renderNoResult(width int) string {
+	return tuiFaintStyle.Render("  ⎿ ") + tuiStatusStyle.Render(truncate("no result (the run stopped first)", width-6))
+}
+
 // Init implements tea.Model: it starts the event wait and sends the first message.
 func (m *tuiModel) Init() tea.Cmd {
-	cmds := []tea.Cmd{m.next(), textarea.Blink}
+	cmds := []tea.Cmd{m.next(), textarea.Blink, m.waitWarnings()}
+	if _, forced := forcedTheme(); !forced {
+		cmds = append(cmds, tea.RequestBackgroundColor) // dark or light palette (TUI-016)
+	}
+	if m.pickSession {
+		m.pickSession = false
+		m.openSessionPicker(true)
+	}
 	if len(m.pendingMsgs) > 0 {
 		msg := m.pendingMsgs[0]
 		m.pendingMsgs = m.pendingMsgs[1:]
@@ -219,7 +332,60 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.editor.setWidth(msg.Width)
 		m.picker.setWidth(msg.Width)
 		m.keyEntry.setWidth(msg.Width)
+		if m.providerForm != nil {
+			m.providerForm.input.SetWidth(max(msg.Width-8, 10))
+		}
+		if len(m.blocks) > resizeDebounceBlocks {
+			// A long session re-renders once the window stops changing; meanwhile the visible
+			// lines are clipped to the new width (TUI-015).
+			m.resizeGen++
+			gen := m.resizeGen
+			return m, tea.Tick(resizeSettle, func(time.Time) tea.Msg { return resizedMsg(gen) })
+		}
 		m.refresh() // every block re-renders for the new width
+		return m, nil
+
+	case resizedMsg:
+		if int(msg) == m.resizeGen {
+			m.refresh()
+		}
+		return m, nil
+
+	case streamTickMsg:
+		m.streamTick = false
+		m.refresh()
+		return m, m.streamTickCmd()
+
+	case tea.BackgroundColorMsg:
+		m.applyBackground(msg.IsDark())
+		return m, nil
+
+	case warningsMsg:
+		m.showWarnings(msg)
+		return m, m.waitWarnings()
+
+	case userBashOutputMsg:
+		return m, m.userBashOutput(msg)
+
+	case userBashDoneMsg:
+		m.userBashDone(msg)
+		return m, nil
+
+	case providerModelsMsg:
+		m.providerModels(msg)
+		return m, nil
+
+	case externalEditorDoneMsg:
+		m.externalEditorDone(msg)
+		m.layout()
+		return m, nil
+
+	case exportCopiedMsg:
+		if msg.err != nil {
+			m.status = fmt.Sprintf("copied the conversation via terminal (system clipboard: %v)", msg.err)
+		} else {
+			m.status = fmt.Sprintf("copied the conversation as Markdown (%d lines)", msg.lines)
+		}
 		return m, nil
 
 	case clipboardCopiedMsg:
@@ -242,6 +408,17 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.dropApproval(msg.ToolCallID, why)
 		return m, nil
 
+	case imagePastedMsg:
+		switch {
+		case msg.att != nil:
+			m.addAttachment(msg.att)
+		case errors.Is(msg.err, errNoClipboardImage):
+			m.status = "nothing to paste: the clipboard holds no image"
+		case msg.err != nil:
+			m.status = "image: " + msg.err.Error()
+		}
+		return m, nil
+
 	case subMsg:
 		if msg.gen != m.gen {
 			return m, nil // from the subscription of a session switched away from
@@ -250,9 +427,14 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case teabridge.EventMsg:
 		wasRunning := m.running
+		m.lastEvent = time.Now()
+		if m.stalled {
+			m.stalled = false
+			m.status = "the model is responding again"
+		}
 		m.apply(msg.Event)
 		m.refresh()
-		cmds := []tea.Cmd{m.next()}
+		cmds := []tea.Cmd{m.next(), m.streamTickCmd()}
 		if !wasRunning && m.running {
 			cmds = append(cmds, m.spin.Tick)
 		}
@@ -281,26 +463,47 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil // clicks and motion: nothing to do
 
 	case spinner.TickMsg:
-		if !m.running {
+		if !m.running && m.bash == nil {
 			return m, nil
 		}
+		m.checkStall()
 		var cmd tea.Cmd
 		m.spin, cmd = m.spin.Update(msg)
 		return m, cmd
 
+	case quitDisarmMsg:
+		if msg.gen == m.quitArm {
+			m.quitArm = 0
+			m.status = strings.TrimSuffix(strings.TrimSuffix(m.status, quitHint), " · ")
+			m.status = strings.TrimSpace(m.status)
+		}
+		return m, nil
+
 	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+c" {
-			return m, m.quit()
+			return m, m.interrupt()
 		}
 		if len(m.dialogs) > 0 {
 			cmd, _ := m.approvalKey(msg)
 			return m, cmd
 		}
+		if m.confirm != nil {
+			return m, m.confirmKey(msg)
+		}
 		if m.keyEntry != nil {
 			return m, m.keyEntryKey(msg)
 		}
+		if m.providerForm != nil {
+			return m, m.providerFormKey(msg)
+		}
 		if m.picker != nil {
 			return m, m.pickerKey(msg)
+		}
+		if m.settings != nil {
+			return m, m.settingsKey(msg)
+		}
+		if m.viewing != nil {
+			return m, m.viewerKey(msg)
 		}
 		switch msg.String() {
 		case "shift+tab":
@@ -311,6 +514,11 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case "ctrl+y":
 			return m, m.copyCodeBlock(0)
+		case "ctrl+o":
+			m.toggleLatest()
+			return m, nil
+		case "ctrl+g":
+			return m, m.openExternalEditor()
 		case "pgup", "pgdown":
 			var cmd tea.Cmd
 			m.view, cmd = m.view.Update(msg)
@@ -322,6 +530,8 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.String() == "esc" && m.running {
 			m.agent.Abort()
 			m.status = "aborting..."
+		} else if msg.String() == "esc" {
+			m.stopUserBash()
 		}
 		return m, nil
 	case tea.PasteMsg:
@@ -334,12 +544,27 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			var cmd tea.Cmd
 			m.keyEntry.input, cmd = m.keyEntry.input.Update(msg)
 			return m, cmd
+		case m.providerForm != nil:
+			f := m.providerForm
+			if f.step != stepNeedsKey {
+				var cmd tea.Cmd
+				f.input, cmd = f.input.Update(msg)
+				return m, cmd
+			}
+			return m, nil
 		case m.picker != nil:
 			return m, m.pickerInput(msg)
+		case strings.TrimSpace(msg.Content) == "":
+			// cmd+v with an image and no text on the clipboard pastes nothing: read the image (TUI-022).
+			return m, readClipboardImage(false)
+		}
+		if paths := imagePaths(msg.Content, m.cwd()); paths != nil {
+			m.attachFiles(paths) // a dragged-in image file
+			return m, nil
 		}
 	}
 
-	// Anything else (a paste, the cursor's blink) is the editor's.
+	// Anything else (a text paste, the cursor's blink) is the editor's.
 	var cmd tea.Cmd
 	before := m.editor.value()
 	m.editor.ta, cmd = m.editor.ta.Update(msg)
@@ -351,24 +576,47 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m *tuiModel) handleSubmit() tea.Cmd {
 	text := strings.TrimSpace(m.editor.value())
-	if text == "" {
+	if text == "" && len(m.editor.images) == 0 {
 		return nil
 	}
+	if _, _, ok := parseUserBash(text); ok {
+		return m.runUserBash(text)
+	}
+	if m.bash != nil && !isCommand(text) {
+		m.fail("a shell command is still running (esc stops it)")
+		return nil
+	}
+	if text != "" && isCommand(text) {
+		m.editor.setValue("")
+		m.editor.menu = nil
+		m.editor.remember(text)
+		if !keepsScroll(text) {
+			m.view.GotoBottom() // before the command: it may scroll (/help shows its start)
+		}
+		cmd, _ := m.runCommand(text)
+		return cmd // attached images wait for the next message
+	}
+	if len(m.editor.images) > 0 {
+		if p := m.agent.Provider(); p != nil && !p.Info().SupportsImages {
+			m.status = p.Info().ID + " cannot see images: /model to switch, or backspace to drop them"
+			return nil
+		}
+	}
+	images := m.takeImages()
 	m.editor.setValue("")
 	m.editor.menu = nil
-	m.editor.remember(text)
-	m.view.GotoBottom() // whatever comes next belongs at the bottom
-	if cmd, ok := m.runCommand(text); ok {
-		return cmd
+	if text != "" {
+		m.editor.remember(text)
 	}
+	m.view.GotoBottom() // whatever comes next belongs at the bottom
 	if m.running {
-		if _, _, err := m.agent.Steer(m.ctx, contract.Blocks{&contract.TextBlock{Text: text}}); err != nil {
+		if _, _, err := m.agent.Steer(m.ctx, withImages(text, images)); err != nil {
 			m.appendError("steer error", err.Error())
 			m.refresh()
 		}
 		return nil
 	}
-	m.sendPrompt(text)
+	m.sendPrompt(text, images...)
 	if m.running {
 		return m.spin.Tick
 	}
@@ -384,7 +632,7 @@ func (m *tuiModel) queueFollowUp() tea.Cmd {
 	m.editor.setValue("")
 	m.editor.menu = nil
 	m.editor.remember(text)
-	if _, _, err := m.agent.FollowUp(m.ctx, contract.Blocks{&contract.TextBlock{Text: text}}); err != nil {
+	if _, _, err := m.agent.FollowUp(m.ctx, withImages(text, m.takeImages())); err != nil {
 		m.appendError("follow-up error", err.Error())
 		m.refresh()
 		return nil
@@ -393,17 +641,40 @@ func (m *tuiModel) queueFollowUp() tea.Cmd {
 	return nil
 }
 
-func (m *tuiModel) sendPrompt(text string) {
-	expanded, err := m.rt.Expand(m.ctx, text)
-	if err != nil {
-		m.appendError("skill error", err.Error())
-		m.refresh()
-		return
+// takeImages empties the editor's attachments, returning them.
+func (m *tuiModel) takeImages() []*attachment {
+	images := m.editor.images
+	m.editor.images = nil
+	return images
+}
+
+// withImages is a message's content: its text, then its images.
+func withImages(text string, images []*attachment) contract.Blocks {
+	var c contract.Blocks
+	if text != "" {
+		c = append(c, &contract.TextBlock{Text: text})
 	}
-	m.running = true
+	for _, a := range images {
+		c = append(c, a.block())
+	}
+	return c
+}
+
+func (m *tuiModel) sendPrompt(text string, images ...*attachment) {
+	expanded := text
+	if text != "" {
+		var err error
+		if expanded, err = m.rt.Expand(m.ctx, text); err != nil {
+			m.appendError("skill error", err.Error())
+			m.editor.images = images // keep them for another try
+			m.refresh()
+			return
+		}
+	}
+	m.running, m.lastEvent = true, time.Now()
 	m.state = stateWorking
 	m.status = "starting"
-	if _, err := m.agent.PromptText(m.ctx, expanded); err != nil {
+	if _, err := m.agent.Prompt(m.ctx, withImages(expanded, images)); err != nil {
 		m.running = false
 		m.state = stateError
 		m.status = "error"
@@ -415,7 +686,7 @@ func (m *tuiModel) sendPrompt(text string) {
 func (m *tuiModel) apply(e contract.Event) {
 	switch e := e.(type) {
 	case *contract.AgentStart:
-		m.running = true
+		m.running, m.lastEvent = true, time.Now()
 		m.state = stateWorking
 		m.status = "starting"
 	case *contract.TurnStart:
@@ -423,13 +694,16 @@ func (m *tuiModel) apply(e contract.Event) {
 		m.status = fmt.Sprintf("turn %d", e.Turn)
 	case *contract.MessageStart:
 		m.phase = ""
+		m.think.reset()
 	case *contract.QueueUpdate:
 		m.steering, m.followUp = e.Steering, e.FollowUp
 	case *contract.UsageReport:
 		m.refreshStats()
 	case *contract.ThinkingDelta:
 		m.status = "thinking"
+		m.think.add(e.Delta, time.Now())
 	case *contract.TextDelta:
+		m.think.stop(time.Now())
 		m.stream.WriteString(e.Delta)
 		m.status = "writing"
 	case *contract.ToolExecutionStart:
@@ -438,33 +712,48 @@ func (m *tuiModel) apply(e contract.Event) {
 		name, args := e.ToolName, e.Args
 		m.add(kindPlain, func(w int) string { return renderToolStart(name, args, w) })
 		m.activeTools[e.ToolCallID] = m.add(kindPlain, func(w int) string { return renderToolProgress("", w) })
+		m.toolArgs[e.ToolCallID] = args
+		m.toolOut[e.ToolCallID] = &strings.Builder{}
 	case *contract.ToolExecutionUpdate:
+		if st, ok := childStatus(e.Update); ok {
+			m.updateChild(e.ToolCallID, st)
+			break
+		}
 		if b, ok := m.activeTools[e.ToolCallID]; ok {
-			out := e.Update.Chunk
-			if out == "" {
-				out = e.Update.Message
-			}
-			if preview := lastNonEmptyLine(out); preview != "" {
+			if buf := m.toolOut[e.ToolCallID]; buf != nil && e.Update.Chunk != "" {
+				buf.WriteString(e.Update.Chunk)
+				if buf.Len() > progressKeep { // only the latest lines are shown
+					tail := buf.String()[buf.Len()-progressKeep/2:]
+					buf.Reset()
+					buf.WriteString(tail)
+				}
+				lines := lastLines(buf.String(), progressLines)
+				b.set(func(w int) string { return renderToolProgressLines(lines, w) })
+			} else if preview := lastNonEmptyLine(e.Update.Message); preview != "" {
 				b.set(func(w int) string { return renderToolProgress(preview, w) })
 			}
 		}
 	case *contract.ToolExecutionEnd:
-		isErr, summary, ms := e.Result.IsError, firstLine(e.Result.Content.Text()), e.DurationMs
-		end := func(w int) string { return renderToolEnd(isErr, summary, ms, w) }
-		if b, ok := m.activeTools[e.ToolCallID]; ok {
-			b.set(end)
-			delete(m.activeTools, e.ToolCallID)
-		} else {
-			m.add(kindPlain, end)
-		}
+		tr := newToolResult(e.ToolName, m.toolArgs[e.ToolCallID], e.Result, e.DurationMs)
+		delete(m.toolArgs, e.ToolCallID)
+		delete(m.toolOut, e.ToolCallID)
+		delete(m.children, e.ToolCallID)
+		m.addToolResult(tr, m.activeTools[e.ToolCallID])
+		delete(m.activeTools, e.ToolCallID)
 	case *contract.MessageEnd:
 		switch msg := e.Message.(type) {
 		case *contract.UserMessage:
-			m.appendUser(msg.Content.Text())
+			m.appendUser(msg.Content.Text(), imageCount(msg.Content))
 		case *contract.AssistantMessage:
 			m.stream.Reset()
+			m.think.stop(time.Now())
+			m.appendReasoning(msg.Content, m.think.took())
+			m.think.reset()
 			if text := msg.Content.Text(); text != "" {
 				m.appendAssistantMarkdown(text)
+			}
+			if label, why := replyNotice(msg); why != "" {
+				m.appendError(label, why)
 			}
 		}
 	case *contract.DecisionMade:
@@ -476,6 +765,7 @@ func (m *tuiModel) apply(e contract.Event) {
 		m.status = fmt.Sprintf("retry %d in %.1fs: %s", e.Attempt, float64(e.DelayMs)/1000, firstLine(e.Error.Message))
 	case *contract.CompactionStart:
 		m.phase = "COMPACT"
+		m.compactFrom = e.TokensBefore
 		m.status = fmt.Sprintf("compacting (%s, %s tokens)", e.Reason, shortTokens(int64(e.TokensBefore)))
 	case *contract.CompactionEnd:
 		m.phase = ""
@@ -484,13 +774,45 @@ func (m *tuiModel) apply(e contract.Event) {
 		} else {
 			m.status = "compacted to " + shortTokens(int64(e.TokensAfter)) + " tokens"
 		}
+		if m.manualCompact {
+			switch {
+			case e.Aborted:
+				m.appendInfo("Compaction aborted: the context is as it was.")
+			case m.compactNoted: // the engine said why already
+			case e.TokensAfter >= m.compactFrom:
+				m.appendInfo(fmt.Sprintf("Nothing to compact yet: the context (%s tokens) is all recent.", shortTokens(int64(m.compactFrom))))
+			default:
+				m.appendInfo(fmt.Sprintf("Compacted the context: %s → %s tokens. The transcript above stays on screen.",
+					shortTokens(int64(m.compactFrom)), shortTokens(int64(e.TokensAfter))))
+			}
+		}
 	case *contract.ErrorEvent:
-		m.appendError("error", e.Message)
+		switch {
+		case m.manualCompact && e.Code == "compaction_skipped":
+			m.appendInfo(e.Message) // the answer to /compact, not a failure
+			m.compactNoted = true
+		case m.manualCompact && strings.HasPrefix(e.Code, "compaction_"):
+			m.appendError("compact", e.Message)
+			m.compactNoted = true
+		case e.Code == "compaction_skipped": // automatic: nothing lost, so a note, once a session
+			if !m.skipNoted {
+				m.skipNoted = true
+				m.appendInfo(compactionSkippedNote(e.Message, m.agent.ContextUsage().ContextWindow))
+			}
+		case e.Source == contract.SourceProvider && e.Fatal:
+			m.appendError(providerErrorText(e.Code, e.Message))
+		default:
+			m.appendError("error", e.Message)
+		}
 	case *contract.AgentEnd:
 		m.running = false
+		m.manualCompact, m.compactNoted = false, false
 		m.phase = ""
 		m.steering, m.followUp = 0, 0
 		clear(m.activeTools)
+		clear(m.toolArgs)
+		clear(m.toolOut)
+		clear(m.children)
 		switch e.Reason {
 		case contract.EndAborted:
 			m.state = stateAborted
@@ -499,7 +821,17 @@ func (m *tuiModel) apply(e contract.Event) {
 		default:
 			m.state = stateReady
 		}
-		m.status = fmt.Sprintf("%s · %d turns · %s in / %s out", e.Reason, e.Turns, shortTokens(e.Usage.InputTokens), shortTokens(e.Usage.OutputTokens))
+		if e.Turns > 0 || !strings.HasPrefix(m.status, "compacted to ") {
+			// A compaction-only run (/compact) keeps its "compacted to" status.
+			m.status = fmt.Sprintf("%s · %d turns · %s in / %s out", e.Reason, e.Turns, shortTokens(e.Usage.InputTokens), shortTokens(e.Usage.OutputTokens))
+		}
+		if m.quitArm != 0 {
+			m.status += " · " + quitHint // the run a ctrl+c stopped ended; a second one still quits
+		}
+		if e.Reason == contract.EndMaxTurns {
+			m.appendError("turn limit", fmt.Sprintf("Stopped after %s, the most one message may take. Say \"continue\" to go on, "+
+				"or raise Max turns in /settings (maxTurns).", plural(e.Turns, "turn")))
+		}
 		m.refreshStats()
 		if len(m.pendingMsgs) > 0 && e.Reason == contract.EndCompleted {
 			next := m.pendingMsgs[0]
@@ -516,14 +848,16 @@ func (m *tuiModel) gap() {
 	}
 }
 
-func (m *tuiModel) appendUser(text string) {
+func (m *tuiModel) appendUser(text string, images int) {
+	m.chatted = true
 	m.gap()
-	m.add(kindPlain, func(w int) string { return renderUser(text, w) })
+	m.add(kindPlain, func(w int) string { return renderUser(text, images, w) })
 	m.last = blockUser
 }
 
 // startAssistantBlock labels the reply the first time something of it (text or a tool call) appears.
 func (m *tuiModel) startAssistantBlock() {
+	m.chatted = true
 	if m.last == blockAssistant {
 		return
 	}
@@ -535,6 +869,13 @@ func (m *tuiModel) startAssistantBlock() {
 func (m *tuiModel) appendError(label, msg string) {
 	m.gap()
 	m.add(kindPlain, func(w int) string { return renderError(label, msg, w) })
+	m.last = blockOther
+}
+
+// appendNote adds a line saying why a command did not run (TUI-024).
+func (m *tuiModel) appendNote(text string) {
+	m.gap()
+	m.add(kindPlain, func(w int) string { return renderNote(text, w) })
 	m.last = blockOther
 }
 
@@ -570,14 +911,14 @@ func (m *tuiModel) copyCodeBlock(index int) tea.Cmd {
 		}
 	}
 	if len(all) == 0 {
-		m.status = "no code blocks to copy"
+		m.fail("no code blocks to copy")
 		return nil
 	}
 	if index == 0 {
 		index = len(all)
 	}
 	if index < 1 || index > len(all) {
-		m.status = fmt.Sprintf("code block #%d not found (1..%d)", index, len(all))
+		m.fail(fmt.Sprintf("code block #%d not found (1..%d)", index, len(all)))
 		return nil
 	}
 	code := all[index-1].code
@@ -594,32 +935,48 @@ func (m *tuiModel) copyCodeBlock(index int) tea.Cmd {
 }
 
 func (m *tuiModel) refresh() {
-	content := m.transcript(m.width)
-	if m.stream.Len() > 0 {
-		// Laid out as appendAssistantMarkdown will lay out the finished message.
-		var head []string
-		switch {
-		case m.last != blockAssistant:
-			if content != "" {
-				head = append(head, "")
+	lines := m.transcriptLines(m.width)
+	if live := m.liveTail(); len(live) > 0 {
+		// Laid out as the finished message will be.
+		if m.last != blockAssistant {
+			if len(lines) > 0 {
+				lines = append(lines, "")
 			}
-			head = append(head, assistantLabel())
-		case !m.afterLabel():
-			head = append(head, "")
+			lines = append(lines, assistantLabel())
+		} else if !m.afterLabel() && m.stream.Len() > 0 && m.think.text.Len() == 0 {
+			lines = append(lines, "")
 		}
-		rendered := m.markdown(m.stream.String(), len(m.codeBlocks)+1)(m.width)
-		if content != "" {
-			content += "\n"
+		for _, l := range live {
+			lines = append(lines, fitLines(strings.Split(l, "\n"), m.width)...)
 		}
-		content += strings.Join(append(head, rendered), "\n")
 	}
 	// Follow new output only when the transcript is already at the bottom: someone who scrolled up
 	// to read keeps their place until they scroll back down or send something.
 	follow := m.view.AtBottom()
-	m.view.SetContent(content)
+	m.view.SetContentLines(lines)
 	if follow {
 		m.view.GotoBottom()
 	}
+}
+
+// liveTail is the message being streamed: its reasoning (streaming, or collapsed once text
+// follows), then its text.
+func (m *tuiModel) liveTail() []string {
+	var out []string
+	if t := m.think.text.String(); t != "" && !m.hideThinking {
+		if m.stream.Len() == 0 {
+			out = append(out, renderThinkingLive(t, m.width))
+		} else {
+			out = append(out, renderThinkingCollapsed(&contract.ThinkingBlock{Thinking: t}, m.think.took(), m.width))
+		}
+	}
+	if m.stream.Len() > 0 {
+		if len(out) > 0 {
+			out = append(out, "")
+		}
+		out = append(out, m.streamRendered())
+	}
+	return out
 }
 
 // bottom renders what sits between the transcript and the status bar: the approval question, the
@@ -630,6 +987,14 @@ func (m *tuiModel) bottom() string {
 		return m.approvalView()
 	case m.keyEntry != nil:
 		return m.keyEntry.view(m.width)
+	case m.providerForm != nil:
+		return m.providerForm.view(m.width)
+	case m.confirm != nil:
+		return m.confirmBar()
+	case m.viewing != nil:
+		return m.viewerBar()
+	case m.picker != nil || m.settings != nil:
+		return "" // the picker has its own filter; an idle input under it only confuses
 	}
 	frame := tuiInputFrame.Width(max(m.width, 12))
 	if m.running {
@@ -638,6 +1003,9 @@ func (m *tuiModel) bottom() string {
 	var parts []string
 	if menu := m.editor.menuView(m.width); menu != "" {
 		parts = append(parts, menu)
+	}
+	if line := m.imagesLine(); line != "" {
+		parts = append(parts, line)
 	}
 	if m.steering+m.followUp > 0 {
 		var q []string
@@ -678,12 +1046,36 @@ func (m *tuiModel) View() tea.View {
 		hints = m.approvalHints()
 	case m.keyEntry != nil:
 		hints = keyHints("enter", "save", "esc", "cancel")
+	case m.providerForm != nil && m.providerForm.step == stepModel:
+		hints = keyHints("enter", "next (empty: every model listed)", "esc", "cancel")
+	case m.providerForm != nil && m.providerForm.step == stepOption:
+		hints = keyHints("enter", "next (empty: the default)", "esc", "cancel")
+	case m.providerForm != nil && m.providerForm.step == stepNeedsKey:
+		hints = keyHints("y", "it needs a key", "n", "it takes none", "esc", "cancel")
+	case m.providerForm != nil:
+		hints = keyHints("enter", "next", "esc", "cancel")
+	case m.confirm != nil:
+		hints = keyHints("y", "yes", "any key", "no")
+	case m.settings != nil && m.picker == nil:
+		hints = keyHints("esc", "close")
+	case m.viewing != nil && m.picker == nil:
+		hints = keyHints("esc", "return", "↑↓", "scroll", "^o", "expand")
+	case m.picker != nil && m.picker.kind == pickModel:
+		hints = keyHints("↑↓", "move", "←→", "thinking", "tab", "all models", "enter", "switch", "esc", "close")
 	case m.picker != nil:
 		hints = keyHints("↑↓", "move", "enter", "select", "esc", "close")
 	case len(m.editor.menu) > 0:
 		hints = keyHints("tab", "complete", "↑↓", "choose", "esc", "close")
 	case m.running:
 		hints = keyHints("enter", "steer", "⌥enter", "follow-up", "esc", "abort", "⇧tab", "permissions")
+	case m.bash != nil:
+		hints = keyHints("esc", "stop the command", "^c", "stop")
+	case strings.HasPrefix(m.editor.value(), "!!"):
+		hints = keyHints("enter", "run in the shell", "", "the model will not see it")
+	case strings.HasPrefix(m.editor.value(), "!"):
+		hints = keyHints("enter", "run in the shell", "", "the model sees it next turn", "!!", "keep it from the model")
+	case m.hasCollapsible():
+		hints = keyHints("enter", "send", "^o", "expand", "/help", "commands", "⇧tab", "permissions")
 	default:
 		hints = keyHints("enter", "send", "⇧enter", "newline", "/help", "commands", "⇧tab", "permissions")
 	}
@@ -696,8 +1088,14 @@ func (m *tuiModel) View() tea.View {
 	}
 	label, color := m.pill()
 	body := m.view.View()
-	if m.picker != nil {
+	switch {
+	case m.picker != nil:
 		body = m.picker.view()
+	case m.settings != nil:
+		m.settings.height = m.view.Height()
+		body = m.settingsBody()
+	case m.showSplash():
+		body = m.splash(m.width, m.view.Height())
 	}
 	// One-line parts are clipped to the width: a line the terminal wraps would push the frame out
 	// of the window.
@@ -733,6 +1131,14 @@ func (m *tuiModel) pill() (string, color.Color) {
 	return "READY", colOK
 }
 
+// cwd is the working directory, for relative paths in a paste.
+func (m *tuiModel) cwd() string {
+	if m.env != nil {
+		return m.env.CWD()
+	}
+	return "."
+}
+
 // header shows the brand, the session name, the model, the permission mode and the working
 // directory. The directory comes last and loses its start first, so the rest stays readable in a
 // narrow window or a deep directory.
@@ -743,7 +1149,11 @@ func (m *tuiModel) header() string {
 	}
 	if p := m.agent.Provider(); p != nil {
 		info := p.Info()
-		parts = append(parts, info.Provider+"/"+info.ID)
+		if m.rt.HasModel() {
+			parts = append(parts, info.Provider+"/"+info.ID)
+		} else {
+			parts = append(parts, "no model · /model to pick one")
+		}
 	}
 	parts = append(parts, "permissions: "+string(m.rt.PermissionMode()))
 	brand := " " + tuiBrandStyle.Render("◆ larp")

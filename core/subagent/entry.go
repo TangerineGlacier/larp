@@ -27,6 +27,27 @@ type Child struct {
 	Error      string         `json:"error,omitempty"`
 }
 
+// Status is a running child's state, sent as an UpdateDetails tool update ({"child": Status})
+// whenever it changes, so a front end can show each child live (TUI-023).
+type Status struct {
+	// Index counts children from 0 within the call; Tag names it ("scout", or "scout #2" when the
+	// call runs several).
+	Index int    `json:"index"`
+	Tag   string `json:"tag"`
+	Task  string `json:"task"`
+	// State is "running", "done" or "failed".
+	State  string `json:"state"`
+	Turns  int    `json:"turns"`
+	Tokens int64  `json:"tokens"`
+	// LastTool is the tool the child called last.
+	LastTool string `json:"lastTool,omitempty"`
+}
+
+// StatusUpdate is the details payload of a child's status update.
+type StatusUpdate struct {
+	Child Status `json:"child"`
+}
+
 // Details is the structured data attached to a subagent tool result.
 type Details struct {
 	Mode     string  `json:"mode"`

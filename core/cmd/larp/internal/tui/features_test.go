@@ -223,7 +223,8 @@ func TestTUIAllowAlways(t *testing.T) {
 		_ = json.Unmarshal(m.dialogs[0].req.Args, &cmd)
 		asked = append(asked, cmd.Command)
 		if cmd.Command == "touch one.txt" {
-			m.Update(press("a")) // always allow this command
+			m.Update(press("a"))     // always allow…
+			m.Update(press("enter")) // …this command exactly (the first scope)
 			return
 		}
 		m.Update(press("y"))
@@ -412,7 +413,7 @@ func TestTUICommands(t *testing.T) {
 	rt := newRuntime(t, p, "")
 	m := newTUIModel(context.Background(), rt, nil)
 	defer m.close()
-	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 60}) // all of /help on screen
 
 	submit(m, "/help")
 	view := plain(m.View().Content)

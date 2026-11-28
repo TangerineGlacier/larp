@@ -27,6 +27,8 @@ type editor struct {
 
 	menu    []completion // completions for what is typed, if any
 	menuSel int
+
+	images []*attachment // pasted images, sent with the next message
 }
 
 // completion is one entry of the completion menu.
@@ -34,12 +36,14 @@ type completion struct {
 	text   string // what is inserted, without the leading "/"
 	args   string // the command's arguments, for the menu
 	help   string
-	direct bool // runs as soon as it is chosen (it takes no arguments)
+	direct bool   // runs as soon as it is chosen (it takes no arguments)
+	arg    bool   // a command's argument ("model anthropic/…"), matched anywhere in the argument
+	group  string // the command's section, shown in the menu
 }
 
 func newEditor() *editor {
 	ta := textarea.New()
-	ta.Placeholder = "Ask anything · / for commands · shift+enter for a new line"
+	ta.Placeholder = "Ask anything · / for commands · shift+enter for a new line · ctrl+v pastes an image"
 	ta.ShowLineNumbers = false
 	ta.CharLimit = 0
 	ta.DynamicHeight = true
@@ -54,16 +58,22 @@ func newEditor() *editor {
 	// enter sends, so a new line is shift+enter, or ctrl+j where the terminal cannot tell
 	// shift+enter apart; alt+enter queues a follow-up while the agent works (see Update).
 	ta.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("shift+enter", "ctrl+j"))
-	st := ta.Styles()
+	e := &editor{ta: ta}
+	e.restyle()
+	e.ta.Focus()
+	return e
+}
+
+// restyle applies the current theme (TUI-016).
+func (e *editor) restyle() {
+	st := e.ta.Styles()
 	st.Focused.Prompt = tuiBrandStyle
 	st.Focused.Placeholder = tuiFaintStyle
 	st.Focused.CursorLine = lipgloss.NewStyle()
 	st.Blurred.Prompt = tuiFaintStyle
 	st.Blurred.CursorLine = lipgloss.NewStyle()
 	st.Cursor.Color = colAccent
-	ta.SetStyles(st)
-	ta.Focus()
-	return &editor{ta: ta}
+	e.ta.SetStyles(st)
 }
 
 func (e *editor) value() string { return e.ta.Value() }
@@ -115,15 +125,35 @@ func (e *editor) onLastLine() bool {
 func (e *editor) complete(cands []completion) {
 	v := e.value()
 	e.menu = nil
-	if !strings.HasPrefix(v, "/") || strings.ContainsAny(v, " \n") {
+	if !strings.HasPrefix(v, "/") || strings.Contains(v, "\n") {
 		return
 	}
 	typed := strings.ToLower(v[1:])
+	name, partial, hasArg := strings.Cut(typed, " ")
+	if hasArg && strings.Contains(partial, " ") {
+		return // past the first argument
+	}
+	var starts, contains []completion
 	for _, c := range cands {
-		if strings.HasPrefix(c.text, typed) && c.text != typed {
-			e.menu = append(e.menu, c)
+		switch {
+		case !hasArg && !c.arg:
+			if strings.HasPrefix(c.text, typed) && c.text != typed {
+				starts = append(starts, c)
+			}
+		case hasArg && c.arg:
+			cname, value, _ := strings.Cut(c.text, " ")
+			lv := strings.ToLower(value)
+			switch {
+			case cname != name || lv == partial:
+			case strings.HasPrefix(lv, partial):
+				starts = append(starts, c)
+			case strings.Contains(lv, partial):
+				contains = append(contains, c)
+			}
 		}
 	}
+	starts = append(starts, contains...) // what begins with the typed text first
+	e.menu = starts
 	e.menuSel = min(e.menuSel, max(len(e.menu)-1, 0))
 }
 
@@ -170,8 +200,12 @@ func (e *editor) menuView(width int) string {
 			cursor, style = tuiBrandStyle.Render("❯ "), lipgloss.NewStyle().Bold(true)
 		}
 		line := " " + cursor + style.Render(name)
-		if room := width - lipgloss.Width(line) - 3; c.help != "" && room > 8 {
-			line += "  " + tuiFaintStyle.Render(truncate(c.help, room))
+		help := c.help
+		if c.group != "" {
+			help = c.group + " · " + help
+		}
+		if room := width - lipgloss.Width(line) - 3; help != "" && room > 8 {
+			line += "  " + tuiFaintStyle.Render(truncate(help, room))
 		}
 		rows = append(rows, line)
 	}
@@ -183,12 +217,15 @@ func (e *editor) menuView(width int) string {
 
 // completions are the slash commands and skills the menu offers.
 func (m *tuiModel) completions() []completion {
+	if name, _, ok := strings.Cut(strings.TrimPrefix(m.editor.value(), "/"), " "); ok && strings.HasPrefix(m.editor.value(), "/") {
+		return m.argCompletions(name) // after "/name ": its arguments
+	}
 	var out []completion
 	for _, c := range commands {
-		if c.help == "" {
+		if c.group == "" {
 			continue // aliases such as /exit
 		}
-		out = append(out, completion{text: c.name, args: c.args, help: c.help, direct: c.args == "" || strings.HasPrefix(c.args, "[")})
+		out = append(out, completion{text: c.name, args: c.args, help: c.help, group: c.group, direct: c.args == "" || strings.HasPrefix(c.args, "[")})
 	}
 	for _, s := range m.rt.Skills() {
 		out = append(out, completion{text: "skill:" + s.Name, args: "[args]", help: s.Description})
@@ -220,6 +257,14 @@ func (m *tuiModel) editorKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		}
 		e.ta.InsertString("\n")
 		return nil, true
+	case "ctrl+v", "super+v":
+		return readClipboardImage(true), true
+	case "backspace":
+		if e.value() == "" && len(e.images) > 0 {
+			e.images = e.images[:len(e.images)-1]
+			m.status = fmt.Sprintf("removed an image (%d left)", len(e.images))
+			return nil, true
+		}
 	case "esc":
 		if len(e.menu) > 0 {
 			e.menu = nil

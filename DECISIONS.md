@@ -1498,3 +1498,43 @@ PLAN S1 asks for read-only children first, a session file per child linked from 
   tree, not a worktree; this answers the plan's open question for now), one approval system, and the three decision hooks
   (difficulty score, tool shortlist, "should this be delegated") not built. Still open: `larp-rpc` (TUI-012), a TUI view of
   a running child, worktrees for parallel writers (F1), Windows.
+
+### D-101 The model catalog reads models.dev at run time (CORE-129, 2026-11-25)
+The embedded pi catalog (D-066) was fixed at build time: two weeks after its export it lacked 127 models that models.dev
+listed for larp's nine providers (16 Google, 10 OpenAI, 7 Groq, 7 xAI …), and it has no release dates or deprecation
+status, so the model picker could neither order models nor hide old ones except by guessing from their IDs.
+[models.dev](https://models.dev) is the open model database OpenCode reads; it has every provider larp registers, under
+the same names.
+
+**Decision.** `core/catalog` keeps pi's catalog as its base and overlays models.dev on it; where both list a model,
+models.dev wins (pi's API name for the model is kept, since models.dev does not say which wire API a model uses; a model
+pi does not list takes its provider's most common one). Only chat models are taken: text in, text alone out, a known
+context size. Three layers, each over the one before:
+1. `modelsdev.json`, a snapshot embedded beside `models.json` (nine providers, about 280 KB), regenerated with
+   `go run ./internal/cmd/modelsdev-snapshot`; first runs and offline machines get it.
+2. `$LARP_HOME/cache/models.dev.json`, read at startup (`catalog.Use`); no network.
+3. A background refresh (`catalog.Refresh`) when that copy is stale: *amended 2026-11-25 (CORE-130)*: from an earlier
+   day or 8 hours old (it was an hour), checked at startup and every 30 minutes while the TUI stays open: `GET https://models.dev/api.json` with a
+   15 s timeout, `User-Agent: larp`, `If-None-Match` from the cached ETag; the reply (about 7 MB) is trimmed to larp's
+   providers, written atomically, and installed for the rest of the run. Startup never waits for it; `Runtime.Close`
+   stops it. A failed fetch is tried again at the next check. Any failure keeps the cached or embedded copy and is logged at debug level.
+
+Only the interactive TUI fetches (`app.Config.FetchModels`); print mode and `larp-rpc` read the cache. The request
+carries no key and nothing about the person or project. `LARP_NO_MODELS_FETCH=1` turns fetching off;
+`LARP_MODELS_URL` points at a mirror. Release dates and status are catalog extras (`catalog.MetaOf`), not contract
+fields, so `contract.ModelInfo` is unchanged.
+
+**Consequences.** The model list follows models.dev rather than the pinned pi release, so it can change between runs;
+`models.json` stays for the models only pi lists and as the base. The picker shows each provider's models newest first
+and hides the ones models.dev marks deprecated (TUI-025).
+
+### D-102 "Allow always" can be narrower, and is saved to the user's settings only (TUI-013, 2026-11-25)
+"Allow always" for the whole of `bash` or `edit` was too broad, so the TUI offers narrower rules: a command's first words
+(`bash(go test)`) and, new in the permission layer, a write or edit rule limited to a directory (`edit(/abs/dir)`, allow
+lists only, never a file that can hold credentials, and never read as a rule for the whole tool). A rule can be saved to
+`permissions.allow` in `$LARP_HOME/settings.json` and applies at once (`Layer.SetAllow`); `/approvals` lists and removes
+saved rules. TUI-013 also asked for saving rules to the project's `.larp/settings.json`. That is not done: a project file can
+only add deny rules (Sprint 16), because a repository someone else wrote must not be able to loosen what the user set, and a
+file the TUI wrote cannot be told apart from one a repository shipped. A rule saved with a project's directory in it
+(`edit(/repo/docs)`) already applies to that project alone.
+
