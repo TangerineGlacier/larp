@@ -1062,7 +1062,9 @@ In `on` the decision plan is the compaction. Raise the hook's `timeout` for slow
 ### The `subagent` tool (PLAN S1, D-100)
 
 Hands work to a **child agent** with its own context; only the final report returns. Follows pi's example subagent
-extension: tool name, arguments and agent files are pi's. On in `larp` (print mode and TUI); not yet in `larp-rpc`.
+extension: tool name, arguments and agent files are pi's. On in `larp` (print mode and TUI) and in `larp-rpc`. In the TUI,
+`/children` lists the session's subagents and opens one's transcript, and `/jobs` lists background jobs. A child runs at
+most `subagentMaxTurns` turns (default 30).
 
 | Shape | Arguments | Runs |
 |---|---|---|
@@ -1614,6 +1616,11 @@ switches.
 → {"type":"extension_ui_response","id":"ui_1","value":"Allow always"}
 ```
 
+A subagent's questions come as ordinary requests whose `title` starts with `Subagent <name>: ` (`Subagent scout #2: `
+when one call runs several). While a child runs, the parent's `tool_execution_update` events carry its progress and, as
+`kind: "details"`, its status (`{"child": {"index", "tag", "task", "state", "turns", "tokens", "lastTool"}}`). The
+conformance scenario `approval.jsonl` answers two questions over a real process boundary.
+
 `select` when "allow always" is offered, `confirm` otherwise (`confirmed: true/false`). `cancelled: true` denies. Machine
 names `allow_once`/`allow_always`/`deny` work as values. Extras: `message` (note to the model with a denial) and `rule`
 (replaces the rule). Timeouts deny (`by: "timeout"`); `abort` cancels an open question (`by: "abort"`); questions come
@@ -1894,9 +1901,14 @@ Measured 2026-10-23 on an Apple M4 (Go 1.26.0, without `-race` unless noted). "E
 | Open a ~50 MB session (20,000 entries) | < 2 s | 0.77 s | same (enforced) |
 | 10,000 events over RPC across a process | completes, in order | 0.85 s incl. build | `go test ./rpc -run TestConformanceTenThousandDeltas -v` |
 | Edit "not found" hint on 10,000 lines | interactive | 9.9 ms | `go test ./internal/textedit -bench BenchmarkHint10kLines -run '^$'` |
+| TUI: a streaming frame in a 2,000-message session (2026-11-25, Go 1.27.4) | < 25 ms | 1.2 ms (was 176 ms) | `go test ./cmd/larp/internal/tui -bench BenchmarkStreamFrame -run '^$'` (enforced via `TestLongSessionBudget`) |
+| TUI: a wheel step through the same session | < 5 ms | 0.4 ms | `-bench BenchmarkWheel` (enforced) |
+| TUI: resizing the same session | interactive while dragging | 0.1 ms per event; one full re-render (~0.8 s) after 80 ms of no resizing | `-bench BenchmarkResize` |
 
 How: `read` streams through a 64 KB buffer; `bash` keeps 256 KB whole, then a 64 KB head and rolling 64 KB tail with the
-rest in a temp file; the bus stamps once and shares the value; sessions decode in one pass. Profile with
+rest in a temp file; the bus stamps once and shares the value; sessions decode in one pass. The TUI renders finished
+blocks once per width and only slices the visible lines (`scroller.go`), renders the streaming reply as Markdown at most
+every 50 ms, and re-renders a large session after a resize only once the window settles. Profile with
 `-memprofile`/`-cpuprofile` and `go tool pprof`.
 
 ---
@@ -1979,7 +1991,7 @@ manager, HTML export, byte-for-byte parity.
 | M4 | Usable harness: print and JSON modes | Done |
 | M5 | System prompt, context files, skills, compaction | Done |
 | M6 | RPC mode | Done |
-| M7 | Interactive TUI with Charm | T1 done, T2–T3 in progress |
+| M7 | Interactive TUI with Charm | Done (Sprints T1–T4 and backlog TUI-028–034) |
 | D0 | Decision layer foundation | Done |
 | D1 | Model routing | Done (shadow by default) |
 | D2 | Context and caching | Done (eviction and compact hooks in shadow) |
@@ -2013,14 +2025,19 @@ settings, keys and skills.
 | 19 | Cache warmer, deferred tools with `tool_search` (BM25), a decision-made tool shortlist, skill selection, error classes |
 | 20 | MCP client through the same permission gate; tool-selection eval; Phase 3 release (contract 2.1.0) |
 
-**TUI track (planned 2026-11-21):** T1 (app.Runtime, /model, /login, approvals; done), T2 (multi-line editor and
-history, sessions, footer with context/cost/cache/thinking, transcript with thinking, diffs and collapsible output), T3
-(approvals over RPC and `larp-rpc` on `app`, approval rules for commands and paths, custom OpenAI-compatible providers,
-fast long transcripts, light terminals).
+**TUI track (planned 2026-11-21, reviewed 2026-11-25):**
+
+| Sprint | Content |
+|---|---|
+| T1 | app.Runtime, /model, /login, approvals |
+| T2 | Logs off screen, multi-line editor and history, sessions, footer with context/cost/cache/thinking |
+| T3 | Approvals over RPC and `larp-rpc` on the shared builder (with subagents), narrower approval rules, custom OpenAI-compatible providers |
+| T4 | Diffs, thinking blocks, collapsible output, resumed sessions rendered like live runs, start screen, model picker and models.dev, settings view, subagent and job views, pasted images, `/` polish, fast long transcripts, light terminals |
+| Backlog | `!command`, `/compact`, `/export`, `/larp`, `$EDITOR`, `/providers` with optional models and options, `--resume` picker, ctrl+c twice to quit, local model discovery |
 
 ### Tickets
 
-Every ticket has a file in `docs/tickets/`: **CORE-001 … CORE-128** and **TUI-001 … TUI-016**. Highlights:
+Every ticket has a file in `docs/tickets/`: **CORE-001 … CORE-130** and **TUI-001 … TUI-034**. Highlights:
 
 | Range | Area |
 |---|---|
@@ -2040,7 +2057,10 @@ Every ticket has a file in `docs/tickets/`: **CORE-001 … CORE-128** and **TUI-
 | CORE-110–115 | Eviction, decision compactor, context eval, cache breakpoints, cache stats, cache warmer |
 | CORE-116–123 | tool_search, shortlist, skill selection, error classes, MCP, tool-selection eval, Phase 3 docs, bug bash |
 | CORE-124–128 | Backend bake-off, Gemini backend, stuck-run escalation, subagents, background jobs |
+| CORE-129–130 | Model catalog from models.dev at run time; daily and 8-hourly refresh |
 | TUI-001–016 | app composition root, credentials, /model, approvals, live check, logs off screen, editor, sessions, footer, transcript, RPC approvals, rules, custom providers, speed, light terminals |
+| TUI-017–025 | Diffs, thinking blocks, collapsible output, resumed rendering, settings view, pasted images, subagent and job views, start screen and `/` polish, model picker |
+| TUI-026–034 | ctrl+c twice quits, `--resume` picker, `!command`, `/compact`, `/export`, `/larp`, `$EDITOR`, `/providers` and its model options |
 
 ### Risks tracked
 
@@ -2152,6 +2172,8 @@ runner; D-050 cross-platform paths and processes; D-051 Docker ExecEnv; D-052 fo
 | D-098 | A steering message lets eviction run mid-run |
 | D-099 | Eviction and decision compaction stay in shadow after the context eval |
 | D-100 | Subagents run under the permission layer, in pi's shape |
+| D-101 | The model catalog reads models.dev at run time (refreshed daily and every 8 hours) |
+| D-102 | "Allow always" can be narrower, and is saved to the user's settings only |
 
 ---
 
