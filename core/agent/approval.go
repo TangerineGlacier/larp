@@ -95,11 +95,19 @@ func (a *Agent) awaitApproval(ctx context.Context, r *Run, p *prepared) (contrac
 	case by == contract.ByError:
 		return tool.Fail(fmt.Sprintf("Not approved: the approval request failed (%s).", resp.Message)), false
 	}
-	msg := fmt.Sprintf("The user denied this %s call.", c.Name)
-	if resp.Message != "" {
-		msg += " The user says: " + resp.Message
+	return tool.Fail(deniedMessage(c.Name, resp.Message)), false
+}
+
+// deniedMessage is what the model is told about a call the user denied. With no note from the
+// user it is told to stop and ask (TUI-004: "the model is told to wait"); a model told only
+// "denied" may retry the call, or another way of doing the same, again and again. A note is the
+// user's own direction and is passed on instead.
+func deniedMessage(tool, note string) string {
+	msg := fmt.Sprintf("The user denied this %s call.", tool)
+	if note != "" {
+		return msg + " The user says: " + note
 	}
-	return tool.Fail(msg), false
+	return msg + " Do not retry it or do the same another way: stop and ask the user how to go on."
 }
 
 // abortedBeforeRun is the result of a call that an abort stopped before it ran.

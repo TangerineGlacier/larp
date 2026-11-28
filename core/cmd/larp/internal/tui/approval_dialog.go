@@ -25,6 +25,11 @@ type approvalDialog struct {
 	// noting is set while the user types the note that goes with a denial.
 	noting bool
 	note   textinput.Model
+	// choosing is set while the user picks how wide "allow always" is (TUI-013).
+	choosing bool
+	scopes   []scope
+	scopeSel int
+	save     bool // also save the rule to settings.json
 }
 
 // choiceLabel is how the dialog names a choice.
@@ -100,7 +105,7 @@ func (m *tuiModel) answerApproval(resp contract.ApprovalResponse) {
 }
 
 // approvalKey handles a key press while a dialog is open. Every key is consumed except ctrl+c,
-// which quits and aborts the run as usual (the abort cancels the question).
+// which stops the run as usual (the abort cancels the question).
 func (m *tuiModel) approvalKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	d := m.dialogs[0]
 	key := msg.String()
@@ -120,13 +125,24 @@ func (m *tuiModel) approvalKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		}
 		return nil, true
 	}
+	if d.choosing {
+		m.scopeKey(d, key)
+		return nil, true
+	}
 	offered := func(c contract.ApprovalChoice) bool { return slices.Contains(d.offers, c) }
+	always := func() {
+		if len(alwaysScopes(d.req, m.cwd())) > 1 {
+			m.chooseScope(d) // how wide: this command, its first words, the whole tool
+			return
+		}
+		m.answerApproval(contract.ApprovalResponse{Choice: contract.AllowAlways, Rule: d.req.Rule})
+	}
 	switch key {
 	case "y", "Y":
 		m.answerApproval(contract.ApprovalResponse{Choice: contract.AllowOnce})
 	case "a", "A":
 		if offered(contract.AllowAlways) {
-			m.answerApproval(contract.ApprovalResponse{Choice: contract.AllowAlways, Rule: d.req.Rule})
+			always()
 		}
 	case "n", "N", "esc":
 		m.answerApproval(contract.ApprovalResponse{Choice: contract.Deny})
@@ -141,7 +157,7 @@ func (m *tuiModel) approvalKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 			d.note.Focus()
 			m.layout()
 		case contract.AllowAlways:
-			m.answerApproval(contract.ApprovalResponse{Choice: c, Rule: d.req.Rule})
+			always()
 		default:
 			m.answerApproval(contract.ApprovalResponse{Choice: c})
 		}
@@ -172,10 +188,13 @@ func (m *tuiModel) approvalView() string {
 		said := firstLine(d.req.Message)
 		out = append(out, previewView(pv, inner, said == "" || !strings.HasPrefix(pv.Summary, said))...)
 	}
-	if d.noting {
+	switch {
+	case d.choosing:
+		out = append(out, scopeView(d)...)
+	case d.noting:
 		out = append(out, "Tell the model why (optional):", d.note.View(),
 			keyHints("enter", "deny", "esc", "deny without a note"))
-	} else {
+	default:
 		var opts []string
 		for i, c := range d.offers {
 			label := choiceLabel(c)
@@ -214,7 +233,7 @@ func humanDuration(ms int64) string {
 
 // approvalHints are the status bar's keys while a dialog is open.
 func (m *tuiModel) approvalHints() string {
-	return keyHints("y", "allow", "n", "deny", "^c", "quit")
+	return keyHints("y", "allow", "n", "deny", "^c", "stop")
 }
 
 // previewView renders a call's preview for the dialog: the summary (when withSummary), then at

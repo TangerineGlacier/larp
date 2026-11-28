@@ -33,6 +33,8 @@ larp -p "fix the failing test"                       # prints the final answer
 larp -p --model sonnet:high --mode json "…"          # every event as a JSON line
 git diff | larp -p "review this diff"                # piped input joins the first message
 larp -c -p "now update the docs"                     # continue the latest session in this directory
+larp --resume                                        # choose a session of this directory to resume
+larp --resume <id>                                   # resume one by ID (or .jsonl path)
 ```
 
 Without `-p`, `larp` opens the interactive TUI. `/model` picks a model, and `/login <provider>` stores an API key in
@@ -40,9 +42,10 @@ Without `-p`, `larp` opens the interactive TUI. `/model` picks a model, and `/lo
 permission layer decides whether to ask ([`docs/permissions.md`](docs/permissions.md)); when it does, the TUI shows the call (the command, an
 edit's `-`/`+` lines) and you answer **y** (allow once), **a** (allow always: the rule shown, such as `bash(npm test)`)
 or **n** (deny, with an optional note to the model). ⇧tab or `/permissions ask|auto|off` changes the mode for the
-session, and `/permissions save` makes it the default. `/resume`, `/new`, `/fork` and `/name` manage sessions
+session, and `/permissions save` makes it the default. `/larp` writes the project's `AGENTS.md`; `/resume`, `/new`, `/fork`, `/name`, `/compact` and `/export` manage sessions
 (grants stay with the session they were given in), and `/thinking` (or ctrl+t) sets the thinking level. shift+enter
-adds a line, ↑/↓ recall earlier prompts, and `/` opens a completion menu. `/help` lists the rest.
+adds a line, ↑/↓ recall earlier prompts, and `/` opens a completion menu. esc or ctrl+c stops a run; ctrl+c twice
+quits; ctrl+g writes the prompt in `$EDITOR`; `!command` runs a shell command (`!!` keeps it from the model). `/help` lists the rest.
 
 Skills (the Agent Skills format) are found in `$LARP_HOME/skills` and `.agents/skills` from the repository root down
 to the working directory; the model sees their names and descriptions and reads a skill with `read` when it needs it,
@@ -79,6 +82,33 @@ does anything that does not look like what you asked for; a classifier that is d
 defaults (`actions.auto.<tier>`, `thresholds.intent_mismatch`, `floors`), and the hook's `shadow` mode only logs what auto
 mode would have done while `ask` acts. The classifier sees the call, the command's analysis and your last few messages,
 never tool output or the model's own text (D-082).
+
+`/settings` in the TUI changes the common settings and saves them to `$LARP_HOME/settings.json`. The TUI follows the terminal's background (a Catppuccin Latte palette on light ones); `LARP_THEME=light` or `dark`
+chooses one. While the TUI runs, logs go to `$LARP_HOME/logs/larp.log` (`-v` for debug output) and warnings also show in the status
+bar; print mode logs to stderr.
+
+Local models need no setup: start llama.cpp (`llama serve -hf <model>`, or `llama-server`), LM Studio or Ollama and its
+models show in `/model` as `llamacpp/…`, `lmstudio/…` and `ollama/…`, with no key. larp asks each server at start
+what it serves and, for llama.cpp and LM Studio, the context size it runs at. `LLAMACPP_HOST`, `LMSTUDIO_HOST` and
+`OLLAMA_HOST` (`host:port`) point at another address; `LARP_NO_LOCAL_DISCOVERY=1` stops the probes. A model that
+reports no context window is compacted at `compaction.defaultContextWindow` (128k by default), so a long session
+never grows without bound.
+
+Any OpenAI-compatible server (a proxy, vLLM, LM Studio, a company gateway) can be added from the TUI with `/providers`:
+its name, address and key (or none, for a local server), then the model (optional: left empty, larp takes every model
+the server lists and you choose in `/model`), then options for its models (context window, output limit, reasoning,
+images, the key's variable), where an empty answer keeps larp's default. It is saved and in `/model` at once, and the
+same list edits, changes the models of, and removes providers. They live under `providers` in
+`$LARP_HOME/settings.json`, which can also be edited by hand:
+`{"providers": {"lm-studio": {"baseUrl": "http://localhost:1234/v1", "keyless": true, "models": ["qwen3-coder-30b"]}}}`.
+A model is an ID or `{"id", "name", "contextWindow", "maxTokens", "reasoning", "images"}`; a provider that takes a key reads
+`apiKeyEnv` (default `LARP_<NAME>_API_KEY`) or the key `/login <name>` stores. It then appears in `/model` and `/login`
+and resolves like a built-in one, in the TUI and in `larp-rpc`.
+
+The models larp knows come from [models.dev](https://models.dev) over pi's catalog (D-101): a snapshot built in, the
+copy cached in `$LARP_HOME/cache`, and a background refresh by the TUI on the first use of a day and every 8 hours
+after (also while it stays open). The request
+carries nothing about you; `LARP_NO_MODELS_FETCH=1` turns it off and `LARP_MODELS_URL` points at a mirror.
 
 The model is `--model` (`provider/id`, a bare id or part of one, with an optional `:thinking-level`), else the resumed
 session's, else `$LARP_HOME/settings.json`, else pi's default for the first provider with a key. Each response may use

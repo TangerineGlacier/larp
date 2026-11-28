@@ -50,10 +50,10 @@ func TestContextEvalOverRPC(t *testing.T) {
 		{"text": "Fixed and implemented.", "usage": usage(300, 1500)},
 	}
 	for i := 0; i < 4; i++ { // prompts 2 to 5: the context grows past the limit below
-		turns = append(turns, map[string]any{"text": "Done.", "usage": usage(400, 1800+int64(i)*400)})
+		turns = append(turns, map[string]any{"text": "Done.", "usage": usage(400, 1800+int64(i)*1100)})
 	}
 	script, _ := json.Marshal(map[string]any{
-		"model": map[string]any{"provider": "mock", "id": "mock-1", "contextWindow": 6000, "maxTokens": 1000},
+		"model": map[string]any{"provider": "mock", "id": "mock-1", "contextWindow": 7500, "maxTokens": 1000},
 		"turns": turns,
 	})
 	path := filepath.Join(t.TempDir(), "session.json")
@@ -63,7 +63,8 @@ func TestContextEvalOverRPC(t *testing.T) {
 	results, err := routeeval.Run(context.Background(), routeeval.Setup{
 		Configs: []routeeval.Config{{
 			Name: "scripted", Args: []string{"--mock", path},
-			// A limit of 6000 - 3500 = 2500 tokens: the session compacts once it passes it.
+			// A limit of 7500 - 3500 = 4000 tokens: the session compacts once it passes it. The tools'
+			// schemas alone take about 2,400 tokens since background jobs and subagents (TUI-012).
 			Settings: json.RawMessage(`{"compaction":{"reserveTokens":3500,"keepRecentTokens":200}}`),
 		}},
 		Tasks: []routeeval.Task{task}, Serve: rpcServe, WorkDir: t.TempDir(), MaxTurns: 4,
@@ -83,7 +84,7 @@ func TestContextEvalOverRPC(t *testing.T) {
 	if want := []int{0, 3, 4, 5, 6}; !slices.Equal(r.RunStarts, want) {
 		t.Errorf("run starts %v, want %v", r.RunStarts, want)
 	}
-	if r.CacheReadTokens != 1200+1500+1800+2200+2600+3000 || r.HitRatio() <= 0 {
+	if r.CacheReadTokens != 1200+1500+1800+2900+4000+5100 || r.HitRatio() <= 0 {
 		t.Errorf("cache read %d, hit ratio %.2f", r.CacheReadTokens, r.HitRatio())
 	}
 	if r.Compactions["threshold"] == 0 {

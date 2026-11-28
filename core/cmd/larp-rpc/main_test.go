@@ -17,6 +17,10 @@ import (
 	"github.com/TangerineGlacier/larp/core/larptest"
 )
 
+// Tests do not depend on the local model servers this machine runs (llama.cpp, LM Studio,
+// Ollama): discovery is off unless a test turns it on.
+func init() { _ = os.Setenv("LARP_NO_LOCAL_DISCOVERY", "1") }
+
 func runCmd(t *testing.T, stdin string, args ...string) (string, error) {
 	t.Helper()
 	var out, errOut bytes.Buffer
@@ -293,5 +297,27 @@ func TestModelTiersAreResolved(t *testing.T) {
 	if _, err := runCmd(t, "", "--mock", "../../examples/scripts/hello.json", "--cwd", t.TempDir(), "--home", home, "--memory"); err == nil ||
 		!strings.Contains(err.Error(), "models.tiers.mid") {
 		t.Errorf("bad tier: %v", err)
+	}
+}
+
+// TestReadsTheCachedModelCatalog: larp-rpc uses the models.dev copy larp's TUI cached in the home
+// (CORE-129): a model only that copy lists is found by its bare ID.
+func TestReadsTheCachedModelCatalog(t *testing.T) {
+	home := isolate(t)
+	t.Setenv("ANTHROPIC_API_KEY", "sk-test")
+	if _, err := runCmd(t, "", "--model", "claude-rpc-cache-test", "--memory", "--cwd", t.TempDir()); err == nil {
+		t.Fatal("a model no catalog lists was found")
+	}
+	cache := filepath.Join(home, "cache")
+	if err := os.MkdirAll(cache, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dev := `{"anthropic": {"models": {"claude-rpc-cache-test": {"name": "RPC Cache Test", "release_date": "2099-01-01",
+		"modalities": {"input": ["text"], "output": ["text"]}, "limit": {"context": 1000, "output": 100}}}}}`
+	if err := os.WriteFile(filepath.Join(cache, "models.dev.json"), []byte(dev), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runCmd(t, "", "--model", "claude-rpc-cache-test", "--memory", "--cwd", t.TempDir()); err != nil {
+		t.Errorf("the cached copy was not read: %v", err)
 	}
 }

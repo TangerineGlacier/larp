@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -18,6 +19,7 @@ import (
 type command struct {
 	name, args, help string
 	run              func(m *tuiModel, args string) tea.Cmd
+	group            string // its section in /help and the completion menu; "" for an alias
 }
 
 // commands are the TUI's slash commands, in the order /help lists them. "/skill:<name>" is not one:
@@ -26,20 +28,30 @@ var commands []command
 
 func init() {
 	commands = []command{
-		{"help", "", "list the commands", (*tuiModel).cmdHelp},
-		{"model", "[provider/id[:level]]", "pick a model, or switch to one directly", (*tuiModel).cmdModel},
-		{"login", "[provider]", "store an API key for a provider in $LARP_HOME/auth.json", (*tuiModel).cmdLogin},
-		{"logout", "<provider>", "remove a provider's stored API key", (*tuiModel).cmdLogout},
-		{"permissions", "[ask|auto|off|save]", "which tool calls ask first (⇧tab cycles; save makes it the default)", (*tuiModel).cmdPermissions},
-		{"approvals", "", "", (*tuiModel).cmdPermissions},
-		{"thinking", "[level]", "set the thinking level: off, minimal, low, medium, high (ctrl+t cycles)", (*tuiModel).cmdThinking},
-		{"resume", "[session-id]", "pick a session of this directory to continue", (*tuiModel).cmdResume},
-		{"new", "", "start a new session", (*tuiModel).cmdNew},
-		{"fork", "", "branch a new session from an earlier message", (*tuiModel).cmdFork},
-		{"name", "<text>", "name this session", (*tuiModel).cmdName},
-		{"copy", "[n]", "copy code block n (default: the last one)", (*tuiModel).cmdCopy},
-		{"quit", "", "leave larp (also /exit, :q, ctrl+c)", func(m *tuiModel, _ string) tea.Cmd { return m.quit() }},
-		{"exit", "", "", func(m *tuiModel, _ string) tea.Cmd { return m.quit() }},
+		{"help", "", "list the commands", (*tuiModel).cmdHelp, "Other"},
+		{"model", "[provider/id[:level]]", "pick a model, or switch to one directly", (*tuiModel).cmdModel, "Model"},
+		{"login", "[provider]", "store an API key for a provider in $LARP_HOME/auth.json", (*tuiModel).cmdLogin, "Model"},
+		{"providers", "", "add, edit or remove OpenAI-compatible providers (a proxy, vLLM, LM Studio)", (*tuiModel).cmdProviders, "Model"},
+		{"logout", "<provider>", "remove a provider's stored API key", (*tuiModel).cmdLogout, "Model"},
+		{"permissions", "[ask|auto|off|save]", "which tool calls ask first (⇧tab cycles; save makes it the default)", (*tuiModel).cmdPermissions, "Permissions"},
+		{"approvals", "", "list the always-allow rules; remove a saved one", (*tuiModel).cmdApprovals, "Permissions"},
+		{"thinking", "[level]", "set the thinking level: off, minimal, low, medium, high (ctrl+t cycles)", (*tuiModel).cmdThinking, "Model"},
+		{"resume", "[name|id]", "pick a session of this directory to continue", (*tuiModel).cmdResume, "Session"},
+		{"new", "", "start a new session", (*tuiModel).cmdNew, "Session"},
+		{"fork", "", "branch a new session from an earlier message", (*tuiModel).cmdFork, "Session"},
+		{"name", "<text>", "name this session", (*tuiModel).cmdName, "Session"},
+		{"larp", "[notes]", "write or improve the project's AGENTS.md (larp's /init)", (*tuiModel).cmdLarp, "Session"},
+		{"compact", "[focus]", "compact the context now; the text says what to keep", (*tuiModel).cmdCompact, "Session"},
+		{"children", "", "list this session's subagents; open one's transcript", (*tuiModel).cmdChildren, "Agents"},
+		{"jobs", "", "list background jobs; show one's output or kill it", (*tuiModel).cmdJobs, "Agents"},
+		{"export", "[path|clipboard]", "save the conversation as Markdown (default: this directory)", (*tuiModel).cmdExport, "Transcript"},
+		{"copy", "[n]", "copy code block n (default: the last one)", (*tuiModel).cmdCopy, "Transcript"},
+		{"expand", "", "show every tool output, diff and thinking block whole (ctrl+o: the latest)", (*tuiModel).cmdExpand, "Transcript"},
+		{"collapse", "", "fold them back to one line each", (*tuiModel).cmdCollapse, "Transcript"},
+		{"editor", "", "write the prompt in $VISUAL / $EDITOR (ctrl+g)", (*tuiModel).cmdEditor, "Other"},
+		{"settings", "", "change settings: model, permissions, context, display", (*tuiModel).cmdSettings, "Other"},
+		{"quit", "", "leave larp (also /exit, :q, ctrl+c twice)", func(m *tuiModel, _ string) tea.Cmd { return m.quit() }, "Other"},
+		{"exit", "", "", func(m *tuiModel, _ string) tea.Cmd { return m.quit() }, ""},
 	}
 }
 
@@ -47,10 +59,28 @@ func init() {
 // "/usr/bin/env" or a skill invocation.
 var commandLike = regexp.MustCompile(`^/([a-z][a-z-]*)(\s|$)`)
 
+// quitWord reports whether text is vim's quit, for the hands that type it anyway.
+func quitWord(text string) bool {
+	switch text {
+	case ":q", ":q!", ":wq", ":qa":
+		return true
+	}
+	return false
+}
+
+// isCommand reports whether text runs as a command rather than going to the model.
+func isCommand(text string) bool { return commandLike.MatchString(text) || quitWord(text) }
+
+// keepsScroll reports whether text is a command that changes the transcript in place (/expand,
+// /collapse), so the reader keeps their place instead of jumping to the bottom.
+func keepsScroll(text string) bool {
+	sub := commandLike.FindStringSubmatch(text)
+	return sub != nil && (sub[1] == "expand" || sub[1] == "collapse")
+}
+
 // runCommand runs text as a slash command. ok is false for text that is a message for the model.
 func (m *tuiModel) runCommand(text string) (cmd tea.Cmd, ok bool) {
-	switch text {
-	case ":q", ":q!", ":wq", ":qa": // vim's quit, for the hands that type it anyway
+	if quitWord(text) {
 		return m.quit(), true
 	}
 	sub := commandLike.FindStringSubmatch(text)
@@ -65,33 +95,19 @@ func (m *tuiModel) runCommand(text string) (cmd tea.Cmd, ok bool) {
 			return cmd, true
 		}
 	}
-	m.status = fmt.Sprintf("unknown command /%s: see /help", sub[1])
+	m.fail(fmt.Sprintf("unknown command /%s: see /help", sub[1]))
 	return nil, true
 }
 
 func (m *tuiModel) cmdHelp(string) tea.Cmd {
-	var b strings.Builder
-	b.WriteString("Commands:")
-	for _, c := range commands {
-		if c.help == "" {
-			continue
-		}
-		usage := "/" + c.name
-		if c.args != "" {
-			usage += " " + c.args
-		}
-		fmt.Fprintf(&b, "\n  %-42s %s", usage, c.help)
-	}
-	b.WriteString("\n  /skill:<name> [args]                       send a skill's instructions")
-	b.WriteString("\nKeys: enter send (steer while working) · ⇧enter or ^j new line · ⌥enter queue a follow-up · ↑↓ history ·" +
-		" tab complete · esc abort · ⇧tab permission mode · ^t thinking · ^y copy code · pgup/pgdn scroll")
-	m.appendInfo(b.String())
+	m.appendInfo(helpText())
+	m.showFromStart(m.blocks[len(m.blocks)-1])
 	return nil
 }
 
 func (m *tuiModel) cmdModel(args string) tea.Cmd {
 	if m.running {
-		m.status = "the model can change once the agent is idle (esc aborts)"
+		m.fail("the model can change once the agent is idle (esc aborts)")
 		return nil
 	}
 	if args == "" {
@@ -111,7 +127,7 @@ func (m *tuiModel) switchModel(ref string) {
 		m.openKeyEntry(need.Provider, ref)
 		return
 	case errors.Is(err, agent.ErrBusy):
-		m.status = "the model can change once the agent is idle (esc aborts)"
+		m.fail("the model can change once the agent is idle (esc aborts)")
 		return
 	case err != nil:
 		m.appendError("model", err.Error())
@@ -136,7 +152,7 @@ func (m *tuiModel) cmdLogin(args string) tea.Cmd {
 
 func (m *tuiModel) cmdLogout(args string) tea.Cmd {
 	if args == "" {
-		m.status = "usage: /logout <provider>"
+		m.fail("usage: /logout <provider>")
 		return nil
 	}
 	removed, err := m.rt.RemoveAPIKey(args)
@@ -146,7 +162,7 @@ func (m *tuiModel) cmdLogout(args string) tea.Cmd {
 	case removed:
 		m.appendInfo(fmt.Sprintf("Removed the stored API key for %s.", args))
 	default:
-		m.status = "no stored API key for " + args
+		m.fail("no stored API key for " + args)
 	}
 	return nil
 }
@@ -169,7 +185,7 @@ func (m *tuiModel) cmdPermissions(args string) tea.Cmd {
 		err = m.rt.SetPermissionMode(mode)
 	}
 	if err != nil {
-		m.status = err.Error()
+		m.fail(err.Error())
 		return nil
 	}
 	m.status = permissionStatus(mode, m.rt.AutoModeReady())
@@ -214,10 +230,40 @@ func (m *tuiModel) cmdCopy(args string) tea.Cmd {
 	if args != "" {
 		n, err := strconv.Atoi(args)
 		if err != nil || n < 1 {
-			m.status = "usage: /copy [block-number]"
+			m.fail("usage: /copy [block-number]")
 			return nil
 		}
 		idx = n
 	}
 	return m.copyCodeBlock(idx)
+}
+
+// cmdCompact compacts the context now (TUI-029), with args as instructions for the summary. The
+// compaction is a run of its own: its events show as an automatic one's do, and esc stops it.
+func (m *tuiModel) cmdCompact(args string) tea.Cmd {
+	if m.running {
+		m.fail("compaction can run once the agent is idle (esc aborts)")
+		return nil
+	}
+	if m.bash != nil {
+		m.fail("a shell command is still running (esc stops it)")
+		return nil
+	}
+	if len(m.agent.Messages()) == 0 {
+		m.fail("nothing to compact yet")
+		return nil
+	}
+	if _, err := m.agent.CompactWith(m.ctx, args); err != nil {
+		if errors.Is(err, agent.ErrBusy) {
+			m.fail("compaction can run once the agent is idle (esc aborts)")
+		} else {
+			m.appendError("compact", err.Error())
+		}
+		return nil
+	}
+	m.manualCompact = true
+	m.running, m.lastEvent = true, time.Now()
+	m.state = stateWorking
+	m.status = "compacting"
+	return m.spin.Tick
 }

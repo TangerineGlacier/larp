@@ -627,6 +627,7 @@ func TestBeforeCompactAdjustsAndSkips(t *testing.T) {
 		t.Fatal(err)
 	}
 	events := collectWithTimeout(t, r, 10*time.Second)
+	r.Wait() // agent_end is emitted before the agent is idle again; Wait is the run's end
 	if prepSeen == nil || prepSeen.Reason != contract.CompactManual || prepSeen.Instructions != "base" || len(prepSeen.Messages) != 2 {
 		t.Fatalf("prep %+v", prepSeen)
 	}
@@ -680,6 +681,7 @@ func TestBeforeCompactCanReplaceTheCompactor(t *testing.T) {
 			t.Fatal(err)
 		}
 		collectWithTimeout(t, r, 10*time.Second)
+		r.Wait() // agent_end is emitted before the agent is idle again; Wait is the run's end
 	}
 	compact()
 	if started != "spy" || len(mine.in) != 1 || len(agents.in) != 0 {

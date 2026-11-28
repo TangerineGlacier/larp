@@ -5,9 +5,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -19,6 +22,10 @@ import (
 	"github.com/TangerineGlacier/larp/core/decide/decisionlog"
 	"github.com/TangerineGlacier/larp/core/session"
 )
+
+// Tests do not depend on the local model servers this machine runs (llama.cpp, LM Studio,
+// Ollama): discovery is off unless a test turns it on.
+func init() { _ = os.Setenv("LARP_NO_LOCAL_DISCOVERY", "1") }
 
 type result struct {
 	out, errOut string
@@ -37,7 +44,7 @@ func larp(t *testing.T, home, stdin string, args ...string) result {
 	var out, errOut bytes.Buffer
 	code := 0
 	cmd := newRootCmd(strings.NewReader(stdin), stdin != "", &out, &errOut, &code)
-	cmd.SetArgs(append([]string{"--home", home}, args...))
+	cmd.SetArgs(resumeArgs(append([]string{"--home", home}, args...)))
 	cmd.SetOut(&errOut)
 	cmd.SetErr(&errOut)
 	err := cmd.ExecuteContext(context.Background())
@@ -197,6 +204,10 @@ func TestFlagErrors(t *testing.T) {
 		"no key":             {"-p", "hi"},
 		"typo":               {"-p", "--model", "anthropic/claude-sonet-5-5", "hi"},
 		"bad resume":         {"-p", "-r", "does-not-exist", "hi"},
+		"pick in print mode": {"-p", "--mock", hello, "hi", "--resume"},
+		"pick + continue":    {"-c", "-r", "--mock", hello},
+		"pick + no-session":  {"--no-session", "--resume", "--mock", hello},
+		"pick + message":     {"--mock", hello, "hi", "-r"},
 		"bad permission":     {"-p", "--permission-mode", "risky", "--mock", hello, "hi"},
 		"approve-tty in TUI": {"--approve-tty", "--mock", hello, "hi"},
 	}
@@ -628,5 +639,111 @@ func TestPrintJSONReportsCacheStats(t *testing.T) {
 	want := contract.CacheStats{PromptTokens: 2000, ReadTokens: 900, WriteTokens: 900, HitRatio: 0.45}
 	if end.Cache == nil || *end.Cache != want {
 		t.Errorf("agent_end cache %+v, want %+v", end.Cache, want)
+	}
+}
+
+func TestOpenLogRotates(t *testing.T) {
+	home := t.TempDir()
+	f, path, err := openLog(home)
+	if err != nil || path != filepath.Join(home, "logs", "larp.log") {
+		t.Fatalf("openLog: %q %v", path, err)
+	}
+	if _, err := f.WriteString(strings.Repeat("x", maxLogBytes+1)); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	f, _, err = openLog(home) // over the limit: moved to larp.log.1, a new one started
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if st, err := os.Stat(path + ".1"); err != nil || st.Size() <= maxLogBytes {
+		t.Errorf("rotated file: %v", err)
+	}
+	if st, err := os.Stat(path); err != nil || st.Size() != 0 {
+		t.Errorf("new log: %v", err)
+	}
+	t.Setenv("LARP_HOME", t.TempDir())
+	if f, p, err := openLog(""); err != nil || !strings.HasPrefix(p, os.Getenv("LARP_HOME")) {
+		t.Errorf("default home: %q %v", p, err)
+	} else {
+		f.Close()
+	}
+}
+
+func TestWarnTee(t *testing.T) {
+	var buf strings.Builder
+	var warned []string
+	logger := slog.New(warnTee{Handler: slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}), warn: func(s string) { warned = append(warned, s) }})
+	logger.Debug("quiet")
+	logger.Info("also quiet")
+	logger.With("skill", "x").Warn("bad skill", "line", 3)
+	logger.WithGroup("g").Error("broken")
+	if len(warned) != 2 || warned[0] != "bad skill skill=x line=3" && warned[0] != "bad skill line=3" || warned[1] != "broken" {
+		t.Errorf("warned %q", warned)
+	}
+	for _, want := range []string{"quiet", "also quiet", "bad skill", "broken"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("log lacks %q:\n%s", want, buf.String())
+		}
+	}
+}
+
+// TestResumeArgs: a bare --resume or -r (last, or before another flag) means "choose"; one
+// followed by a value keeps it; arguments after "--" are left alone.
+func TestResumeArgs(t *testing.T) {
+	pick := "--resume=" + pickSession
+	cases := []struct{ in, want []string }{
+		{[]string{"--resume"}, []string{pick}},
+		{[]string{"-r", "-m", "x"}, []string{pick, "-m", "x"}},
+		{[]string{"--resume", "abc"}, []string{"--resume", "abc"}},
+		{[]string{"-r", "abc", "hi"}, []string{"-r", "abc", "hi"}},
+		{[]string{"--resume=abc"}, []string{"--resume=abc"}},
+		{[]string{"hi", "--", "-r"}, []string{"hi", "--", "-r"}},
+	}
+	for _, c := range cases {
+		if got := resumeArgs(c.in); !slices.Equal(got, c.want) {
+			t.Errorf("resumeArgs(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// TestPickSessionErrors: the bare --resume's refusals say why.
+func TestPickSessionErrors(t *testing.T) {
+	home := t.TempDir()
+	for args, want := range map[string]string{
+		"-p --mock " + hello + " hi --resume": "needs the interactive UI",
+		"--mock " + hello + " hi -r":          "cannot take a message",
+	} {
+		r := larp(t, home, "", append(strings.Fields(args), "-C", t.TempDir())...)
+		if r.err == nil || !strings.Contains(r.err.Error(), want) {
+			t.Errorf("%s: %v, want %q", args, r.err, want)
+		}
+	}
+}
+
+// TestReadMessagesStopsOnInterrupt: ctrl+c while print mode reads a pipe that never closes ends
+// the read (larp exits 130) instead of waiting on the pipe forever.
+func TestReadMessagesStopsOnInterrupt(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close() // open: the pipe never ends
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := readMessages(ctx, []string{"hi"}, r, true, true)
+		done <- err
+	}()
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want context.Canceled", err)
+	}
+	// A pipe that ends is read as before.
+	msgs, err := readMessages(context.Background(), []string{"task"}, strings.NewReader("piped\n"), true, true)
+	if err != nil || len(msgs) != 1 || msgs[0] != "task\n\npiped" {
+		t.Errorf("%q %v", msgs, err)
 	}
 }

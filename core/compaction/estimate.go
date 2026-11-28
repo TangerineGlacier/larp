@@ -23,18 +23,39 @@ type Settings struct {
 	// KeepRecentTokens is roughly how much recent conversation is kept verbatim; 0 means
 	// 20k tokens.
 	KeepRecentTokens int
+	// DefaultContextWindow is the window assumed for a model that reports none (a local or
+	// custom model, or one missing from the catalog), so its context is still compacted instead
+	// of growing, and costing, without bound; 0 means DefaultContextWindow (128k). If the real
+	// window is smaller, the provider's overflow error compacts and retries as usual.
+	DefaultContextWindow int
 }
+
+// DefaultContextWindow is the window assumed for a model that reports none.
+const DefaultContextWindow = 128_000
 
 // DefaultSettings enables compaction with the default reserve and tail size.
 var DefaultSettings = Settings{Enabled: true}
 
+// Window is model's context window, or the assumed one (DefaultContextWindow) when it reports
+// none.
+func (s Settings) Window(model contract.ModelInfo) int {
+	if model.ContextWindow > 0 {
+		return model.ContextWindow
+	}
+	if s.DefaultContextWindow > 0 {
+		return s.DefaultContextWindow
+	}
+	return DefaultContextWindow
+}
+
 // Limit is the context size at which compaction is due for model.
 func (s Settings) Limit(model contract.ModelInfo) int {
+	window := s.Window(model)
 	reserve := s.ReserveTokens
 	if reserve <= 0 {
-		reserve = min(max(model.MaxOutputTokens, minReserve), model.ContextWindow/2)
+		reserve = min(max(model.MaxOutputTokens, minReserve), window/2)
 	}
-	return max(model.ContextWindow-reserve, 0)
+	return max(window-reserve, 0)
 }
 
 // KeepRecent is the token budget of the verbatim tail.
@@ -47,7 +68,7 @@ func (s Settings) KeepRecent() int {
 
 // ShouldCompact reports whether an estimated context size calls for compaction.
 func ShouldCompact(estimate int, model contract.ModelInfo, s Settings) bool {
-	return s.Enabled && model.ContextWindow > 0 && estimate >= s.Limit(model)
+	return s.Enabled && estimate >= s.Limit(model)
 }
 
 // Estimate approximates the input tokens of req. It is anchored on the last assistant

@@ -13,7 +13,7 @@ the `subagents-branch`; ported onto the permission layer (D-100). Meant to be it
 - [x] `bg_start` is analysed and judged exactly as `bash` is: hard deny rules, allow and deny rules (`bash(...)` covers it) and the mode apply; the question says it runs in the background
 - [x] `bg_output`, `bg_list` and `bg_kill` never ask; a deny rule still blocks them
 - [x] The TUI shows a `bg_start` command as it shows a bash one
-- [ ] Jobs shown in the TUI (a list, their state, their latest output). Follow-up: not needed to merge
+- [x] Jobs shown in the TUI (TUI-023: `/jobs`) (a list, their state, their latest output). Follow-up: not needed to merge
 
 ## Details
 

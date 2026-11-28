@@ -117,13 +117,18 @@ func TestEditorCompletion(t *testing.T) {
 	m.editor.setValue("")
 	typeText(m, "/hel")
 	m.Update(press("enter"))
-	if !strings.Contains(plain(m.View().Content), "Commands:") || m.editor.value() != "" {
+	if !strings.Contains(plain(m.View().Content), "Commands") || m.editor.value() != "" {
 		t.Errorf("enter on /help did not run it: editor %q", m.editor.value())
 	}
-	// Text after a space, or a path, opens no menu.
-	typeText(m, "/model x")
+	// After a space the menu offers the command's arguments (TUI-024); a path opens none.
+	typeText(m, "/thinking h")
+	if len(m.editor.menu) == 0 || m.editor.menu[0].text != "thinking high" {
+		t.Errorf("argument completion: %+v", m.editor.menu)
+	}
+	m.editor.setValue("")
+	typeText(m, "/name some words")
 	if len(m.editor.menu) != 0 {
-		t.Error("menu open after a space")
+		t.Error("menu open for a free-text argument")
 	}
 	m.editor.setValue("")
 	typeText(m, "/usr/")
@@ -377,5 +382,45 @@ func TestTabCompletesWithoutRunning(t *testing.T) {
 	submit(m, "/model")
 	if !strings.Contains(plain(m.picker.view()), "type to filter") {
 		t.Errorf("filter placeholder cut:\n%s", plain(m.picker.view())[:200])
+	}
+}
+
+// TestStartWithTheSessionPicker: larp --resume without a session ID opens the /resume list at
+// start; choosing one resumes it. With no earlier session it says so and the new one stays.
+func TestStartWithTheSessionPicker(t *testing.T) {
+	defer verifyNoLeaks(t)
+	rt := newRuntime(t, larptest.NewMockProvider(larptest.Turn().Text("earlier answer").Build()), "")
+
+	empty := newTUIModel(context.Background(), rt, nil)
+	empty.pickSession = true
+	empty.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	empty.Init()
+	if empty.picker != nil || empty.status != "no earlier sessions in this directory yet" {
+		t.Errorf("no sessions: picker %v, status %q", empty.picker != nil, empty.status)
+	}
+
+	submit(empty, "earlier question")
+	drainRun(t, empty)
+	earlier := rt.Session().Header().ID
+	submit(empty, "/new")
+	empty.close()
+
+	m := newTUIModel(context.Background(), rt, nil)
+	defer m.close()
+	m.pickSession = true
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	m.Init()
+	if m.picker == nil || m.picker.kind != pickSession || len(m.picker.all) != 1 || m.picker.all[0].value != earlier {
+		t.Fatalf("picker at start: %+v", m.picker)
+	}
+	if view := plain(m.View().Content); !strings.Contains(view, "Resume a session") || !strings.Contains(view, "earlier question") {
+		t.Errorf("view:\n%s", view)
+	}
+	m.Update(press("enter"))
+	if rt.Session().Header().ID != earlier {
+		t.Fatal("choosing the session did not resume it")
+	}
+	if view := plain(m.View().Content); !strings.Contains(view, "earlier answer") {
+		t.Errorf("transcript after resuming:\n%s", view)
 	}
 }

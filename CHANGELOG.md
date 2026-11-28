@@ -5,6 +5,105 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **`/providers`: the model is optional, and options follow** (TUI-034): instead of ticking models, type the model ID
+  (or several); left empty, every model the server lists is taken and `/model` opens on them (a model named is switched
+  to at once; a keyless server left empty has its models asked at each start). Then the options for those models: the
+  context window (32000, 32k, 1M), the output limit, reasoning, images and, for a server that takes a key, the key's
+  environment variable. An empty answer keeps larp's default (the server's window, else 128k; an output limit of 8,192,
+  or a quarter of a small window; no reasoning, no images; `LARP_<NAME>_API_KEY`), and, when editing, each model's own
+  setting. An output limit that does not fit the window is refused. New: `app.ProviderOptions`. A custom model's default
+  output limit is now a quarter of its window when that is under 32k (it was always 8,192).
+
+- **`/providers`: set up custom providers in the TUI** (TUI-033): add an OpenAI-compatible server in a few steps (its
+  name, base URL, whether it takes a key and the key), then tick its models, which larp asks the server for
+  (`GET /v1/models`, with the key; embedding models left out) or, if it cannot list them, type their IDs. A keyless
+  (local) server can instead have every model it serves asked at each start. It is saved to `settings.json` (the key to
+  `auth.json`), registered and in `/model` at once, no restart. The same list edits a provider (enter keeps its key;
+  hand-written model details are kept), refreshes its models, or removes it with its stored key (not the one in use).
+  Fixed on the way: a key stored for a provider added after start was not used (the key lookup was fixed at start).
+  New: `app.Runtime.SaveCustomProvider`, `RemoveCustomProvider`, `ListServerModels`, `ProviderKeySource`;
+  `bifrostx.CheckCustom`, `UnregisterCustom`.
+
+- **Local models with no configuration**: `llamacpp` (llama.cpp: `llama serve` on :9931, else `llama-server` on
+  :8080; `LLAMACPP_HOST` overrides) and `lmstudio` (:1234; `LMSTUDIO_HOST`) are keyless providers. At start larp asks
+  each local server which models it serves (they, Ollama's pulled models, and settings.json's keyless providers that
+  list none), so they show in `/model`; llama.cpp's and LM Studio's real context size is read (`/slots`, `/v1/models`
+  meta, `/props`; `/api/v0/models`), so compaction fires at the window the server runs. Embedding models are left out.
+  `LARP_NO_LOCAL_DISCOVERY=1` turns the probes off. Checked live against `llama serve` with Qwen3.5-0.8B: chat, tool
+  calls, the 118,528-token window. The model catalog now takes models.dev's data for built-in providers only.
+
+- **Fixed: a model that reports no context window was never compacted**: its context grew, and cost, without bound.
+  It is now measured against `compaction.defaultContextWindow` (default 128k, also in `/settings`); a smaller real
+  window still compacts on the provider's overflow error, as before. The footer shows that window.
+
+- **A reply that stops short says why**: in the TUI, a reply cut off at the output limit, an empty reply, the model
+  thinking without answering, a provider failure (rate limit, overloaded, auth, network, still too long after
+  compacting, a dropped stream; each with what to do and the provider's message) and the turn limit each leave a line
+  in the transcript; after 30 s without an event from the model (no tool running, no question open) the status bar
+  says so. `larp -p` prints the same notes on stderr.
+
+- **Fixed: ctrl+c could not stop `larp -p` while it read a pipe that never closes** (and nor could SIGTERM): it now
+  exits at once with code 130. After the first ctrl+c or SIGTERM, a second one quits larp whatever it is doing. In the
+  TUI, ctrl+c is unchanged: once stops the reply, twice quits.
+
+- **An automatic compaction with nothing to do is a note, once a session**, not a red error on every message. On a
+  window under 16k it says the window is the cause (larp's prompt and tools fill it) and how to give the model more.
+
+- **Turn limits are settings**: `maxTurns` (default 50; `--max-turns` wins) and `subagentMaxTurns` (default 30) in
+  settings.json and `/settings` ("Agents"); a change applies to the next message, and to the next subagent, without a
+  restart. New: `Agent.SetMaxTurns`, `Agent.MaxTurns`, `subagent.Options.CurrentMaxTurns`.
+
+- **Fixed: `--resume <name>` and `/resume <name>` did not find a named session**: both now take a session's name
+  (case-insensitive; the newest if reused), its ID, or a unique ID prefix (`Runtime.FindSession`). While a `!` command
+  runs, `/new`, `/resume`, `/fork`, `/larp` and `/compact` wait for it (switching lost its result). `/export ~` writes
+  in the home directory.
+
+- **Fixed: the summary compactor ignored `compaction.keepRecentTokens`** (found in TUI-029): `--compactor summary`, in
+  larp and `larp-rpc`, always kept its default 20k recent tokens, so a smaller setting never took effect and short
+  histories were never summarized. Both now build it with `app.NewCompactor` from the settings, as the digest is.
+
+- **`!command` runs a shell command from the prompt** (TUI-028): in the working directory, with the bash tool's
+  environment and output limits, without a model turn; it shows like a bash call (last lines while running, then a
+  folded summary with the exit code; ctrl+o expands) and joins the conversation, so the model sees it next turn.
+  `!!command` keeps it from the model. esc or ctrl+c stops it. Not judged by the permission layer: you typed it.
+  New: `builtin.RunUserBashStream`.
+
+- **`/larp [notes]`** (TUI-031, larp's `/init`): asks the model to explore the repository read-only and write a short,
+  specific `AGENTS.md` in the working directory (or improve the `AGENTS.md` / `CLAUDE.md` there), with your notes; the
+  write is asked about as usual, and the file is in the system prompt from the next message on.
+
+- **Write the prompt in `$EDITOR`** (TUI-032): ctrl+g or `/editor` opens the prompt in `$VISUAL`, else `$EDITOR`
+  (split as a shell would, so `code --wait` works), else vi / notepad; its text comes back into the prompt when the
+  editor exits. A failing editor leaves the prompt as it was.
+
+- **`/export [path|clipboard]`** (TUI-030): saves the conversation as Markdown (`larp-<name>-<time>.md` in the working
+  directory, or a directory or file named; asks before overwriting), or copies it. Messages, thinking (folded),
+  tool calls and results, edit and write diffs, `!` commands, a compaction's summary and usage; images as a placeholder.
+  The renderer is `core/session/export`.
+
+- **`/compact [focus]`** (TUI-029): compacts the context now, with the text as instructions for what to keep; the
+  transcript says how far it shrank (or that everything is recent), esc stops it, and it waits while the agent runs.
+
+- **The models.dev list refreshes once a day and every 8 hours** (CORE-130; D-101 amended): the cached copy is stale
+  when it is from an earlier day or 8 hours old (it was an hour), so the first TUI start of a day fetches it; a TUI that
+  stays open checks every 30 minutes and fetches again when it goes stale. The built-in snapshot and the cached copy
+  remain the fallback, and startup still never waits for the network.
+
+- **`larp-rpc` reads the cached models.dev copy** (CORE-129's last criterion): the model list larp's TUI caches in
+  `$LARP_HOME/cache/models.dev.json` is now used by `larp-rpc` too (`app.UseCatalog`); it still never fetches.
+
+- **`larp --resume` without a session ID** (TUI-027): opens the TUI on the list of this directory's sessions, as
+  `/resume` does, and choosing one resumes it; `--resume <id>` (or `-r`, or a `.jsonl` path) resumes it directly as
+  before. Without an ID it refuses print mode, `--continue`, `--no-session` and a message on the command line.
+
+- **ctrl+c stops the run; twice quits** (TUI-026): the first ctrl+c stops the run (an open approval question is
+  cancelled) and leaves larp open, saying "press ctrl+c again to quit"; a second within 2 s quits.
+
+- **A denied call tells the model to stop and ask** (TUI-004, found by the TUI-005 re-run): a deny without a note was
+  reported to the model only as "The user denied this edit call.", and a weaker model retried it, or the same change by
+  another tool, again and again. It now adds "Do not retry it or do the same another way: stop and ask the user how to
+  go on." A deny with a note passes the note on as before.
+
 - **Subagents and background jobs** (CORE-127, CORE-128; D-100; `docs/subagents.md`; from the `subagents-branch`, ported
   onto the permission layer): the `subagent` tool, pi's: one agent and task, several side by side (up to 8, four at a
   time) or a chain with `{previous}`, run by child agents with their own context that return a final report and a usage

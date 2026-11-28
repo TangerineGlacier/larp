@@ -38,8 +38,9 @@ const (
 	// MaxTasks is the most tasks one call may run (pi's limit).
 	MaxTasks = 8
 	// maxParallel is how many of them run at once.
-	maxParallel     = 4
-	defaultMaxTurns = 30
+	maxParallel = 4
+	// DefaultMaxTurns caps a child when Options.MaxTurns is 0.
+	DefaultMaxTurns = 30
 	defaultTimeout  = 10 * time.Minute
 	maxReportBytes  = 50 * 1024
 	maxProgressArgs = 100
@@ -78,6 +79,9 @@ type Options struct {
 	Builtin builtin.Options
 	// MaxTurns caps a child; 0 means 30.
 	MaxTurns int
+	// CurrentMaxTurns, when set, is asked as each child starts and wins over MaxTurns when it
+	// returns more than 0, so a changed setting applies to the next child.
+	CurrentMaxTurns func() int
 	// Timeout caps a child; 0 means 10 minutes.
 	Timeout time.Duration
 	// Logger receives diagnostics; nil discards them.
@@ -90,7 +94,7 @@ type Extension struct{ opts Options }
 // New returns the extension.
 func New(opts Options) *Extension {
 	if opts.MaxTurns <= 0 {
-		opts.MaxTurns = defaultMaxTurns
+		opts.MaxTurns = DefaultMaxTurns
 	}
 	if opts.Timeout <= 0 {
 		opts.Timeout = defaultTimeout
@@ -454,14 +458,32 @@ func (e *Extension) child(ctx context.Context, api contract.ExtensionAPI, st *pa
 		exts = e.opts.Inherit(Parent{CustomEntries: api.CustomEntries, Messages: st.snapshot()})
 	}
 	tc.Update(contract.ToolUpdate{Kind: contract.UpdateProgress, Message: fmt.Sprintf("%s started: %s", tag, c.Task)})
+	status := Status{Index: idx, Tag: tag, Task: c.Task, State: "running"}
+	var statusMu sync.Mutex // OnEvent may be called from the child's goroutines
+	sendStatus := func(change func(*Status)) {
+		statusMu.Lock()
+		change(&status)
+		data, err := json.Marshal(StatusUpdate{Child: status})
+		statusMu.Unlock()
+		if err == nil {
+			tc.Update(contract.ToolUpdate{Kind: contract.UpdateDetails, Details: data})
+		}
+	}
+	sendStatus(func(*Status) {})
 
+	maxTurns := e.opts.MaxTurns
+	if e.opts.CurrentMaxTurns != nil {
+		if n := e.opts.CurrentMaxTurns(); n > 0 {
+			maxTurns = n
+		}
+	}
 	res := e.opts.Run(ctx, contract.TaskOptions{
 		Prompt:       prompt,
 		CWD:          tc.CWD,
 		Env:          tc.Env,
 		Provider:     prov,
 		Tools:        e.tools(a),
-		MaxTurns:     e.opts.MaxTurns,
+		MaxTurns:     maxTurns,
 		Timeout:      e.opts.Timeout,
 		Extensions:   exts,
 		SystemPrompt: strings.TrimSpace(basePrompt + "\n\n" + a.Prompt),
@@ -469,8 +491,14 @@ func (e *Extension) child(ctx context.Context, api contract.ExtensionAPI, st *pa
 		Approver:     approver,
 		Logger:       e.opts.Logger,
 		OnEvent: func(ev contract.Event) {
-			if s, ok := ev.(*contract.ToolExecutionStart); ok {
-				tc.Update(contract.ToolUpdate{Kind: contract.UpdateProgress, Message: fmt.Sprintf("%s: %s %s", tag, s.ToolName, shorten(string(s.Args), maxProgressArgs))})
+			switch ev := ev.(type) {
+			case *contract.ToolExecutionStart:
+				tc.Update(contract.ToolUpdate{Kind: contract.UpdateProgress, Message: fmt.Sprintf("%s: %s %s", tag, ev.ToolName, shorten(string(ev.Args), maxProgressArgs))})
+				sendStatus(func(s *Status) { s.LastTool = ev.ToolName })
+			case *contract.TurnStart:
+				sendStatus(func(s *Status) { s.Turns = ev.Turn })
+			case *contract.UsageReport:
+				sendStatus(func(s *Status) { s.Tokens = ev.Cumulative.InputTokens + ev.Cumulative.OutputTokens })
 			}
 		},
 	})
@@ -478,6 +506,13 @@ func (e *Extension) child(ctx context.Context, api contract.ExtensionAPI, st *pa
 		c.Session = res.SessionID
 	}
 	c.EndReason, c.ToolCalls, c.DurationMs, c.Usage = string(res.EndReason), res.ToolCallCount, res.DurationMs, res.Usage
+	defer sendStatus(func(s *Status) {
+		s.State = "done"
+		if c.Error != "" {
+			s.State = "failed"
+		}
+		s.Tokens = c.Usage.InputTokens + c.Usage.OutputTokens
+	})
 	report := finalText(res.FinalMessage)
 	switch res.EndReason {
 	case contract.EndCompleted, "hook":
@@ -485,7 +520,7 @@ func (e *Extension) child(ctx context.Context, api contract.ExtensionAPI, st *pa
 			report = "(the subagent finished without a report)"
 		}
 	case contract.EndMaxTurns:
-		report = strings.TrimSpace(report + fmt.Sprintf("\n\n[The subagent stopped after reaching its turn limit (%d); the work may be incomplete.]", e.opts.MaxTurns))
+		report = strings.TrimSpace(report + fmt.Sprintf("\n\n[The subagent stopped after reaching its turn limit (%d); the work may be incomplete.]", maxTurns))
 	default:
 		c.Error = fmt.Sprintf("the subagent ended with %q", res.EndReason)
 		if res.Error != "" {

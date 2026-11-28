@@ -126,8 +126,9 @@ type Options struct {
 // rpc.Options.Extensions). One Layer serves every agent of a process, so the mode a user sets
 // stays when sessions are switched; grants belong to each agent's session.
 type Layer struct {
-	mode        atomic.Value // Mode
-	allow, deny []Rule
+	mode        atomic.Value           // Mode
+	allow       atomic.Pointer[[]Rule] // the allow rules; SetAllow replaces them
+	deny        []Rule
 	projectDeny []Rule
 	dirs        []string // permissions.additionalDirectories, absolute
 	secrets     []string // Options.Secrets, absolute
@@ -146,9 +147,11 @@ func New(opts Options) (*Layer, error) {
 	}
 	l := &Layer{home: opts.Home, overrideCWD: opts.Config.AllowWritesOutsideCWD, auto: opts.Auto, log: opts.Logger}
 	var err error
-	if l.allow, err = parseRules(opts.Config.Allow); err != nil {
+	var allow []Rule
+	if allow, err = parseRules(opts.Config.Allow); err != nil {
 		return nil, err
 	}
+	l.allow.Store(&allow)
 	if l.deny, err = parseRules(opts.Config.Deny); err != nil {
 		return nil, err
 	}
@@ -196,6 +199,35 @@ func (l *Layer) Mode() Mode { return l.mode.Load().(Mode) }
 // AutoReady reports whether auto mode has a classifier to decide with. Without one it asks about
 // every call no rule settles, as ask mode does.
 func (l *Layer) AutoReady() bool { return l.auto != nil }
+
+// allowList is the allow rules in effect.
+func (l *Layer) allowList() []Rule {
+	if p := l.allow.Load(); p != nil {
+		return slices.Clone(*p)
+	}
+	return nil
+}
+
+// Allow returns the allow rules in effect (permissions.allow), in the syntax ParseRule reads.
+func (l *Layer) Allow() []string {
+	rules := l.allowList()
+	out := make([]string, len(rules))
+	for i, r := range rules {
+		out[i] = r.String()
+	}
+	return out
+}
+
+// SetAllow replaces the allow rules (after settings.json changed); it applies from the next tool
+// call, for every agent of the process. Rules that do not parse leave the old ones in place.
+func (l *Layer) SetAllow(rules []string) error {
+	parsed, err := parseRules(rules)
+	if err != nil {
+		return err
+	}
+	l.allow.Store(&parsed)
+	return nil
+}
 
 // SetMode changes the mode for every agent the layer serves, from the next tool call on.
 func (l *Layer) SetMode(m Mode) error {
@@ -547,10 +579,16 @@ func (l *Layer) denied(c Call) string {
 // allowed reports whether rules settle the call as allowed: grants, allow rules, and the
 // built-in reads.
 func (l *Layer) allowed(c Call, grants []Rule) bool {
-	rules := append(slices.Clone(l.allow), grants...)
+	rules := append(l.allowList(), grants...)
 	// A rule for the whole tool allows every call of it, even one that cannot be analysed:
 	// whoever wrote it chose that. Deny rules were checked first.
-	if slices.ContainsFunc(rules, func(r Rule) bool { return ruleCovers(r.Tool, c.ToolName) && len(r.Prefix) == 0 }) {
+	if slices.ContainsFunc(rules, func(r Rule) bool { return ruleCovers(r.Tool, c.ToolName) && len(r.Prefix) == 0 && r.Under == "" }) {
+		return true
+	}
+	// A write or edit rule limited to a directory allows the tool's calls on files in it, unless
+	// the file can hold credentials (TUI-013).
+	if slices.Contains(scopedTools, c.ToolName) && c.Path != nil && len(c.Sensitive) == 0 &&
+		slices.ContainsFunc(rules, func(r Rule) bool { return r.Tool == c.ToolName && r.Under != "" && ancestorOrSelf(r.Under, c.Path.Abs) }) {
 		return true
 	}
 	if c.ToolName == delegateTool || slices.Contains(ownJobTools, c.ToolName) {
@@ -613,7 +651,7 @@ func (l *Layer) ask(api contract.ExtensionAPI, st *session, c Call, grants []Rul
 
 	if c.Bash != nil {
 		cmd := commandOf(c.Args)
-		uncovered, why := l.bashVerdict(c.Bash, append(slices.Clone(l.allow), grants...))
+		uncovered, why := l.bashVerdict(c.Bash, append(l.allowList(), grants...))
 		req.Title = "Run a shell command?"
 		if c.ToolName == bgStartTool {
 			req.Title = "Run a shell command in the background?"

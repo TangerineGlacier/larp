@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"os"
 	"testing"
 
 	"github.com/TangerineGlacier/larp/core/app"
@@ -11,6 +12,10 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"go.uber.org/goleak"
 )
+
+// Tests do not depend on the local model servers this machine runs (llama.cpp, LM Studio,
+// Ollama): discovery is off unless a test turns it on.
+func init() { _ = os.Setenv("LARP_NO_LOCAL_DISCOVERY", "1") }
 
 // plain strips styling, so tests can look for text that the renderers colour word by word.
 func plain(s string) string { return ansi.Strip(s) }
@@ -28,7 +33,7 @@ func verifyNoLeaks(t *testing.T) {
 
 // newRuntime assembles an interactive runtime on p in a temporary home and directory, with the
 // session in memory. Its permission mode is off unless mode says otherwise.
-func newRuntime(t *testing.T, p contract.Provider, mode permission.Mode) *app.Runtime {
+func newRuntime(t testing.TB, p contract.Provider, mode permission.Mode) *app.Runtime {
 	t.Helper()
 	if mode == "" {
 		mode = permission.ModeOff

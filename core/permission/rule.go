@@ -72,7 +72,7 @@ func (c Config) Validate() error {
 			if err != nil {
 				return fmt.Errorf("permissions.%s: %w", list.name, err)
 			}
-			if rule.Dir != "" && list.name == "deny" {
+			if (rule.Dir != "" || rule.Under != "") && list.name == "deny" {
 				return fmt.Errorf("permissions.deny: %q: a directory rule can only allow", r)
 			}
 		}
@@ -97,7 +97,13 @@ type Rule struct {
 	Prefix []string
 	// Dir is the absolute directory of a directory rule.
 	Dir string
+	// Under is, for write and edit, the absolute directory a rule is limited to: "edit(/repo/docs)"
+	// allows edits of files in it and below (TUI-013). Only allow rules take one.
+	Under string
 }
+
+// scopedTools are the tools whose rules may name a directory.
+var scopedTools = []string{"write", "edit"}
 
 // DirRule is the rule name of a directory rule.
 const DirRule = "dir"
@@ -127,8 +133,15 @@ func ParseRule(s string) (Rule, error) {
 		}
 		return Rule{Dir: filepath.Clean(dir)}, nil
 	}
+	if slices.Contains(scopedTools, name) {
+		dir := strings.TrimSpace(strings.TrimSuffix(rest, ")"))
+		if !filepath.IsAbs(dir) && !strings.HasPrefix(dir, "/") {
+			return Rule{}, fmt.Errorf("rule %q: the directory must be an absolute path", s)
+		}
+		return Rule{Tool: name, Under: filepath.Clean(dir)}, nil
+	}
 	if name != "bash" {
-		return Rule{}, fmt.Errorf("rule %q: only bash rules take a command prefix", s)
+		return Rule{}, fmt.Errorf("rule %q: only bash rules take a command prefix, and write and edit rules a directory", s)
 	}
 	prefix := strings.Fields(strings.TrimSuffix(rest, ")"))
 	if len(prefix) == 0 {
@@ -141,6 +154,9 @@ func ParseRule(s string) (Rule, error) {
 func (r Rule) String() string {
 	if r.Dir != "" {
 		return DirRule + "(" + r.Dir + ")"
+	}
+	if r.Under != "" {
+		return r.Tool + "(" + r.Under + ")"
 	}
 	if len(r.Prefix) == 0 {
 		return r.Tool

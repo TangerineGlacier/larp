@@ -1,0 +1,5 @@
+{"turns": [
+  {"toolCalls": [{"name": "bash", "args": {"command": "echo made > made.txt"}}], "usage": {"input": 10, "output": 6}},
+  {"toolCalls": [{"name": "bash", "args": {"command": "echo again > again.txt"}}], "usage": {"input": 10, "output": 6}},
+  {"text": "One file written, one refused.", "usage": {"input": 10, "output": 6}}
+]}

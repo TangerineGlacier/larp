@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -11,8 +12,10 @@ import (
 	"strings"
 
 	"github.com/TangerineGlacier/larp/core/agent"
+	"github.com/TangerineGlacier/larp/core/background"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/execenv"
+	"github.com/TangerineGlacier/larp/core/permission"
 	"github.com/TangerineGlacier/larp/core/session"
 	"github.com/TangerineGlacier/larp/core/subagent"
 )
@@ -23,6 +26,59 @@ func (r *Runtime) Sessions(ctx context.Context) ([]contract.SessionSummary, erro
 	// The sessions of subagents are linked from their parent's and are not offered as sessions to
 	// continue.
 	return slices.DeleteFunc(list, func(s contract.SessionSummary) bool { return subagent.IsChildSession(s.Name) }), err
+}
+
+// FindSession returns the ID of the session that ref names: a session ID, else the name a
+// session of the working directory was given (/name; the newest one when the name was reused),
+// else a prefix of one of its IDs that no other session shares.
+func (r *Runtime) FindSession(ctx context.Context, ref string) (string, error) {
+	return findSession(ctx, r.store, r.env.CWD(), ref)
+}
+
+func findSession(ctx context.Context, store contract.SessionStore, cwd, ref string) (string, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return "", errors.New("no session given")
+	}
+	list, err := store.List(ctx, contract.ListFilter{CWD: cwd})
+	if err != nil {
+		return "", err
+	}
+	list = slices.DeleteFunc(list, func(s contract.SessionSummary) bool { return subagent.IsChildSession(s.Name) })
+	for _, s := range list {
+		if s.ID == ref {
+			return s.ID, nil
+		}
+	}
+	// A full ID of a session of another directory still opens, as it always has.
+	if !strings.ContainsAny(ref, `/\*?[`) {
+		if s, err := store.Open(ctx, ref); err == nil {
+			return s.Header().ID, nil
+		}
+	}
+	for _, s := range list { // newest first, so a reused name finds its latest session
+		if s.Name == ref {
+			return s.ID, nil
+		}
+	}
+	for _, s := range list {
+		if strings.EqualFold(s.Name, ref) {
+			return s.ID, nil
+		}
+	}
+	var matches []string
+	for _, s := range list {
+		if strings.HasPrefix(s.ID, ref) {
+			matches = append(matches, s.ID)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return "", fmt.Errorf("no session %s in this directory (by name or ID)", ref)
+	case 1:
+		return matches[0], nil
+	}
+	return "", fmt.Errorf("%q matches %d session IDs; give more of the ID", ref, len(matches))
 }
 
 // NewSession starts a new, empty session on the current model.
@@ -267,3 +323,127 @@ func discardIfEmpty(s contract.Session, logger *slog.Logger) {
 }
 
 func modelRef(m contract.ModelInfo) string { return m.Provider + "/" + m.ID }
+
+// Children returns the subagents this session ran (its larp.subagent entries on the current
+// branch), oldest first.
+func (r *Runtime) Children() []subagent.Child {
+	path, err := r.Session().PathTo("")
+	if err != nil {
+		return nil
+	}
+	var out []subagent.Child
+	for _, e := range path {
+		if c, ok := subagent.EntryOf(e); ok {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// ChildMessages returns the messages of a subagent's own session, read only: nothing is written
+// to it.
+func (r *Runtime) ChildMessages(ctx context.Context, id string) (contract.Messages, error) {
+	s, err := r.store.Open(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	msgs, _, err := s.BuildContext()
+	return msgs, err
+}
+
+// Jobs lists the current session's background jobs, oldest first.
+func (r *Runtime) Jobs() []background.Job {
+	if r.bg == nil {
+		return nil
+	}
+	return r.bg.Jobs()
+}
+
+// JobOutput returns the output a background job has kept.
+func (r *Runtime) JobOutput(id int) (string, error) {
+	if r.bg == nil {
+		return "", fmt.Errorf("no background job %d", id)
+	}
+	return r.bg.Output(id)
+}
+
+// KillJob stops a background job.
+func (r *Runtime) KillJob(ctx context.Context, id int) error {
+	if r.bg == nil {
+		return fmt.Errorf("no background job %d", id)
+	}
+	return r.bg.Kill(ctx, id)
+}
+
+// AllowRules returns the allow rules saved in settings.json (permissions.allow), which apply to
+// every session.
+func (r *Runtime) AllowRules() []string {
+	if r.perms == nil {
+		return nil
+	}
+	return r.perms.Allow()
+}
+
+// AddAllowRule saves rule to settings.json's permissions.allow and applies it at once (TUI-013).
+// Rules go in the user's own settings only: a project's .larp/settings.json can only deny.
+func (r *Runtime) AddAllowRule(rule string) error {
+	if _, err := permission.ParseRule(rule); err != nil {
+		return err
+	}
+	rules := r.AllowRules()
+	if slices.Contains(rules, rule) {
+		return nil
+	}
+	return r.saveAllow(append(rules, rule))
+}
+
+// RemoveAllowRule removes rule from settings.json's permissions.allow, at once. It reports whether
+// the rule was there.
+func (r *Runtime) RemoveAllowRule(rule string) (bool, error) {
+	rules := r.AllowRules()
+	i := slices.Index(rules, rule)
+	if i < 0 {
+		return false, nil
+	}
+	return true, r.saveAllow(slices.Delete(rules, i, i+1))
+}
+
+func (r *Runtime) saveAllow(rules []string) error {
+	if r.perms == nil {
+		return errors.New("no permission layer")
+	}
+	data, err := json.Marshal(rules)
+	if err != nil {
+		return err
+	}
+	if len(rules) == 0 {
+		data = nil
+	}
+	if err := r.SaveSetting([]string{"permissions", "allow"}, data); err != nil {
+		return err
+	}
+	return r.perms.SetAllow(rules)
+}
+
+// SessionGrants returns the rules "allow always" answers added to this session (its
+// larp.permission_grant entries), oldest first.
+func (r *Runtime) SessionGrants() []string {
+	path, err := r.Session().PathTo("")
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range path {
+		ce, ok := e.(*contract.CustomEntry)
+		if !ok || ce.CustomType != permission.GrantEntryType {
+			continue
+		}
+		var g struct {
+			Rule string `json:"rule"`
+		}
+		if json.Unmarshal(ce.Data, &g) == nil && g.Rule != "" && !slices.Contains(out, g.Rule) {
+			out = append(out, g.Rule)
+		}
+	}
+	return out
+}
