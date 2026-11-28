@@ -69,7 +69,7 @@ at the end of every section and in the [documentation map](#33-documentation-map
 | **Binaries** | `larp` (CLI + interactive TUI), `larp-rpc` (JSON lines over stdin/stdout) |
 | **Contract version** | `2.0.0` (pi-shaped messages, sessions and RPC); `2.1.0` additive changes pending for the close of Phase 3 |
 | **Release** | `core/v1.0.0-rc.1` on contract 2.0.0 (2026-11-15) |
-| **Providers** | Anthropic, OpenAI, Google, OpenRouter, Groq, Mistral, xAI, DeepSeek, Cerebras, Ollama (through [Bifrost](https://github.com/maximhq/bifrost)) |
+| **Providers** | Anthropic, OpenAI, Google, OpenRouter, Groq, Mistral, xAI, DeepSeek, Cerebras (through [Bifrost](https://github.com/maximhq/bifrost)); local llama.cpp, LM Studio and Ollama with no setup; any OpenAI-compatible server via `/providers` |
 | **Platforms** | Linux, macOS, Windows (all tested in CI with `-race`) |
 | **Home directory** | `$LARP_HOME`, default `~/.larp` |
 
@@ -101,9 +101,10 @@ at the end of every section and in the [documentation map](#33-documentation-map
 | Approvals (`Ask`/`Approver`), permission modes and rules, auto mode (Sprints 15–16) | Implemented |
 | Routing: model tiers, verify-then-escalate, request router, routing eval (Sprint 17) | Implemented |
 | Context: cache breakpoints, cache stats, eviction, decision compactor, context eval (Sprint 18) | Implemented; eviction and decision compaction stay in shadow (D-099) |
-| Subagents and background jobs (PLAN S1, CORE-127/128) | Implemented in `larp`; not yet in `larp-rpc` |
-| Interactive TUI, Sprint T1 (app.Runtime, /model, /login, approvals) | Done |
-| TUI Sprints T2 (editor, sessions, footer, transcript) and T3 (RPC approvals, rules, custom providers, speed, light terminals) | Planned / in progress |
+| Subagents and background jobs (PLAN S1, CORE-127/128) | Implemented in `larp` and `larp-rpc` |
+| Model catalog from models.dev at run time (CORE-129/130) | Implemented |
+| Interactive TUI, Sprints T1–T4 (app.Runtime, models and keys, approvals and rules, editor, sessions, footer, diffs, thinking, collapsible output, model picker, settings view, images, subagent and job views, custom providers, local models, speed, light terminals) | Done |
+| TUI backlog TUI-028–034 (`!command`, `/compact`, `/export`, `/larp`, `$EDITOR`, `/providers`) | Done |
 | Sprint 19: cache warmer, `tool_search` over deferred tools, tool shortlist, skill selection, error classes | Planned |
 | Sprint 20: MCP client, tool-selection eval, Phase 3 release | Planned |
 | Agentic memory (PLAN D4), multi-agent teams (F1), telemetry (L2) | Not ticketed |
@@ -162,7 +163,11 @@ larp -p "fix the failing test"                       # print mode: prints the fi
 larp -p --model sonnet:high --mode json "…"          # every event as a JSON line
 git diff | larp -p "review this diff"                # piped input joins the first message
 larp -c -p "now update the docs"                     # continue the latest session in this directory
+larp --resume                                        # choose a session of this directory in the TUI
+larp --resume <name|id>                              # resume one by name, ID, ID prefix or .jsonl path
 ```
+
+No key at all? Start llama.cpp, LM Studio or Ollama and pick its model in `/model` ([Local models](#local-models)).
 
 > **Note.** In print mode the default permission mode (`ask`) has nobody to ask, so `larp -p` **refuses a command that
 > changes things** unless you pass `--approve-tty`, add allow rules, or pass `--permission-mode off` (ideally in a
@@ -188,10 +193,10 @@ Without `-p`, `larp` opens the [interactive TUI](#5-the-interactive-tui). With `
 | `--thinking` | | Thinking level: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` |
 | `-C`, `--cwd` | `.` | Working directory for the agent's tools |
 | `-c`, `--continue` | false | Continue the most recent session in the working directory |
-| `-r`, `--resume` | | Resume a session by ID or `.jsonl` path |
+| `-r`, `--resume` | | Resume a session by name (case-insensitive; the newest if reused), ID, unique ID prefix or `.jsonl` path. Without a value, opens the TUI on this directory's session list (refused with `-p`, `-c`, `--no-session` or a message) |
 | `--no-session` | false | Do not save the session |
 | `--home` | `$LARP_HOME` or `~/.larp` | L.A.R.P. home for sessions and settings |
-| `--max-turns` | 0 (default 50) | Maximum turns per message |
+| `--max-turns` | 0 | Maximum turns per message (0 = `maxTurns` in settings, else 50) |
 | `--max-output-tokens` | 0 | Cap each response's output tokens below the model's limit (0 = `maxOutputTokens` in settings, else the model's limit). OpenRouter reserves credit for the whole limit, so a small balance needs a cap |
 | `--compactor` | `digest` | Context compaction: `digest` (deterministic) or `summary` (asks the model, falls back to digest) |
 | `--mock` | | Replay a MockProvider script instead of a real model (testing) |
@@ -214,35 +219,53 @@ Without `-p`, `larp` opens the [interactive TUI](#5-the-interactive-tui). With `
 - **Skills** can be sent directly: `larp -p "/skill:<name> …"`.
 - **Approvals with no one to ask**: in `-p` mode without `--approve-tty` a call that would ask is refused and the model is
   told it needs the user's approval and not to retry unchanged.
+- **Replies that stop short say why**: a reply cut off at the output limit, an empty reply, a provider failure (with
+  what to do) or the turn limit prints a note on stderr.
+- **Stopping**: ctrl+c or SIGTERM stops `larp -p` at once (exit code 130), even while it reads a pipe that never closes;
+  a second one quits whatever larp is doing.
 
 ---
 
 ## 5. The interactive TUI
 
-`larp` without `-p` opens a Bubble Tea TUI (`core/cmd/larp/internal/tui`) built over `app.Runtime`. Assistant replies
-are rendered as Markdown with Glamour; code blocks are syntax-highlighted with Chroma.
+`larp` without `-p` opens a Bubble Tea TUI (`core/cmd/larp/internal/tui`) built over `app.Runtime`. It starts on a
+screen with the LARP logo. Assistant replies are rendered as Markdown with Glamour, code blocks are syntax-highlighted
+with Chroma, `edit` and `write` calls show as diffs, thinking blocks show folded, and tool output collapses to one line
+(ctrl+o expands the latest). A resumed session renders like the live run. The footer shows the model, context use
+against the window, cost, cache hit ratio and thinking level.
 
 ### Slash commands
 
-`/` opens a completion menu.
+`/` opens a completion menu, which also completes arguments. `/help` lists the commands in groups.
 
-| Command | Arguments | What it does |
-|---|---|---|
-| `/help` | | List the commands |
-| `/model` | `[provider/id[:level]]` | Pick a model from a picker, or switch to one directly |
-| `/login` | `[provider]` | Store an API key in `$LARP_HOME/auth.json` (takes precedence over the environment variable) |
-| `/logout` | `<provider>` | Remove a provider's stored API key |
-| `/permissions` (alias `/approvals`) | `[ask\|auto\|off\|save]` | Set the permission mode for the session; `save` writes it to `permissions.mode` |
-| `/thinking` | `[level]` | Set the thinking level: `off`, `minimal`, `low`, `medium`, `high` |
-| `/resume` | `[session-id]` | Pick a session of this directory to continue |
-| `/new` | | Start a new session |
-| `/fork` | | Branch a new session from an earlier message |
-| `/name` | `<text>` | Name this session |
-| `/copy` | `[n]` | Copy code block *n* (default: the last one) |
-| `/quit`, `/exit` | | Leave larp (also `:q`, ctrl+c) |
-| `/skill:<name>` | `…` | Not a command: expanded by the runtime into the skill's instructions and sent to the model |
+| Group | Command | Arguments | What it does |
+|---|---|---|---|
+| Model | `/model` | `[provider/id[:level]]` | Pick a model (each provider's newest first, deprecated ones hidden, recent models on top), or switch directly |
+| Model | `/login` | `[provider]` | Store an API key in `$LARP_HOME/auth.json` (wins over the environment variable) |
+| Model | `/logout` | `<provider>` | Remove a stored key |
+| Model | `/providers` | | Add, edit, refresh or remove OpenAI-compatible providers ([Custom providers](#custom-providers)) |
+| Model | `/thinking` | `[level]` | `off`, `minimal`, `low`, `medium`, `high` (ctrl+t cycles) |
+| Permissions | `/permissions` | `[ask\|auto\|off\|save]` | Set the mode for the session; `save` makes it the default |
+| Permissions | `/approvals` | | List saved always-allow rules and this session's grants; remove a saved rule |
+| Session | `/resume` | `[name\|id]` | Pick a session of this directory, or resume one by name or ID |
+| Session | `/new` | | Start a new session |
+| Session | `/fork` | | Branch a new session from an earlier message |
+| Session | `/name` | `<text>` | Name this session |
+| Session | `/larp` | `[notes]` | Explore the repo read-only and write or improve the project's `AGENTS.md` (larp's `/init`) |
+| Session | `/compact` | `[focus]` | Compact the context now; the text says what to keep. esc stops it |
+| Agents | `/children` | | List this session's subagents; open one's transcript |
+| Agents | `/jobs` | | List background jobs; show one's output or kill it (ctrl+x) |
+| Transcript | `/export` | `[path\|clipboard]` | Save the conversation as Markdown (`larp-<name>-<time>.md` here by default; asks before overwriting), or copy it |
+| Transcript | `/copy` | `[n]` | Copy code block *n* (default: the last) |
+| Transcript | `/expand`, `/collapse` | | Show every tool output, diff and thinking block whole, or fold them back |
+| Other | `/editor` | | Write the prompt in `$VISUAL` / `$EDITOR` (ctrl+g) |
+| Other | `/settings` | | Change settings (model, permissions, context, agents, display) and save them to `settings.json` |
+| Other | `/help` | | List the commands |
+| Other | `/quit`, `/exit` | | Leave larp (also `:q`, ctrl+c twice) |
+| | `/skill:<name>` | `…` | Not a command: expanded into the skill's instructions and sent to the model |
 
-Grants ("allow always") stay with the session they were given in.
+While a `!` command runs, `/new`, `/resume`, `/fork`, `/larp` and `/compact` wait for it. Grants stay with the session
+they were given in.
 
 ### Keys
 
@@ -253,28 +276,48 @@ Grants ("allow always") stay with the session they were given in.
 | shift+enter, ctrl+j | Insert a newline |
 | ↑ / ↓, ctrl+p / ctrl+n | Recall earlier prompts (or move in a menu) |
 | tab | Complete from the menu |
-| esc | Close a menu; while running, abort the run |
+| esc | Close a menu; while running, stop the run |
+| ctrl+c | Stop the run (and cancel an open question); a second ctrl+c within 2 s quits |
 | shift+tab (⇧tab) | Cycle the permission mode `ask` → `auto` → `off` |
 | ctrl+t | Cycle the thinking level |
+| ctrl+o | Expand the latest tool output, diff or thinking block |
+| ctrl+g | Write the prompt in `$EDITOR` |
+| ctrl+v | Paste an image from the clipboard into the prompt (backspace on an empty prompt removes the last) |
 | ctrl+y | Copy the last code block |
-| pgup / pgdown | Scroll the transcript |
-| ctrl+c | Quit |
+| pgup / pgdown, mouse wheel | Scroll the transcript |
+
+### Running commands yourself (`!`)
+
+`!command` runs a shell command in the working directory, with the bash tool's environment and output limits but no
+timeout, and without a model turn. It shows like a bash call and joins the conversation, so the model sees it next turn;
+`!!command` keeps it from the model. esc or ctrl+c stops it. You typed it, so the permission layer does not judge it.
 
 ### The approval dialog
 
-Before a tool call that the permission layer decides to ask about, the dialog shows the call (the command, an edit's
-`-`/`+` lines) and you answer:
+Before a tool call that the permission layer asks about, the dialog shows the call (the command, an edit's diff) and you
+answer:
 
 | Key | Answer |
 |---|---|
 | **y** | Allow once |
-| **a** | Allow always: adds the rule shown (such as `bash(npm test)`, or `dir(/var/log)` for reads outside the project) for the rest of the session |
-| **n** / esc | Deny, with an optional note to the model (enter denies with the note, esc denies without one) |
-| tab / arrows / h j k l | Move between choices |
+| **a** | Allow always. Offers how wide the rule is, narrowest first: the exact command, its first words (`bash(go test)`) or the whole tool; for `write`/`edit`, the file's directory (`edit(/repo/docs)`) or the whole tool; for reads outside the project, the directory (`dir(/var/log)`) |
+| **s** (when choosing the rule) | Also save the rule to `permissions.allow` in `$LARP_HOME/settings.json`, so it applies to every session |
+| **n** / esc | Deny, with an optional note to the model (enter denies with the note, esc without) |
+| ctrl+c | Stop the run |
 
-A subagent's questions arrive in the same dialog, titled `Subagent <name>: …`. While a dialog is open, pastes go nowhere;
-a paste into the `/login` key prompt or a picker's filter goes there, not into the editor behind it. Switching to `auto`
-without a classifier set up tells you it asks like `ask` mode.
+A deny without a note tells the model not to retry or do the same another way, but to stop and ask you. A subagent's
+questions arrive in the same dialog, titled `Subagent <name>: …`. While a dialog is open, pastes go nowhere.
+
+### Notices, themes and logs
+
+- A reply that stops short says why in the transcript: cut off at the output limit, empty, thinking without answering,
+  a provider failure (rate limit, overloaded, auth, network, still too long after compacting, a dropped stream), or the
+  turn limit. After 30 s without an event from the model the status bar says so.
+- An automatic compaction with nothing to do is a one-time note, not an error.
+- The TUI follows the terminal's background, with a Catppuccin Latte palette on light terminals. `LARP_THEME=light` or
+  `dark`, or `tui.theme` in settings, chooses one.
+- While it runs, logs go to `$LARP_HOME/logs/larp.log` (`-v` for debug), and warnings also show in the status bar.
+- Long transcripts stay fast: a streaming frame in a 2,000-message session takes about 1.2 ms ([§27](#27-performance)).
 
 ---
 
@@ -296,10 +339,54 @@ each provider with `contract.RegisterProvider`.
 | `xai` | `XAI_API_KEY` |
 | `deepseek` | `DEEPSEEK_API_KEY` |
 | `cerebras` | `CEREBRAS_API_KEY` |
-| `ollama` | none; endpoint from `OLLAMA_HOST`, default `http://localhost:11434` |
+| `ollama` | none; `OLLAMA_HOST`, default `localhost:11434` |
+| `llamacpp` | none; `llama serve` on :9931, else `llama-server` on :8080; `LLAMACPP_HOST` overrides |
+| `lmstudio` | none; :1234; `LMSTUDIO_HOST` overrides |
+| custom (`/providers`) | `apiKeyEnv`, default `LARP_<NAME>_API_KEY`, or none for a keyless server |
 
 A key stored with `/login` in `$LARP_HOME/auth.json` (pi's shape, mode 0600; D-086) takes precedence over the
 environment variable.
+
+### Local models
+
+No configuration is needed. At start larp asks each local server which models it serves: llama.cpp, LM Studio, Ollama's
+pulled models, and any keyless provider in `settings.json` that lists none. They show in `/model` as `llamacpp/…`,
+`lmstudio/…` and `ollama/…`. For llama.cpp and LM Studio it also reads the context size the server really runs at
+(`/slots`, `/v1/models` meta, `/props`; `/api/v0/models`), so compaction fires at the right window. Embedding models are
+left out. `LARP_NO_LOCAL_DISCOVERY=1` stops the probes.
+
+A model that reports no context window is compacted at `compaction.defaultContextWindow` (default 128k, also in
+`/settings`); a smaller real window still compacts on the provider's overflow error. The footer shows the window used.
+
+### Custom providers
+
+Any OpenAI-compatible server (a proxy, vLLM, LM Studio, a company gateway) can be added in the TUI with `/providers`:
+
+1. Its name, base URL, whether it takes a key, and the key.
+2. The model ID, or several (optional). Left empty, every model the server lists (`GET /v1/models`) is taken and
+   `/model` opens on them; a keyless server left empty has its models asked at each start.
+3. Options for those models: context window (`32000`, `32k`, `1M`), output limit, reasoning, images, and for a server
+   with a key, the key's environment variable. An empty answer keeps larp's default (the server's window, else 128k; an
+   output limit of 8,192, or a quarter of a window under 32k; no reasoning; no images; `LARP_<NAME>_API_KEY`). An output
+   limit that does not fit the window is refused.
+
+It is saved to `settings.json` (the key to `auth.json`) and is in `/model` and `/login` at once, with no restart. The same
+list edits a provider, refreshes its models, or removes it with its stored key. By hand:
+
+```json
+{
+  "providers": {
+    "lm-studio": {
+      "baseUrl": "http://localhost:1234/v1",
+      "keyless": true,
+      "models": ["qwen3-coder-30b", {"id": "big", "name": "Big", "contextWindow": 131072, "maxTokens": 16384, "reasoning": true, "images": false}]
+    },
+    "gateway": { "baseUrl": "https://llm.example.com/v1", "apiKeyEnv": "GATEWAY_KEY", "models": ["gpt-x"] }
+  }
+}
+```
+
+Custom providers resolve like built-in ones, in the TUI and in `larp-rpc`.
 
 ### Model references
 
@@ -318,9 +405,21 @@ A typo gets "did you mean" suggestions. `larp-rpc --provider p --model m` uses a
 
 ### The model catalog
 
-`core/catalog/models.json` is pi's model catalog (context windows, output limits, prices, reasoning support), exported
-from a pinned `@earendil-works/pi-ai` release and embedded. **Never edit it by hand**; see
-[Refreshing the model catalog](#refreshing-the-model-catalog).
+What larp knows about models (context windows, output limits, prices, reasoning, release dates, deprecation) comes from
+[models.dev](https://models.dev), laid over pi's catalog (D-101). Where both list a model, models.dev wins. Only chat
+models are taken. Three layers, each over the one before:
+
+1. `core/catalog/models.json`, pi's catalog exported from a pinned `@earendil-works/pi-ai` release, plus
+   `core/catalog/modelsdev.json`, an embedded models.dev snapshot (regenerate with
+   `go run ./internal/cmd/modelsdev-snapshot`). First runs and offline machines get these.
+2. `$LARP_HOME/cache/models.dev.json`, read at startup with no network. `larp -p` and `larp-rpc` read it too.
+3. A background refresh by the TUI only, when the cached copy is from an earlier day or 8 hours old. It is checked at
+   startup and every 30 minutes while the TUI stays open. The request is `GET https://models.dev/api.json` with
+   `User-Agent: larp` and an ETag, and carries no key and nothing about you. Startup never waits for it, and a failure
+   keeps the cached or embedded copy.
+
+`LARP_NO_MODELS_FETCH=1` turns fetching off; `LARP_MODELS_URL` points at a mirror. **Never edit `models.json` by
+hand**; see [Refreshing the model catalog](#refreshing-the-model-catalog).
 
 ### Thinking levels
 
@@ -370,6 +469,8 @@ Default `~/.larp`; override with `LARP_HOME` or `--home`.
 | `agents/*.md` | User subagent definitions |
 | `sessions/<cwd-slug>/<rfc3339>_<id>.jsonl` | Session files |
 | `bin/` | Downloaded `rg` and `fd` binaries |
+| `cache/models.dev.json` | Cached model list |
+| `logs/larp.log` | TUI logs |
 
 ### Project files
 
@@ -390,12 +491,21 @@ Default `~/.larp`; override with `LARP_HOME` or `--home`.
   "defaultModel": "claude-sonnet-5-5",
   "defaultThinkingLevel": "medium",
   "maxOutputTokens": 16384,
+  "maxTurns": 50,                     // per message; --max-turns wins
+  "subagentMaxTurns": 30,
+  "recentModels": ["anthropic/claude-sonnet-5-5"],   // kept by /model
 
   // Model tiers for routing (D-090)
   "models": { "tiers": { "small": "…", "mid": "…", "frontier": "…" } },
 
-  // Compaction (pi's field names)
-  "compaction": { "enabled": true, "reserveTokens": 16384, "keepRecentTokens": 20000 },
+  // Custom OpenAI-compatible providers (/providers)
+  "providers": { "lm-studio": { "baseUrl": "http://localhost:1234/v1", "keyless": true, "models": ["qwen3-coder-30b"] } },
+
+  // TUI display
+  "tui": { "theme": "dark", "showThinking": true, "expandOutput": false },
+
+  // Compaction (pi's field names, plus the window for models that report none)
+  "compaction": { "enabled": true, "reserveTokens": 16384, "keepRecentTokens": 20000, "defaultContextWindow": 128000 },
 
   // Prompt-cache breakpoints (D-094); on by default
   "promptCache": { "enabled": true, "ttl": "5m", "messages": true },
@@ -474,7 +584,13 @@ One entry per hook: `permission`, `escalate`, `route`, `evict`, `compact` (later
 |---|---|
 | `LARP_HOME` | Home directory (default `~/.larp`) |
 | `<PROVIDER>_API_KEY` | Provider keys (see [Providers](#providers)); `GEMINI_API_KEY` also for the Gemini decision backend; `TYPESAFE_API_KEY` for System One |
-| `OLLAMA_HOST` | Ollama endpoint |
+| `OLLAMA_HOST`, `LLAMACPP_HOST`, `LMSTUDIO_HOST` | Local server endpoints (`host:port`) |
+| `LARP_<NAME>_API_KEY` | Default key variable of a custom provider |
+| `LARP_NO_LOCAL_DISCOVERY=1` | Don't probe for local model servers |
+| `LARP_NO_MODELS_FETCH=1` | Don't refresh the models.dev list |
+| `LARP_MODELS_URL` | Mirror for the models.dev list |
+| `LARP_THEME` | `light` or `dark` TUI theme |
+| `VISUAL`, `EDITOR` | Editor for ctrl+g / `/editor` |
 | `LARP_NO_DOWNLOAD=1` | Never download `rg`/`fd` |
 | `LARP_CI=1` | Tests that would skip for a missing tool fail instead |
 | `LARP_TEST_DOCKER` | Container name for the opt-in Docker tests |
@@ -533,8 +649,8 @@ the thinking level is the last `thinking_level_change` (`off` if none). An agent
 
 ### Using sessions
 
-- CLI: `larp -c` (latest in this directory), `larp -r <id|path>`, `--no-session`.
-- TUI: `/resume`, `/new`, `/fork`, `/name`.
+- CLI: `larp -c` (latest in this directory), `larp -r <name|id|prefix|path>`, `larp --resume` (pick), `--no-session`.
+- TUI: `/resume`, `/new`, `/fork`, `/name`, `/compact`, `/export` (Markdown, rendered by `core/session/export`).
 - RPC: `new_session`, `switch_session`, `fork`, `clone`, `branch`, `list_sessions`, `get_entries`, `get_tree`,
   `set_session_name`.
 - Go: `session.JSONL` store and `session.Memory` (in-memory, same interface).
@@ -672,16 +788,34 @@ not read-only (they can leak secrets).
 
 ### Rules
 
-A rule is a tool name (`edit`), `bash(<command prefix>)` matched word for word (`bash(go test)` allows `go test ./... -v`
-but not `go build` or `gotest`), or `dir(<absolute dir>)`. Deny beats allow and grants. A rule for the whole `bash`
-tool allows even opaque commands.
+A rule is one of:
+
+- a tool name (`edit`), matching every call of that tool;
+- `bash(<command prefix>)`, matched word for word (`bash(go test)` allows `go test ./... -v` but not `go build` or
+  `gotest`);
+- `edit(<absolute dir>)` or `write(<absolute dir>)`, edits or writes of files in that directory and below. These are
+  allow-only, never cover a file that can hold credentials, and are never read as a rule for the whole tool (D-102);
+- `dir(<absolute dir>)`, which in `allow` is the same as an additional directory.
+
+Deny beats allow and grants. A rule for the whole `bash` tool allows even opaque commands.
 
 ### Allow always
 
-*Allow always* adds the command as written (e.g. `bash(go test ./...)`) or the tool's name as a session grant, saved as a
-`larp.permission_grant` entry (survives resume). For a call asked about only because it reads outside the CWD, it grants
-the **directory** (`dir(/var/log)`), except for home, a filesystem root, a directory above home or the CWD, or
-credentials. Not offered for opaque/`sudo` commands, expansions in arguments, or writes outside the CWD.
+In the TUI, *allow always* offers how wide the rule is, narrowest first: the command exactly as proposed (e.g.
+`bash(go test ./...)`), its first words (`bash(go test)`) or the whole tool; for `write`/`edit` the file's directory
+(`edit(/repo/docs)`) or the whole tool. For a call asked about only because it reads outside the CWD, it grants the
+**directory** (`dir(/var/log)`), except for home, a filesystem root, a directory above home or the CWD, or credentials. Not
+offered for opaque/`sudo` commands, expansions in arguments, or writes outside the CWD.
+
+By default the rule is a session grant, saved as a `larp.permission_grant` entry (survives resume). Press **s** to also
+save it to `permissions.allow` in `$LARP_HOME/settings.json`, so it applies to every session from the next call on.
+`/approvals` lists the saved rules and the session's grants, and removes a saved rule. Rules are only ever saved to your
+own settings: a project's `.larp/settings.json` can only deny (D-102).
+
+### Commands you run yourself
+
+A `!command` in the TUI, or the RPC `bash` command, is not a tool call. You typed it, so the layer does not judge it
+(deny rules included) and nothing asks.
 
 ### When no one can be asked
 
@@ -968,8 +1102,9 @@ anything that can write runs alone.
 - The child starts with the parent's grants; grants given in a child's dialog die with it.
 - The classifier sees **your** messages, never the task text the parent's model wrote.
 - Children never get the `subagent` tool (one level).
-- Each child writes its own session (`subagent: <agent>: <task>`, `parentSession` set), hidden from `/resume` and `-c`;
-  open with `larp replay <file>`. The parent records a `larp.subagent` entry per child; **the child's cost counts in the
+- Each child writes its own session (`Subagent <agent>: <task>`, `parentSession` set), hidden from `/resume` and `-c`;
+  open it with `/children` or `larp replay <file>`. Over RPC, `list_sessions` lists them like any other; with `--memory`
+  they run unsaved. The parent records a `larp.subagent` entry per child; **the child's cost counts in the
   parent's totals**.
 - Children get the decision layer and cache breakpoints too.
 
