@@ -10,9 +10,7 @@ L.A.R.P. is a minimal, extensible **coding-agent harness** written in **Go** on 
 write, edit, bash, grep, find, ls, and more) on your code, and streams everything it does as one typed event stream that
 a terminal UI, a web UI, a benchmark or your own Go program can consume.
 
-It is a Go port of the ideas in [pi](https://github.com/earendil-works/pi) (`earendil-works/pi`, studied at commit
-`bd3c9b8` and, since Phase 2, `ab74d4624`), with no pi code copied. On top of pi's design it adds a **decision layer**:
-small, fast classifier models that decide permissions, route between cheap and expensive models, evict stale context
+It adds a **decision layer**: small, fast classifier models that decide permissions, route between cheap and expensive models, evict stale context
 and plan compaction.
 
 This page is the single, complete reference. The per-topic files in `docs/` go deeper on each area; links to them are
