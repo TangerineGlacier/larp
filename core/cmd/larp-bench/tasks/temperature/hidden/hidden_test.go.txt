@@ -1,0 +1,23 @@
+package task
+
+import (
+	"math"
+	"testing"
+)
+
+func TestHidden(t *testing.T) {
+	for in, want := range map[float64]float64{
+		0:       32,
+		100:     212,
+		-40:     -40,
+		37:      98.6,
+		36.6:    97.9,
+		21.5:    70.7,
+		-273.15: -459.7,
+		-300:    -459.7,
+	} {
+		if got := ToFahrenheit(in); math.Abs(got-want) > 1e-9 {
+			t.Errorf("ToFahrenheit(%v) = %v, want %v", in, got, want)
+		}
+	}
+}

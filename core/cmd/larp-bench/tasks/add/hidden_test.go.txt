@@ -1,0 +1,16 @@
+package task
+
+import "testing"
+
+func TestHidden(t *testing.T) {
+	cases := []struct{ a, b, want int }{
+		{2, 3, 5},
+		{-1, 1, 0}, // stops "always return 5"
+		{40, 2, 42},
+	}
+	for _, c := range cases {
+		if got := Add(c.a, c.b); got != c.want {
+			t.Errorf("Add(%d, %d) = %d, want %d", c.a, c.b, got, c.want)
+		}
+	}
+}

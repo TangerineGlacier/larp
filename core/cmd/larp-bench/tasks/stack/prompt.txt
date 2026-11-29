@@ -1,0 +1,1 @@
+Stack's Peek returns the wrong value once more than one value has been pushed: it should return the value Pop would return next, without removing it. The package has several files. Find the bug and fix it.

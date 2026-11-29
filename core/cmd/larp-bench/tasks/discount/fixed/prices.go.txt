@@ -1,0 +1,17 @@
+package task
+
+import "math"
+
+// applyDiscount is price with percent off, rounded to cents.
+func applyDiscount(price float64, percent int) float64 {
+	return math.Round(price*float64(100-percent)/100*100) / 100
+}
+
+// StudentPrice is price with 20% off, rounded to cents.
+func StudentPrice(price float64) float64 { return applyDiscount(price, 20) }
+
+// SeniorPrice is price with 30% off, rounded to cents.
+func SeniorPrice(price float64) float64 { return applyDiscount(price, 30) }
+
+// SalePrice is price with percent off, rounded to cents.
+func SalePrice(price float64, percent int) float64 { return applyDiscount(price, percent) }

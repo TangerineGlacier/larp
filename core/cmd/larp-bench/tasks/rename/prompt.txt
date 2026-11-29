@@ -1,0 +1,1 @@
+Rename the unexported function calc to an exported function named Total, in every file that uses it, and give Total a doc comment. Behaviour must not change, and the old name should not remain.

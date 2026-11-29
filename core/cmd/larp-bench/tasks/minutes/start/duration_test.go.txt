@@ -1,0 +1,16 @@
+package task
+
+import "testing"
+
+func TestMinutes(t *testing.T) {
+	for in, want := range map[string]int{"90m": 90, "2h": 120, "1h30m": 90} {
+		if got, err := Minutes(in); err != nil || got != want {
+			t.Errorf("Minutes(%q) = %d, %v; want %d", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", "abc", "5"} {
+		if _, err := Minutes(in); err == nil {
+			t.Errorf("Minutes(%q): no error", in)
+		}
+	}
+}

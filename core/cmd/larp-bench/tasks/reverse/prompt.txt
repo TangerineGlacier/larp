@@ -1,0 +1,1 @@
+Reverse in solution.go garbles text with accents or emoji. Fix it so it reverses by Unicode code point.

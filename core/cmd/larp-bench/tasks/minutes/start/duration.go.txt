@@ -1,0 +1,31 @@
+package task
+
+import (
+	"strconv"
+	"strings"
+)
+
+// Minutes parses a duration such as "90m", "2h" or "1h30m" and returns it in minutes.
+// It returns an error for anything else.
+func Minutes(s string) (int, error) {
+	total := 0
+	rest := s
+	if h, after, ok := strings.Cut(rest, "h"); ok {
+		n, err := strconv.Atoi(h)
+		if err != nil {
+			return 0, err
+		}
+		total += n
+		rest = after
+	}
+	if m, ok := strings.CutSuffix(rest, "m"); ok {
+		n, err := strconv.Atoi(m)
+		if err != nil {
+			return 0, err
+		}
+		total += n
+	} else if rest != "" {
+		return 0, strconv.ErrSyntax
+	}
+	return total, nil
+}

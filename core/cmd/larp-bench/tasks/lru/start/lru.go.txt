@@ -1,0 +1,32 @@
+package task
+
+// LRU is a cache of at most cap int values by string key. When it is full, adding a new key
+// evicts the least recently used one. Get and Put both count as a use.
+type LRU struct {
+	cap   int
+	order []string // least recently used first
+	vals  map[string]int
+}
+
+// NewLRU returns an empty cache that holds at most cap entries.
+func NewLRU(cap int) *LRU { return &LRU{cap: cap, vals: map[string]int{}} }
+
+// Get returns the value for key and whether it is there.
+func (c *LRU) Get(key string) (int, bool) {
+	v, ok := c.vals[key]
+	return v, ok
+}
+
+// Put stores value under key.
+func (c *LRU) Put(key string, value int) {
+	if _, ok := c.vals[key]; ok {
+		c.vals[key] = value
+		c.touch(key)
+		return
+	}
+	if len(c.vals) >= c.cap {
+		c.evict()
+	}
+	c.vals[key] = value
+	c.order = append(c.order, key)
+}

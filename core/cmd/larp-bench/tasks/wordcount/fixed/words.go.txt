@@ -1,0 +1,8 @@
+package task
+
+import "strings"
+
+// CountWords returns how many words s has. Words are separated by any amount of white space.
+func CountWords(s string) int {
+	return len(strings.Fields(s))
+}

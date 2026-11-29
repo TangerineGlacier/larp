@@ -1,0 +1,1 @@
+Insert in sorted.go sometimes puts the value in the wrong place, so the slice is no longer sorted. Fix it.

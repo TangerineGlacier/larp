@@ -1,0 +1,46 @@
+package task
+
+import "testing"
+
+func TestHidden(t *testing.T) {
+	has := func(c *LRU, key string, want int) {
+		t.Helper()
+		if v, ok := c.Get(key); !ok || v != want {
+			t.Errorf("Get(%q) = %d, %v; want %d, true", key, v, ok, want)
+		}
+	}
+	gone := func(c *LRU, key string) {
+		t.Helper()
+		if _, ok := c.Get(key); ok {
+			t.Errorf("Get(%q) found it; it should have been evicted", key)
+		}
+	}
+
+	// Without any Get, the oldest Put goes first.
+	c := NewLRU(2)
+	c.Put("a", 1)
+	c.Put("b", 2)
+	c.Put("c", 3)
+	gone(c, "a")
+	has(c, "b", 2)
+	has(c, "c", 3)
+
+	// A Get counts as a use, so the other key goes.
+	c = NewLRU(2)
+	c.Put("x", 1)
+	c.Put("y", 2)
+	has(c, "x", 1)
+	c.Put("z", 3)
+	gone(c, "y")
+	has(c, "x", 1)
+	has(c, "z", 3)
+
+	// Updating a key counts as a use too.
+	c = NewLRU(2)
+	c.Put("p", 1)
+	c.Put("q", 2)
+	c.Put("p", 10)
+	c.Put("r", 3)
+	gone(c, "q")
+	has(c, "p", 10)
+}

@@ -1,0 +1,20 @@
+package task
+
+import "testing"
+
+func TestHidden(t *testing.T) {
+	cases := []struct {
+		in   []int
+		want int
+	}{
+		{nil, 0},
+		{[]int{-5, -2, -9}, -2},
+		{[]int{1, 9, 3}, 9},
+		{[]int{7}, 7},
+	}
+	for _, c := range cases {
+		if got := Max(c.in); got != c.want {
+			t.Errorf("Max(%v) = %d, want %d", c.in, got, c.want)
+		}
+	}
+}

@@ -1,0 +1,1 @@
+Max in solution.go is wrong when every number is negative. Fix it. An empty list must still return 0.
