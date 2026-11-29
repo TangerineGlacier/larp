@@ -731,6 +731,21 @@ func TestProviderErrorsAreRetriedThenRecorded(t *testing.T) {
 	}
 }
 
+// An attempt that stops the run was never marked; round 3 saved two such records (a Docker
+// crash during rename and slug) that read as plain "not solved".
+func TestStoppedAttemptsAreMarkedAsErrors(t *testing.T) {
+	stopped := noteStop(outcome{}, errors.New("cannot build the hidden test: 500 Internal Server Error"))
+	if !strings.Contains(stopped.Error, "not marked") || !strings.Contains(stopped.Error, "500") {
+		t.Errorf("stopped attempt error %q", stopped.Error)
+	}
+	if fine := noteStop(outcome{}, nil); fine.Error != "" {
+		t.Errorf("a normal attempt got error %q", fine.Error)
+	}
+	if kept := noteStop(outcome{Error: "upstream"}, errors.New("later")); kept.Error != "upstream" {
+		t.Errorf("an existing error was replaced: %q", kept.Error)
+	}
+}
+
 // A rate limit is not retried: OpenRouter's daily limit (as round 3 met it) will not lift in
 // seconds. A dropped stream is.
 func TestRateLimitsAreNotRetried(t *testing.T) {

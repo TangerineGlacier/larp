@@ -107,13 +107,15 @@ The last three are also totalled in a `friction:` line, and saved in each attemp
 
 "Finished without solving" counts runs that completed normally but failed the hidden test. Setup problems that the
 benchmark detects, such as an agent that cannot start, a sandbox that cannot start, or a Go installation that cannot
-build, stop it with an error instead of being scored as wrong answers.
+build, stop it with an error instead of being scored as wrong answers. If that happens part-way through a run, the
+record of the attempt that was running is saved with an `error` beginning "not marked, the run stopped", so it is not
+mistaken for a wrong answer.
 
 With fake models the tokens and cost are invented by the script.
 
 ## What the tests check
 
-`go test ./cmd/larp-bench` has 24 tests; the two named `TestDocker…` run only with `LARP_BENCH_DOCKER=1` (or a Go image
+`go test ./cmd/larp-bench` has 28 tests; the two named `TestDocker…` run only with `LARP_BENCH_DOCKER=1` (or a Go image
 name). Among them:
 
 - every task's start fails and its fixed answer passes, in each sandbox, and every task has something to fix;
@@ -123,6 +125,8 @@ name). Among them:
 - failed tool calls, whitespace refusals and empty stops are counted from a run's events;
 - paid OpenRouter models are refused; the spend is read with the key, a rise stops the run after that attempt, and a
   free model does not start without the check;
+- provider errors are tried 3 times and then recorded while the run goes on, rate limits stop the run, and an attempt
+  that stops the run is saved as "not marked";
 - the agent cannot reach the answer key through `read`, `ls`, `find`, `grep` or `..`;
 - the agent gets every built-in tool, and `find` and `grep` work inside the sandbox;
 - the container has no network and cannot see outside its folder;
@@ -203,12 +207,98 @@ itself ending those turns with no text and no tool call. Replaying the recorded 
 ways (exactly as LARP sends them; with plain-string text; Ollama's native API with thinking on, and off; with the
 model's earlier thinking sent back) changed how often it happened but never stopped it.
 
+### Round 3 (2026-11-26 to 2026-11-29): twelve tasks, free online models
+
+Same setup as round 2 (Docker sandbox, LARP's defaults, the same two Qwen models), with all twelve tasks and a
+15-minute limit per attempt. Two free OpenRouter models were added; the free-only guard read the key's spend before and
+after every attempt, and it stayed at $0.0000 throughout. The free models had fewer runs because of the key's daily
+request limit.
+
+| Model | Runs per task | Solved | Minutes per attempt (average) |
+|---|---|---|---|
+| `openrouter/nvidia/nemotron-3.5-lightning:free` | 3 | **36/36** | 1.6 |
+| `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` | 1 | **12/12** | 1.6 |
+| `ollama/qwen3-8b-8k` | 5 | **21/60** | 3.9 |
+| `ollama/qwen3-14b-8k` | 5 | **15/60** | 8.7 |
+
+Qwen, task by task (out of 5):
+
+| Task | 8B | 14B |
+|---|---|---|
+| `add` | 4 | 0 |
+| `discount` | 4 | 3 |
+| `insert` | 1 | 4 |
+| `lru` | 0 | 0 |
+| `max` | 4 | 2 |
+| `minutes` | 0 | 0 |
+| `rename` | 4 | 0 |
+| `reverse` | 0 | 0 |
+| `slug` | 0 | 0 |
+| `stack` | 0 | 4 |
+| `temperature` | 1 | 0 |
+| `wordcount` | 3 | 2 |
+| **Total** | **21/60** | **15/60** |
+
+Both Nemotron models solved every task in every run.
+
+Friction, counted from each run's events:
+
+| Model | Attempts | Failed tool calls | Edits refused for whitespace | Empty stops | Timeouts |
+|---|---|---|---|---|---|
+| Nemotron 3.5 Lightning | 36 | 112 | 6 | 0 | 0 |
+| Nemotron 3 Ultra | 12 | 24 | 0 | 0 | 0 |
+| Qwen3 8B | 60 | 52 | 36 | 14 | 2 |
+| Qwen3 14B | 60 | 19 | 8 | 21 | 14 |
+
+Tokens (input includes cached tokens; neither provider reported any caching):
+
+| Model | In per attempt | Out per attempt | All tokens per solved task |
+|---|--:|--:|--:|
+| Nemotron 3.5 Lightning | 82,421 | 3,536 | 85,957 |
+| Nemotron 3 Ultra | 43,661 | 1,778 | 45,440 |
+| Qwen3 8B | 10,770 | 5,540 | 46,601 |
+| Qwen3 14B | 7,168 | 2,776 | 39,774 |
+
+These compare models running on the same LARP, not LARP against anything else, so they say nothing yet about LARP's
+own token savings; that needs the same model run with a LARP feature on and off. Qwen's input is small partly because
+its context is capped at 8k tokens.
+
+What happened along the way:
+
+- **Gemma 4 31B (`google/gemma-4-31b-it:free`) was dropped.** Its upstream provider (Google AI Studio) answered
+  "temporarily rate-limited upstream" (HTTP 429) twice, before any attempt was scored.
+- **The online runs stopped once** on the key's daily free-model limit (HTTP 429), after 20 Lightning attempts. Rate
+  limits stop the run instead of being retried; the rest ran after the daily reset.
+- **Provider errors are retried.** Qwen runs met dropped streams ("provider closed the stream"); attempts now get 3
+  tries, then are recorded as errors and the run goes on. None were left as errors in the final results.
+- **Docker's engine crashed twice during the 14B run**, which ended the run at `rename` and at `slug`. The cause was
+  the laptop running out of memory: the 14B model takes about 11–15 GB, drive C: had 4 GB free, and Windows could not
+  grow its page file. Moving Ollama's models to another drive fixed it. The two attempts that were running were never
+  marked, so they are left out and were run again. Such attempts are now saved with an `error` ("not marked, the run
+  stopped: …") instead of reading as "not solved".
+- **Split runs.** Several runs were finished with `-tasks` into new folders; the totals above merge them. Attempts cut
+  off part-way (and run again) are not counted.
+- **The engine speed checks were not repeated** in this round; the Windows baseline below is from round 1.
+
+What round 3 shows:
+
+- The tasks are fair: two models solved all of them, every time.
+- The 14B model did worse than the 8B this time (15/60 against 21/60), the reverse of round 2. It is also more than
+  twice as slow, and 12 of its 45 failed attempts ran out of time.
+- An empty reply (finding A) is the most common thing in failed Qwen attempts: 14 of 39 failed 8B attempts and 21 of
+  45 failed 14B attempts had at least one.
+- Edits refused for whitespace (finding B) were bunched: the 8B's 36 came from just 4 failed attempts, which retried
+  the same edit again and again.
+- Neither Qwen model solved `lru`, `minutes`, `reverse` or `slug`, the tasks with two bugs, a visible test to read
+  first, or a spec to follow.
+- Whitespace refusals also hit a strong model: Nemotron Lightning had 6, and still solved every task.
+
 ### Findings for LARP
 
 | | Finding | Why |
 |---|---|---|
-| A | After an empty reply mid-task, send the model one short nudge to continue | The most common failure for both models; untested |
-| B | Let `edit` match old text that differs only in whitespace | 4 of the 8B failures |
+| A | After an empty reply mid-task, send the model one short nudge to continue | The most common failure for both models in rounds 2 and 3 (35 of 84 failed Qwen attempts in round 3); untested |
+| B | Let `edit` match old text that differs only in whitespace | 4 of the 8B failures in round 2 and 4 in round 3; also hit Nemotron Lightning 6 times |
 | C | Give models that are not in `catalog/models.json` a default output limit | Ollama models get none; one replay ran on for about 42k tokens |
 | D | Make Bifrost's 2-minute stream idle timeout configurable | Slow local models (the 14B on CPU) can pause longer than that |
 

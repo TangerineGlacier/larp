@@ -574,6 +574,16 @@ func pickTasks(tasks []task, only string) ([]task, error) {
 	return out, nil
 }
 
+// noteStop marks the record of an attempt that stopped the run (a sandbox that would not
+// start, a hidden test that could not be built, a rate limit). Its answer was never
+// marked, so the record must not read as an ordinary "not solved".
+func noteStop(o outcome, err error) outcome {
+	if err != nil && o.Error == "" {
+		o.Error = "not marked, the run stopped: " + err.Error()
+	}
+	return o
+}
+
 // bench runs every task and prints the report card.
 func bench(ctx context.Context, cfg config, out io.Writer) error {
 	if cfg.runs < 1 {
@@ -646,6 +656,7 @@ func bench(ctx context.Context, cfg config, out io.Writer) error {
 				o.Error, err = agentErr.msg, nil // recorded as an error attempt; the run goes on
 				providerErrors++
 			}
+			o = noteStop(o, err)
 			if cfg.log != "" {
 				if lerr := saveOutcome(cfg.log, o); lerr != nil && err == nil {
 					err = lerr
