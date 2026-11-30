@@ -1,7 +1,7 @@
 # L.A.R.P. core engine: architecture
 
 Status: **Implemented** (Sprints 0–7, pi parity in Sprints 8–10, real providers, the `larp` CLI and skills in Sprints 11–13; release candidate `core/v1.0.0-rc.1` on contract 2.0.0) · Module: `github.com/TangerineGlacier/larp/core` (D-067) ·
-Language: **Go 1.27.4+** · Terminal stack: **Charm** (charm.sh) · Contract version: `2.0.0` (pi-shaped messages, sessions and RPC; `0.1.0` was frozen at the end of Sprint 0, `1.0.0` was never tagged)
+Language: **Go 1.27.4+** · Terminal stack: **Charm** (charm.sh) · Contract version: `2.1.0` (pi-shaped messages, sessions and RPC; additive 2.1.0 for Phase 3; `0.1.0` was frozen at the end of Sprint 0, `1.0.0` was never tagged)
 
 L.A.R.P. is a minimal, extensible coding-agent harness, written in Go on the Charm ecosystem. This document covers
 `core/`, the engine that every other part plugs into. Real model providers live in core too, behind one package
@@ -35,13 +35,17 @@ The design draws on Pi (`earendil-works/pi`, studied at commit `bd3c9b8`, and si
 - A TUI library for other programs. The engine packages ship only the `teabridge` adapter; the TUI itself is the
   `larp` binary's interactive mode (`cmd/larp`, D-071), owned by the TUI teammate.
 - Benchmark suites and scoring. Core ships `headless.RunTask`.
-- MCP, sub-agents, OAuth and telemetry, for now. `PLAN.md` schedules them (D3, S1, L1, L2).
+- OAuth and telemetry, for now. `PLAN.md` schedules them (L1, L2). MCP (D3, `mcp`, D-104) and subagents (S1,
+  `subagent`, D-100) are built.
 
-**Being built (Phase 3):** the decision layer (`PLAN.md` D0 to D3, D-072 to D-075). Its foundation is in place:
-classifier backends and the tiered classifier (`decide/classify`), the policy file (`decide/policy`) and the decision
-log (`decide/decisionlog`). `decide.Layer` wires them into an agent (CORE-096); the hook implementations arrive in Sprint 16. Asking the user is part of the contract (`Ask`, `Approver`, CORE-098). Its hooks are already in the
-contract: `PrepareRequest`, `FinishTurn`, `BeforeCompact`, `SessionEnd` and deferred tools (D-062, §3.6). Memory (D4)
-is not ticketed.
+**Built (Phase 3, Sprints 14 to 20):** the decision layer (`PLAN.md` D0 to D3, D-072 onwards). Classifier backends and
+the tiered classifier (`decide/classify`), the policy file (`decide/policy`) and the decision log
+(`decide/decisionlog`); `decide.Layer` wires the hooks into an agent (CORE-096), each a builder in `decide`: permission
+(through the permission layer), escalate, route, evict, compact, tools, skills and errors. `docs/decisions.md` is the
+guide for policy authors. Asking the user is part of the contract (`Ask`, `Approver`, CORE-098), and so are the hooks the
+layer uses: `PrepareRequest`, `FinishTurn`, `BeforeCompact`, `SessionEnd`, `AfterToolCall` and deferred tools (D-062,
+§3.6). Around it: `tool_search` over deferred tools (`toolsearch`, D-103), MCP servers as deferred tools (`mcp`, D-104)
+and cache warming (`cache.Warmer`, D-108). Memory (D4) is not ticketed.
 
 ---
 
@@ -94,6 +98,8 @@ larp/
     ├── headless/                 RunTask
     ├── subagent/                 the subagent tool: pi's single, parallel and chain modes, agent files, children under the parent's permission layer (D-100)
     ├── background/               bg_start, bg_output, bg_list, bg_kill: shell jobs that die with their agent
+    ├── toolsearch/               tool_search: finds deferred tools (MCP tools) with BM25 and declares the matches (D-103)
+    ├── mcp/                      MCP servers from mcp.json as deferred tools, project servers approved first (D-104)
     ├── app/                      the larp binary's composition root: settings, credentials, session, agent, model, permission and decision layers (D-088, D-089)
     ├── rpc/                      JSON-lines server (stdin/stdout)
     ├── teabridge/                Bubble Tea adapter (the ONLY core package importing bubbletea)
@@ -112,8 +118,8 @@ A package may import only core packages in a strictly lower layer:
 |---|---|
 | 0 | `contract` |
 | 1 | `event`, `execenv`, `larptest`, `catalog` (pi's models, embedded), `auth` (credentials), `decide/policy`, `internal/...` helpers (`bashparse`, …) |
-| 2 | `tool`, `execenv/docker`, `bifrostx` (the only importer of Bifrost, D-061), `decide/classify`, `decide/decisionlog` |
-| 3 | `tool/builtin`, `prompt`, `compaction`, `extension`, `session`, `permission`, `background`, the hook packages (`decide/permission`, …) |
+| 2 | `tool`, `toolsearch` (tool_search and its ranker, D-103), `execenv/docker`, `bifrostx` (the only importer of Bifrost, D-061), `decide/classify`, `decide/decisionlog` |
+| 3 | `tool/builtin`, `prompt`, `compaction`, `extension`, `session`, `permission`, `background`, `mcp` (the only importer of the MCP SDK, D-104), the hook packages (`decide/permission`, …) |
 | 4 | `agent`, `settings`, `decide`, `subagent` (takes the headless runner as a `TaskRunner`, so it does not import it) |
 | 5 | `headless`, `teabridge`, `app` (the binary's composition root; no UI) |
 | 6 | `rpc`, `examples/extensions/...` (example extension libraries), `cmd/larp/internal/...` (larp's TUI) |
@@ -616,7 +622,7 @@ in each direction, in pi's command and response shape (events are written bare).
 
 ```
 → {"id":"1","type":"prompt","message":"fix the test"}
-← {"type":"ready","contractVersion":"2.0.0","capabilities":[…]}
+← {"type":"ready","contractVersion":"2.1.0","capabilities":[…]}
 ← {"type":"response","id":"1","command":"prompt","success":true,"data":{"disposition":"started","runId":"r_…"}}
 ← {"type":"agent_start","seq":1,…}
 ```

@@ -35,7 +35,7 @@ func ExampleServe() {
 		}
 	}
 	// Output:
-	// ready 2.0.0
+	// ready 2.1.0
 	// response 1 get_state true
 	// response 2 shutdown true
 }

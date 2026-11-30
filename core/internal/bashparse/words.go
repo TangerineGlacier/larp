@@ -1,6 +1,7 @@
 package bashparse
 
 import (
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -161,7 +162,7 @@ func (a *analyzer) pathOf(t Arg, dir string) PathRef {
 	var abs string
 	switch {
 	case strings.HasPrefix(raw, "/") || filepath.IsAbs(raw):
-		abs = filepath.Clean(raw)
+		abs = CleanPath(raw)
 	case dir == "":
 		p.Unknown = true
 		return p
@@ -253,4 +254,26 @@ func (a *analyzer) cd(c *Command) {
 		p := a.pathOf(*target, a.dir)
 		a.dir = p.Abs // "" when Unknown
 	}
+}
+
+// CleanPath cleans a path the way the shell means it. A path that starts with one "/" is a POSIX
+// path and keeps its forward slashes (on Windows, filepath.Clean would turn "/etc" into "\etc",
+// a drive-relative path, and rules written as "/dev/sd*" or "dir(/etc)" would stop matching);
+// anything else, including a Windows UNC path ("//server/share"), is cleaned by filepath.Clean.
+// On Unix the two agree.
+func CleanPath(p string) string {
+	if strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "//") {
+		return path.Clean(p)
+	}
+	return filepath.Clean(p)
+}
+
+// DirPath is filepath.Dir for paths CleanPath cleans: a POSIX path keeps its forward slashes, so
+// DirPath("/") is "/" (on Windows filepath.Dir("/") is `\`, and a root check comparing a path
+// with its parent would miss it).
+func DirPath(p string) string {
+	if strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "//") {
+		return path.Dir(p)
+	}
+	return filepath.Dir(p)
 }

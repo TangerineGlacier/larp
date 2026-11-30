@@ -49,10 +49,12 @@ var ranks = map[string]int{
 	"bifrostx":       2, // the Bifrost adapter: contract, catalog and Bifrost (D-061)
 	"larptest":       1,
 	"tool":           2,
+	"toolsearch":     2, // tool_search and its BM25 ranker (CORE-116); decide's tools hook ranks with it
 	"tool/builtin":   3,
 	"prompt":         3,
 	"compaction":     3,
 	"background":     3, // background-job tools (contract and tool only)
+	"mcp":            3, // MCP servers as deferred tools (CORE-120); the only importer of the MCP SDK
 	"extension":      3,
 	"permission":     3, // modes, rules and grants for tool calls (CORE-101); settings embeds its Config
 	"session":        3,

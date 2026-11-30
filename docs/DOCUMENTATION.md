@@ -103,8 +103,8 @@ at the end of every section and in the [documentation map](#33-documentation-map
 | Model catalog from models.dev at run time (CORE-129/130) | Implemented |
 | Interactive TUI, Sprints T1–T4 (app.Runtime, models and keys, approvals and rules, editor, sessions, footer, diffs, thinking, collapsible output, model picker, settings view, images, subagent and job views, custom providers, local models, speed, light terminals) | Done |
 | TUI backlog TUI-028–034 (`!command`, `/compact`, `/export`, `/larp`, `$EDITOR`, `/providers`) | Done |
-| Sprint 19: cache warmer, `tool_search` over deferred tools, tool shortlist, skill selection, error classes | Planned |
-| Sprint 20: MCP client, tool-selection eval, Phase 3 release | Planned |
+| Sprint 19: cache warmer, `tool_search` over deferred tools, tool shortlist, skill selection, error classes | Implemented |
+| Sprint 20: MCP client, tool-selection eval, Phase 3 release | Implemented; CI on all three platforms and the release tag are open (CORE-122) |
 | Agentic memory (PLAN D4), multi-agent teams (F1), telemetry (L2) | Not ticketed |
 | OAuth subscription logins (L1) | Not planned (Anthropic does not allow third-party tools to use subscription credentials) |
 
@@ -2172,6 +2172,13 @@ runner; D-050 cross-platform paths and processes; D-051 Docker ExecEnv; D-052 fo
 | D-100 | Subagents run under the permission layer, in pi's shape |
 | D-101 | The model catalog reads models.dev at run time (refreshed daily and every 8 hours) |
 | D-102 | "Allow always" can be narrower, and is saved to the user's settings only |
+| D-103 | `tool_search` is pi's, declared only while there are hidden tools, and ranks for the decision layer |
+| D-104 | MCP servers through the official Go SDK, configured in `mcp.json`, approved per project |
+| D-105 | The tools hook shortlists deferred tools on user requests, and only adds |
+| D-106 | The errors hook classifies failed calls; code acts, and only tools safe to repeat are retried |
+| D-107 | The skills hook lists only the skills a session may need, chosen once and only added to |
+| D-108 | Cache warming is a spend-limited extension that repeats the last request while the next one is likely |
+| D-109 | Shell paths that start with "/" stay POSIX paths on Windows |
 
 ---
 

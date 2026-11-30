@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -197,9 +198,10 @@ func TestLoadErrorsNameTheFile(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), filepath.Join(project, ".larp", FileName)+":1") {
 		t.Errorf("%v", err)
 	}
-	// A file that cannot be read at all.
+	// A file that cannot be read at all. Windows has no such permission (chmod 0 only sets the
+	// read-only attribute), and root reads anything.
 	write(t, home, FileName, `{}`)
-	if err := os.Chmod(filepath.Join(home, FileName), 0); err == nil {
+	if err := os.Chmod(filepath.Join(home, FileName), 0); err == nil && runtime.GOOS != "windows" {
 		if _, err := Load(LoadOptions{Home: home, Backends: backends}); err == nil && os.Getuid() != 0 {
 			t.Error("unreadable file loaded")
 		}

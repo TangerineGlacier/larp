@@ -1538,3 +1538,152 @@ only add deny rules (Sprint 16), because a repository someone else wrote must no
 file the TUI wrote cannot be told apart from one a repository shipped. A rule saved with a project's directory in it
 (`edit(/repo/docs)`) already applies to that project alone.
 
+### D-103 `tool_search` is pi's, declared only while there are hidden tools, and ranks for the decision layer (CORE-116, 2026-11-25)
+
+**Context.** PLAN D3 hides tools the model rarely needs (MCP tools first) behind a search, as pi's `tool_search` extension
+does (`packages/coding-agent/src/extensions/tool-search/` at `ab74d4624`). Deferred exposure and activation through
+`RequestState.ActiveTools` already exist (D-062); nothing could find a deferred tool yet.
+
+**Decision.**
+- **A port of pi's tool and ranker** in `core/toolsearch`: the same parameters (`query`, `limit`, default 8), description,
+  result text and BM25 ranking (name and namespace fields, exact-name and whole-name rules, schema text through local
+  `$ref`s), with pi's test cases. Loaded tools are declared by a `PrepareRequest` hook from the next request on, appended
+  after the tools already declared, and only ever added, so the cached prefix is kept (D-054).
+- **Declared only while something is hidden.** pi registers `tool_search` inactive and the user turns it on. Here the
+  tool itself has deferred exposure and the hook declares it once a deferred tool is registered, so `larp` and
+  `larp-rpc` include the extension by default and an agent without hidden tools sends exactly the request it sent before.
+  Once declared it stays declared, like any activated tool. `headless.RunTask` adds it only when the caller passes it.
+- **Per agent.** Each agent gets its own state in `Setup`, so a subagent's search does not load tools for its parent.
+  A tool removed between the search and the next request (an MCP server that stopped) is skipped.
+- **Layer 2**, below the decision hooks: it implements `contract.Tool` itself instead of using `tool`, so `decide/tools`
+  (CORE-117) can rank with `toolsearch.Ranker`.
+
+**Differences from pi, on purpose.**
+- **Text without spaces.** pi splits words with `Intl.Segmenter`, which knows Chinese and Thai words. Go has no word
+  segmenter, so runs of Han, kana, Thai, Lao, Khmer and Myanmar are split where the script changes and, when longer than two
+  characters, into overlapping pairs. A query word is still found wherever it occurs; pi's Unicode ranking cases pass
+  unchanged, but `Tokenize` returns pairs for these scripts where pi returns words.
+- **No namespaces yet.** The ranker takes pi's namespace field (name, description, instructions), but `contract.ToolSpec`
+  has none, so `tool_search` leaves it empty. An MCP tool's server is already in its name (`mcp__<server>__<tool>`); CORE-120
+  can pass the server's instructions as the namespace.
+
+### D-104 MCP servers through the official Go SDK, configured in `mcp.json`, approved per project (CORE-120, 2026-11-25)
+
+**Context.** PLAN D3 adds MCP tools behind `tool_search` (D-103) and the permission layer. pi's MCP support
+(`packages/mcp`, `extensions/mcp` at `ab74d4624`) is about 4,000 lines including OAuth, resources, code mode and a
+`/mcp` screen.
+
+**Decision.**
+- **`core/mcp`, on `github.com/modelcontextprotocol/go-sdk` v1.8.0**, the official SDK, as the ticket says. Bifrost
+  already brings in `mark3labs/mcp-go` (through a fork, see the `replace` in `go.mod`); larp does not use it, so a Bifrost
+  bump cannot change larp's MCP client. The SDK adds three small modules (`segmentio/encoding`, `segmentio/asm`,
+  `golang.org/x/time`). Only `core/mcp` may import it (depguard `mcp-sdk-only-in-mcp`).
+- **Configuration in `$LARP_HOME/mcp.json` and `.larp/mcp.json`**, not `settings.json` as the ticket said: pi keeps it in
+  its own `mcp.json`, and the shared `mcpServers` shape means a server entry from pi, Claude Desktop or Cursor can be
+  pasted in unchanged. Fields: stdio (`command`, `args`, `env`, `cwd`), streamable HTTP (`url`, `headers`), and `enabled`,
+  `description`, `timeout` (seconds, default 60) and `exposure` (`deferred` by default, `direct`, `hidden`; pi's
+  `codemode` is read as `deferred`). `${NAME}` in `env` and `headers` values is an environment variable. A project entry
+  without `command` or `url` overrides only `enabled` and `exposure` of the global entry (pi's rule). Mistakes are logged
+  and the entry skipped; a broken file never stops larp.
+- **Project servers need approval**: they start programs the repository chose. Before the first request the person is
+  asked once (the approval dialog, tier high); "always" is stored in `$LARP_HOME/mcp-trust.json` with the SHA-256 of the
+  file, so a changed file is asked about again. With no approver (print mode, `larp-rpc`) they are skipped with a warning.
+  Overrides start nothing and need no approval.
+- **Tools** are pi's `mcp__<server>__<tool>` (sanitized, at most 64 characters, a hash suffix on clashes), with the
+  server's description and input schema (given `"type": "object"` when missing). Calls go through the permission layer like
+  any tool. A server error result is an error result; a timeout or a server that dies is an error result for that call,
+  and the next call connects again. Text over 20 KB is cut in the middle (pi's and Codex's format).
+- **Lifecycle**: servers connect when the first request is prepared, waiting up to 10 s; slower servers register their
+  tools when they are ready (they appear in a later request, and `tool_search` finds them). Direct tools registered by
+  the first request are added to it. Servers stop when the agent's session ends. Each agent has its own connections;
+  subagents get none (they inherit only the permission and decision layers). `headless.RunTask` adds MCP only when the
+  caller passes the extension, so the benchmark is unaffected.
+
+**Not done (pi has them).** OAuth sign-in (an HTTP server that answers 401 fails to connect), MCP resources, `/mcp`,
+per-tool `toolExposure` (reported as ignored), tool-list change notifications, saving cut or binary output to files,
+progress updates, and server instructions as `tool_search` namespaces.
+
+### D-105 The tools hook shortlists deferred tools on user requests, settles unsure answers by the tool_search ranking, and only adds (CORE-117, 2026-11-25)
+
+**Decision.** `hooks.tools` (a builder in `decide`, beside the router; the `decide/tools` package the plan reserved is not
+needed) runs in `PrepareRequest` on the first request after a user message, never on a continuation, and only when
+there are deferred tools the request does not declare (MCP tools, D-104; `tool_search` itself is left to its extension).
+- **Questions.** Up to 3 candidates are one Choice (`tool`: the tools and `none`); more are one Bool each
+  (`tool:<name>`), at most 16, the tools the `tool_search` ranking (D-103) matches for the user's request asked first. The
+  state is the router's (the user's latest messages and the previous reply, cut); each question carries the tool's
+  description, cut to 400 characters.
+- **Sure or not.** `thresholds.sure` (default 0.75): a Bool at or above it chooses the tool, at or below 1 - sure drops
+  it; a Choice is sure at that confidence. Unsure answers, missing answers and a backend that is down are settled by the
+  ranking: a tool is chosen when it is among the ranking's top 3 matches for the request.
+- **Acting.** In shadow mode (the default) the hook records what it would choose and changes nothing. On, it appends
+  the chosen tools to `ActiveTools`, in registry order; it never removes a tool, so declarations only grow and the cached
+  prefix moves forward only. Built-in tools are never candidates.
+- **Records** (`hook: tools`, action `shortlist` or `none`) name the tools chosen, dropped, chosen by the ranking, and how
+  many were not asked about.
+- **Order.** `mcp` now comes before the decision layer in `larp` and `larp-rpc`, so the tools MCP registers for the first
+  request are candidates in it.
+
+### D-106 The errors hook classifies failed calls; code acts, and only tools safe to repeat are retried (CORE-119, 2026-11-25)
+
+**Decision.** `hooks.errors` (a builder in `decide`) runs in `AfterToolCall` on failed results (not on aborts). It asks one
+Choice, `class`: `transient`, `usage`, `environment` or `real`, shown the tool's name, its arguments and the error text
+(each cut to 2,000 characters). It acts only on an answer at least `thresholds.sure` confident (default 0.7); an unsure
+answer, a missing one or a backend that is down leaves the result alone, and every case is a decision record (action
+`retry`, `hint:transient`, `hint:usage`, `hint:environment` or `leave`). The actions are code:
+- **transient** → the call runs once more, but only for a tool that is safe to repeat: the built-in `ls`, `find` and
+  `grep`, and tools that implement `decide.RetrySafe` (MCP tools whose server sets `readOnlyHint` or `idempotentHint`). A
+  success replaces the failure with a note; a second failure is noted. Other tools are never repeated, because a
+  "timeout" may have done its work (an email sent, a deploy started): the model is told the failure looks temporary.
+  `read` is not repeated either: the hook cannot reach the agent's file tracker, so a retried read would leave a later
+  edit refused as "never read". The retry gets a tool context with the agent's working directory and environment.
+- **usage** → a note naming the tool's parameters, required ones first.
+- **environment** → a note that other arguments will not fix it and the model should tell the user what is missing.
+- **real** → nothing.
+
+In shadow mode (the default) it classifies and records only. The error text comes from the tool, so an injection could
+steer the class; the worst it can do is add a note or repeat a call that is safe to repeat.
+
+### D-107 The skills hook lists only the skills a session may need, chosen once and only added to (CORE-118, 2026-11-25)
+
+**Decision.** `hooks.skills` (a builder in `decide`) works on the "skills" section `prompt.Build` writes (pi's
+`<available_skills>` XML). When it lists more skills than `thresholds.count` (default 20; a count, not a probability),
+the session's first user request asks one Bool per skill (`skill:<name>`, with its description cut to 300 characters)
+whether the request and the work that follows may need it; a skill at or above `thresholds.include` (default 0.5), or
+without an answer, is kept. Acting, the hook rewrites the skills section of every request to list only the kept skills,
+the same way each time so the prompt cache holds, and saves the choice as a `larp.skills_selection` custom entry, so a
+resumed session lists the same without asking. Afterwards the list only grows: a skill the user invokes with
+`/skill:<name>` is added. `/skill:<name>` itself reads skills from discovery, not from the prompt, so it works for every
+skill, listed or not. A backend that is down keeps every skill and the next user request asks again. Shadow by default:
+it records what it would keep and changes nothing.
+
+### D-108 Cache warming is a spend-limited extension that repeats the last request while the next one is likely (CORE-115, 2026-11-25)
+
+**Context.** pi's `cache-warmer.ts` decides with pi-ai's cache economics (expected savings against a continuation
+probability) and writes a `cache_warm` usage entry. Neither the economics helpers nor a way for extensions to write usage
+entries exist in larp.
+
+**Decision.** `cache.Warmer`, off unless `promptCache.warm.maxSpendUsd` is above 0 (and breakpoints are on), registered
+after `cache.Breakpoints`. Its `TransformContext` hook keeps a copy of each request as sent (with the cache hints) and
+schedules a refresh `ttl - 30s` later (`ttl` from `promptCache.ttl`); a newer request replaces the schedule. The refresh
+sends that request again with `MaxOutputTokens: 1`, then schedules the next. Instead of pi's economics, a simpler rule:
+it sends only when the user has been idle for less than the TTL (since the last `agent_end`, or the host's last
+`Warmer.Active` call: the TUI calls `Runtime.UserActive` on every editor key), when no run is going on, and when what was
+spent plus the previous refresh's cost stays within the limit, so the limit is never knowingly passed. Without word from
+the host that means at most one refresh per idle stretch. Each refresh writes a `larp.cache_warm` custom entry with the
+provider, model and usage (cost from the provider, else the catalog price); the cache miss detector's `Warm` method is not
+fed yet. `larp-rpc` does not warm: the RPC protocol has no "user is typing" signal (a later ticket can add one). Tested
+with a fake clock.
+
+### D-109 Shell paths that start with "/" stay POSIX paths on Windows (CORE-123, 2026-11-25)
+
+**Bug.** `bashparse` and the permission layer cleaned every absolute path with `filepath.Clean`. On Windows that turns
+`/` into `\` and `/dev/sda` into `\dev\sda`, a drive-relative path. So the root check (`p == filepath.Dir(p)`) and the
+block-device rule (`^/dev/(sd|…)`) stopped matching: `rm -rf /`, `chmod -R 777 /` and `dd of=/dev/sda` were asked about,
+or allowed in `off` mode, instead of refused in every mode. Rules and prompts also showed `dir(\etc)` for `/etc`. The
+tests caught it, but they only fail on Windows.
+
+**Decision.** `bashparse.CleanPath` and `DirPath`: a path with one leading `/` is cleaned with `path` (forward slashes
+kept); anything else, including a UNC path (`//server/share`), with `filepath`. The parser, the permission layer's path
+resolution, its directory rules and additional directories, and the root and scope checks use them. On Unix both agree,
+so nothing changes there. A bash path in MSYS form (`/c/Users/…`) is not mapped to `C:\Users\…`, so it counts as outside
+the working directory and is asked about: the safe side.

@@ -1,6 +1,6 @@
 # L.A.R.P. core engine: sprint plan
 
-Owner: core engine (`core/`) · Sprint length: 1 week · Team: one developer + Claude · Status: **Sprints 0–13 done (merged to `main` 2026-11-15); Phase 3 (Sprints 14–20) on branch `phase-3-decisions`: Sprints 14–18 done, 19–20 planned; TUI track: Sprint T1 done 2026-11-21, T2–T3 in progress (see §8)**
+Owner: core engine (`core/`) · Sprint length: 1 week · Team: one developer + Claude · Status: **Sprints 0–13 done (merged to `main` 2026-11-15); Phase 3 (Sprints 14–20) done: Sprints 14–18 merged to `main` (PR #8), Sprints 19–20 on branch `sprint-19-20-tools-mcp` (2026-11-25); TUI track: Sprint T1 done 2026-11-21, T2–T3 in progress (see §8)**
 
 Companion docs: [`ARCHITECTURE.md`](ARCHITECTURE.md) · tickets in [`tickets/`](tickets/) (one GitHub-issue-ready file per ticket).
 
@@ -3593,3 +3593,48 @@ moved the jump), an empty-session leak on every launch (fixed earlier on `tui/ae
 calibrated to the old tool set (the tools' schemas now take about 2,400 tokens; the eval's window grew to 7,500), and an
 `edit(<dir>)` rule that the permission layer would otherwise have read as a rule for the whole tool (TestRulesLimitedToADirectory).
 
+### Sprints 19 and 20 review (2026-11-25)
+
+**Done:** all 33 points, on branch `sprint-19-20-tools-mcp`, one commit per ticket, in dependency order (116, 120, 117,
+119, 118, 115, 121, 123, 122). Each ticket was built tests first, and each rule it adds was checked against a
+deliberately broken copy of the code (a test must fail). Decisions D-103 to D-109.
+
+| Ticket | Pts | What | Notes |
+|---|--:|---|---|
+| CORE-116 | 3 | `tool_search` (`core/toolsearch`), pi's BM25 port and tests | Declared only while there are deferred tools. Layer 2, so the tools hook can rank with it. Text without spaces (Chinese, Thai) is split into character pairs: Go has no word segmenter |
+| CORE-120 | 5 | MCP client (`core/mcp`, official Go SDK v1.8.0) | Configured in `mcp.json`, not `settings.json` (copyable from pi, Claude Desktop, Cursor). Project servers approved once per file content. Not done: OAuth, resources, `/mcp`, `toolExposure` |
+| CORE-117 | 5 | The tools hook (shortlist) | Choice up to 3 candidates, Bool each above; unsure answers go to the `tool_search` ranking. `mcp` moved before the decision layer so the first request sees MCP tools |
+| CORE-119 | 3 | The errors hook | Only tools safe to repeat are retried (`ls`, `find`, `grep`, MCP tools marked read-only or idempotent); a timed-out call with side effects may have done its work |
+| CORE-118 | 3 | The skills hook | Above 20 skills; the choice is a session entry, so a resume keeps it; `/skill:` adds |
+| CORE-115 | 3 | Cache warmer (`cache.Warmer`) | A spend limit and an idle rule instead of pi's cache economics, which larp does not have. The TUI reports typing; `larp-rpc` does not warm yet |
+| CORE-121 | 3 | Tool selection eval | Run 1 below |
+| CORE-123 | 5 | Bug bash | A Windows safety bug, test portability, an end-to-end MCP run |
+| CORE-122 | 3 | Docs and release | Contract `2.1.0`, `docs/decisions.md`, `docs/mcp.md`, plan status, changelogs |
+
+**Tool selection eval, run 1** (`core/mcp/testdata/tooleval/REPORT.md`): 32 tools (16 over MCP), 10 tasks, local
+Qwen3 8B as the agent and as the tools hook's backend.
+
+| Setup | Pass rate | Recall | Tools in first request | Input tokens per run |
+|---|--:|--:|--:|--:|
+| all tools declared | 9/10 | 1.00 | 32 | 3,701 |
+| deferred, `tool_search` only | 3/10 | 0.35 | 1 | 733 |
+| deferred, tools hook on | 10/10 | 1.00 | 3.7 | 870 |
+
+`tool_search` alone fails a small model three ways: it does not search, it searches with words that match the wrong
+tool (BM25 has no notion of meaning), or it stops after the search. The shortlist avoids all three.
+
+**Bug bash (CORE-123).** On Windows, shell paths that start with `/` were cleaned into `\…` paths, so the hard deny rules
+for `rm -rf /`, `chmod -R 777 /` and writes to `/dev/sd*` did not match: those commands were asked about, or allowed in
+`off` mode, instead of refused (D-109). The existing tests showed it, but only on Windows. Also fixed: four tests that
+could not pass on Windows, and two tests CORE-117 broke by making the tools hook real. `go test ./...` now passes on
+Windows except `session`'s `TestPerformance` (a timing budget this laptop misses; `core/cmd/larp-bench/README.md`). End
+to end, `larp -p` with a stdio MCP server in `mcp.json` and local Qwen3 8B found the tool with `tool_search` and called
+it over MCP.
+
+**Not verified here:** `go test -race` (no cgo on the Windows laptop; CI runs it) and CI itself (no `gh` on the laptop).
+`govulncheck` finds no called vulnerability; it lists unreachable ones in `golang.org/x/net` v0.61 (fixed in v0.62) and
+`golang.org/x/crypto/openpgp`, which were there before.
+
+**For the team:** the tag proposal for Phase 3 (CORE-122's last criterion) needs your agreement; a `core/v1.1.0-rc.1` on
+contract `2.1.0` would fit the policy. The MCP SDK is a new dependency (D-104); Bifrost's fork of `mark3labs/mcp-go` stays
+unused by larp.

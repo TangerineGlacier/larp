@@ -8,10 +8,10 @@ PLAN D3: pick the active tools for a step with the decision layer, falling back 
 
 ## Acceptance criteria
 
-- [ ] Per-tool Bool (or one Choice for small sets) over the user's request and recent turns
-- [ ] Low confidence falls back to `tool_search` ranking; built-in core tools stay active
-- [ ] Changes are add-only within a run (RequestState notes: swapping moves the cached prefix)
-- [ ] Shadow by default; decision records name the tools chosen and dropped
+- [x] Per-tool Bool (or one Choice for small sets) over the user's request and recent turns
+- [x] Low confidence falls back to `tool_search` ranking; built-in core tools stay active
+- [x] Changes are add-only within a run (RequestState notes: swapping moves the cached prefix)
+- [x] Shadow by default; decision records name the tools chosen and dropped
 
 ## Details
 

@@ -8,9 +8,9 @@ Port pi's `cache-warmer.ts`: keep a session's prefix warm while the user is idle
 
 ## Acceptance criteria
 
-- [ ] Off by default; enabled per settings with a maximum spend
-- [ ] Warms only when the next request is likely (RPC/TUI host says the user is typing or idle less than the TTL)
-- [ ] Tests with a fake clock
+- [x] Off by default; enabled per settings with a maximum spend
+- [x] Warms only when the next request is likely (RPC/TUI host says the user is typing or idle less than the TTL)
+- [x] Tests with a fake clock
 
 ## Details
 
