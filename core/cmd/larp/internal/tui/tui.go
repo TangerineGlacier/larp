@@ -445,7 +445,17 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.MouseWheelMsg:
-		// The wheel scrolls the transcript (or moves through an open picker), never the terminal.
+		// The wheel scrolls the transcript (or moves through an open picker or a long approval
+		// question), never the terminal.
+		if len(m.dialogs) > 0 {
+			switch msg.Button {
+			case tea.MouseWheelUp:
+				m.scrollApproval(m.dialogs[0], -3)
+			case tea.MouseWheelDown:
+				m.scrollApproval(m.dialogs[0], 3)
+			}
+			return m, nil
+		}
 		if m.picker != nil {
 			switch msg.Button {
 			case tea.MouseWheelUp:
@@ -1096,6 +1106,11 @@ func (m *tuiModel) View() tea.View {
 		body = m.settingsBody()
 	case m.showSplash():
 		body = m.splash(m.width, m.view.Height())
+		// The splash is not cut to its slot (a note matters more than the height), but a dialog
+		// leaves it three rows, and the status bar must stay on the screen.
+		if rows := strings.Split(body, "\n"); len(m.dialogs) > 0 && len(rows) > m.view.Height() {
+			body = strings.Join(rows[:max(m.view.Height(), 0)], "\n")
+		}
 	}
 	// One-line parts are clipped to the width: a line the terminal wraps would push the frame out
 	// of the window.

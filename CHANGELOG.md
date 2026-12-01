@@ -5,6 +5,11 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **Fixed: a long command no longer pushes the approval dialog's buttons off the screen** (ISSUES.md #10, #11): the
+  call's text is cut to the rows the terminal leaves (the title, buttons and hints always show, and the transcript keeps
+  three rows) and scrolls with pgup/pgdn or the wheel. A bash command over 40 lines was shown twice (in full, then as a
+  dim preview); it is shown once.
+
 - **Auto and ask mode ask about commands and files that print secrets** (D-112): `env`, `printenv`, the macOS `security`
   keychain subcommands, keychains, shell and database histories and `/proc/<pid>/environ` always ask, whatever the
   classifier says; only a rule that names the command lets them run. `/permissions dir <path>` saves a `dir(...)` rule
