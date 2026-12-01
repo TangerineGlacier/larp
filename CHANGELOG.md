@@ -5,6 +5,14 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **Compaction keeps what the model concluded** (ISSUES.md #19, D-114): `larp` now compacts with the model's summary by
+  default (`--compactor summary`; it falls back to the digest with a warning when the call fails), so a long task no
+  longer repeats what it had already learned (a traced session ran the same test five times, and a full run 13 times).
+  `--compactor digest` keeps the old no-model-call behaviour. The digest, which is the fallback, no longer nests: each
+  compaction merges the earlier digest's lists with the new items, drops the oldest (counting them as "earlier omitted"),
+  lists a command once with its last result, and keeps what the assistant said along the way ("Assistant notes"), not
+  only its last reply. Summaries from the old nested format read back, and lose their repeated headers.
+
 - **`/export` says when a run ended at the turn limit** (ISSUES.md #20): the Markdown now ends with a "Turn limit" note,
   as the live transcript does, instead of a blank `## larp` block that looked like the model gave up. The note is added
   only while nothing has been said since the run ended.

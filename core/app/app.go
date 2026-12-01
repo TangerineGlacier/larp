@@ -455,7 +455,8 @@ func (r *Runtime) agentOptions(cfg Config) (agent.Options, error) {
 
 // NewCompactor returns the compactor --compactor names, set up from settings.json's compaction
 // settings: nil for "digest" (or ""), which the agent builds itself from the same settings, and a
-// summary compactor that keeps the same recent tail (keepRecentTokens) for "summary".
+// summary compactor that keeps the same recent tail (keepRecentTokens) for "summary". The larp
+// command defaults to "summary" (D-114); an embedder that names none gets the digest.
 func NewCompactor(name string, cs compaction.Settings) (contract.Compactor, error) {
 	switch name {
 	case "", "digest":

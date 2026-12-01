@@ -157,7 +157,7 @@ func newRootCmd(stdin io.Reader, piped bool, stdout, stderr io.Writer, code *int
 	fl.StringVar(&f.home, "home", "", "L.A.R.P. home for sessions and settings (default $LARP_HOME or ~/.larp)")
 	fl.IntVar(&f.maxTurns, "max-turns", 0, "maximum turns per message (0 = maxTurns in settings.json, else 50)")
 	fl.IntVar(&f.maxOutput, "max-output-tokens", 0, "cap each response's output tokens below the model's limit (0 = maxOutputTokens in settings.json, else the model's limit); providers such as OpenRouter reserve credit for the whole limit")
-	fl.StringVar(&f.compactor, "compactor", "digest", `context compaction: "digest" or "summary"`)
+	fl.StringVar(&f.compactor, "compactor", "summary", `context compaction: "summary" (asks the model to write what was concluded; falls back to the digest) or "digest" (deterministic, no model call)`)
 	fl.StringVar(&f.mock, "mock", "", "replay a MockProvider script instead of a real model (testing)")
 	fl.BoolVar(&f.approveTTY, "approve-tty", false, "with -p, ask on the controlling terminal before a tool call that needs approval (without it, such calls are refused)")
 	fl.StringVar(&f.permissionMode, "permission-mode", "", `which tool calls ask first: "ask" (all but reads, the default), "auto" (a classifier decides) or "off" (none; hard deny rules still apply). Default: permissions.mode in settings.json`)

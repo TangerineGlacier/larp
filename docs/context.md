@@ -119,8 +119,8 @@ pi rebuild the same shorter conversation. Extensions do the same through `Reques
 ## Compaction planned by a decision model
 
 When the context nears the model's window, or you run `/compact`, the agent's compactor replaces the old part of the
-conversation with a summary. The default compactor (the digest, or the summary with `--compactor summary`) summarizes
-everything before the recent tail. The `compact` hook (CORE-111, D-097) lets a decision model choose, message by
+conversation with a summary. The default compactor (the model's summary, which falls back to the digest when the call fails; `--compactor digest`
+keeps it to the digest, which makes no model call) summarizes everything before the recent tail. The `compact` hook (CORE-111, D-097) lets a decision model choose, message by
 message, instead: keep it word for word, summarize it, or drop it.
 
 ### What it asks

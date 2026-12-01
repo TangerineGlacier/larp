@@ -1756,3 +1756,28 @@ names `xargs` as the reason and points at `find -exec`.
 
 **Consequences.** A user who wants `xargs` can still allow it with a rule that names it (`bash(xargs)`), accepting that
 the arguments are not checked.
+
+### D-114 The larp command compacts with the model's summary by default; the digest merges instead of nesting (bugfixes, 2026-12-02)
+
+**Context.** A traced session (1.76M tokens in for 5.5k out, `ISSUES.md` #19) repeated work after every compaction: the
+same test file five times, the full `go test` 13 times. The default compactor was the digest (D-021), which makes no
+model call and keeps only requests, files, commands and the last reply. It never keeps what the model concluded, and a
+tool-calling model that writes little between calls leaves a last reply like "Let me look at the docs". The digest also
+nested the earlier summary under a new header each time and cut the embedded text from the head, so the oldest nests
+survived and the newest sections were lost.
+
+**Decision.**
+- The `larp` command's `--compactor` defaults to `summary` (D-047): the model is asked for the goal, decisions, files,
+  progress and open tasks, and the digest answers when the call fails, times out, is cut off or comes back empty, with a
+  warning. `--compactor digest` is the old default. `larp-rpc` and an embedder that names no compactor keep the digest.
+- The digest reads an earlier digest back (`digestFrom`) and merges: each list keeps its newest items (user requests 15,
+  files 40, commands 20, searches 15, assistant notes 8), the number dropped is counted ("N earlier omitted"), a command
+  that ran again is listed once with its last result, and a summary from another compactor is kept whole between markers.
+  The old nested format reads too. It never writes a second header.
+- "Assistant notes" holds the first line (400 runes) of each earlier assistant reply, not only the last, so some of what
+  the model said survives the digest.
+
+**Consequences.** Each compaction costs one model call, and on a slow local model the run pauses for it (the call is
+bounded by the summary's 2-minute timeout). The decision compactor (D-097) is unchanged: it falls back to whichever
+compactor the agent has, now the summary. Whether the summary is good enough on a small local model is not measured;
+`--compactor digest` is the way back.
