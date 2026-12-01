@@ -136,10 +136,14 @@ func DigestText(msgs contract.Messages, budgetTokens int) string {
 			}
 		case *contract.ToolResultMessage:
 			var d struct {
-				ExitCode *int `json:"exitCode"`
+				ExitCode         *int `json:"exitCode"`
+				PipeMasksFailure bool `json:"pipeMasksFailure"`
 			}
 			if json.Unmarshal(m.Details, &d) == nil && d.ExitCode != nil {
 				exitCodes[m.ToolCallID] = fmt.Sprintf("exit %d", *d.ExitCode)
+				if d.PipeMasksFailure {
+					exitCodes[m.ToolCallID] += " (a pipe hid a failure in the output)"
+				}
 			} else if m.IsError {
 				exitCodes[m.ToolCallID] = "failed"
 			}

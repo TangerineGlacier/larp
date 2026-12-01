@@ -5,6 +5,12 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **A pipe that hides a failure is flagged** (ISSUES.md #21): `go test ./... | tail` printed `FAIL` and `[exit code: 0]`,
+  and the compaction digest then recorded "exit 0". When a command exits 0 through a pipe and its output has a failure
+  line (`--- FAIL`, `FAIL`, `panic:`, a traceback, `npm ERR!`, ...), the result adds a note, `BashDetails.PipeMasksFailure`
+  is set, and the digest says "a pipe hid a failure". The exit code is unchanged: `pipefail` would turn `cmd | head`
+  into a SIGPIPE failure. The bash tool's description tells the model to put `set -o pipefail;` first to see it.
+
 - **`sed -n 'N,Mp' file` no longer asks** (ISSUES.md #3): a bare line-range print (`Np`, `N,Mp`, `N,$p`, `$p`) with `-n`
   and no other flag only reads. Any other `sed` still asks.
 

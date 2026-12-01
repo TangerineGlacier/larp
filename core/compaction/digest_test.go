@@ -221,3 +221,17 @@ func cutOf(res *contract.CompactionResult) int {
 	}
 	return n
 }
+
+// A pipe that hid a failure is not recorded as a plain "exit 0" (ISSUES.md #21).
+func TestDigestTextKeepsAHiddenPipeFailure(t *testing.T) {
+	msgs := contract.Messages{
+		call("1", "bash", `{"command":"go test ./... | tail -5"}`), result("1", `{"exitCode":0,"pipeMasksFailure":true}`),
+		call("2", "bash", `{"command":"go vet ./..."}`), result("2", `{"exitCode":0}`),
+	}
+	got := DigestText(msgs, 4000)
+	for _, want := range []string{"go test ./... | tail -5 → exit 0 (a pipe hid a failure in the output)\n", "go vet ./... → exit 0\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("digest lacks %q:\n%s", want, got)
+		}
+	}
+}
