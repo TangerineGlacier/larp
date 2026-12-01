@@ -135,6 +135,11 @@ func (m *tuiModel) argCompletions(name string) []completion {
 			add(string(mode), describe[mode])
 		}
 		add("save", "make the current mode the default")
+	case "decide":
+		add("add", "add a backend: add <name> <type> [url=…] [model=…] [keyenv=…]")
+		add("test", "ask a backend about a read, a build and an rm -rf")
+		add("remove", "remove a backend")
+		add("permission", "permission <on|shadow|off> [tiers] [floors]")
 	case "export":
 		add("clipboard", "copy the Markdown instead of writing a file")
 	case "resume":

@@ -36,6 +36,7 @@ func init() {
 		{"providers", "", "add, edit or remove OpenAI-compatible providers (a proxy, vLLM, LM Studio)", (*tuiModel).cmdProviders, "Model"},
 		{"logout", "<provider>", "remove a provider's stored API key", (*tuiModel).cmdLogout, "Model"},
 		{"permissions", "[ask|auto|off|save|dir <path>]", "which tool calls ask first (⇧tab cycles; save makes it the default; dir lets reads and shell reads in a directory run without asking)", (*tuiModel).cmdPermissions, "Permissions"},
+		{"decide", "[add|test|remove|permission]", "set up the classifier backends (d1, Gemini) and which ones auto mode asks", (*tuiModel).cmdDecide, "Permissions"},
 		{"approvals", "", "list the always-allow rules; remove a saved one", (*tuiModel).cmdApprovals, "Permissions"},
 		{"thinking", "[level]", "set the thinking level: off, minimal, low, medium, high (ctrl+t cycles)", (*tuiModel).cmdThinking, "Model"},
 		{"resume", "[name|id]", "pick a session of this directory to continue", (*tuiModel).cmdResume, "Session"},

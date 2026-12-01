@@ -162,6 +162,13 @@ page). The request holds the call's arguments and your last messages: on Google'
 improve Google's products, on the paid tier it is not. A request Google's safety filters block fails with the filter's
 code (`safety`, `prohibited_content`, …) and goes to the next tier. Drop `strong` to stop at Gemini.
 
+**In the TUI**, `/decide` does this without editing the two files: `/decide add gemini` adds the Gemini backend (key
+from `$GEMINI_API_KEY`), `/decide add d1 system-one url=… model=…` adds another, `/decide test [name]` asks a backend
+about `ls -la`, `go test ./...` and `rm -rf /` and shows the tier, probability and time of each answer, `/decide
+permission on d1,gemini 0.7` sets the permission hook's backends in order and the floor of the first, and `/decide`
+alone lists them (with whether each key is set). A backend you add can be tested at once; the hook reads `hooks.json`
+at start, so a change to the tiers applies after a restart. `/decide remove <name>` refuses a backend a hook uses.
+
 A hook can ask many questions at once (the tools hook up to 16, the skills hook one per skill). A `system-one` or
 `gemini` backend sends a request the server refuses as too large again in halves, so a local server with a small
 batch size (llama.cpp's `--batch-size`, 2048 by default) still answers. The parts go out at the same time (at most four

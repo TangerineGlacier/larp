@@ -5,6 +5,15 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **`/decide` sets up the decision layer in the TUI** (ISSUES.md #6): `/decide add gemini` or `/decide add <name> <type>
+  url=… model=… keyenv=…` saves a classifier backend to settings.json (checked as a start would), `/decide test [name]`
+  asks it about a read, a build and an `rm -rf /` and shows each answer's tier, probability and time, `/decide
+  permission <on|shadow|off> [tiers] [floors]` writes the permission hook's backends and floors to hooks.json (the
+  other keys of the file stay; a bad tier or floor is refused before anything is written), and `/decide remove <name>`
+  refuses a backend a hook uses. The hook policy applies from the next start. New: `decide.Probe`,
+  `policy.SetUserHook`, `policy.UserHook`, `app.Runtime.SaveDecideBackend`, `RemoveDecideBackend`, `TestDecideBackend`,
+  `SetHookTiers`.
+
 - **`@path` mentions in the prompt** (ISSUES.md #4): `@` opens a menu of the working directory's files and directories
   (`.gitignore`, `.ignore`, `.git`, hidden entries and credentials left out; `@docs/` lists a directory, `@word`
   searches by name), and a mentioned path is attached to the message: a file's contents (100 KB, not a binary) or a

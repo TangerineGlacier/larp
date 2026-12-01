@@ -389,6 +389,10 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.layout()
 		return m, nil
 
+	case decideTestMsg:
+		m.showDecideTest(msg)
+		return m, nil
+
 	case exportCopiedMsg:
 		if msg.err != nil {
 			m.status = fmt.Sprintf("copied the conversation via terminal (system clipboard: %v)", msg.err)
