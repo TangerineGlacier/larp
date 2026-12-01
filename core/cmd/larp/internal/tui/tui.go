@@ -629,7 +629,7 @@ func (m *tuiModel) handleSubmit() tea.Cmd {
 	}
 	m.view.GotoBottom() // whatever comes next belongs at the bottom
 	if m.running {
-		if _, _, err := m.agent.Steer(m.ctx, withImages(text, images)); err != nil {
+		if _, _, err := m.agent.Steer(m.ctx, withImages(m.attachMentions(text), images)); err != nil {
 			m.appendError("steer error", err.Error())
 			m.refresh()
 		}
@@ -651,7 +651,7 @@ func (m *tuiModel) queueFollowUp() tea.Cmd {
 	m.editor.setValue("")
 	m.editor.menu = nil
 	m.editor.remember(text)
-	if _, _, err := m.agent.FollowUp(m.ctx, withImages(text, m.takeImages())); err != nil {
+	if _, _, err := m.agent.FollowUp(m.ctx, withImages(m.attachMentions(text), m.takeImages())); err != nil {
 		m.appendError("follow-up error", err.Error())
 		m.refresh()
 		return nil
@@ -693,7 +693,7 @@ func (m *tuiModel) sendPrompt(text string, images ...*attachment) {
 	m.running, m.lastEvent = true, time.Now()
 	m.state = stateWorking
 	m.status = "starting"
-	if _, err := m.agent.Prompt(m.ctx, withImages(expanded, images)); err != nil {
+	if _, err := m.agent.Prompt(m.ctx, withImages(m.attachMentions(expanded), images)); err != nil {
 		m.running = false
 		m.state = stateError
 		m.status = "error"

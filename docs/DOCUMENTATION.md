@@ -283,7 +283,20 @@ they were given in.
 | ctrl+g | Write the prompt in `$EDITOR` |
 | ctrl+v | Paste an image from the clipboard into the prompt (backspace on an empty prompt removes the last) |
 | ctrl+y | Copy the last code block |
-| pgup / pgdown, mouse wheel | Scroll the transcript |
+| pgup / pgdown, mouse wheel | Scroll the transcript (`/mouse off` hands the mouse to the terminal for selecting text) |
+
+### Mentioning files and directories (`@`)
+
+Type `@` in the prompt to attach a file or directory to the message. The menu lists the working directory's
+entries (directories first); `@docs/` lists a directory, and a word with no slash (`@permissions`) searches below the
+working directory by name. What `.gitignore` and `.ignore` leave out, `.git`, hidden entries (until you type a dot) and
+credentials are not offered. tab or enter fills the path in; a directory opens its entries.
+
+When the message is sent, each `@path` that exists is attached after your text: a file's contents (the first 100 KB;
+a binary file is not attached) or a directory's listing (up to 300 entries), and the transcript says what was
+attached. A mention must pass what a `read` by the model would: inside the working directory or an additional
+directory (`/permissions dir <path>` adds one) and no credentials, else it says `Not attached @path: <why>`. A word
+that names no path (`@google`, an e-mail address) is left as it is.
 
 ### Running commands yourself (`!`)
 

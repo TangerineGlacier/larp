@@ -5,6 +5,13 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **`@path` mentions in the prompt** (ISSUES.md #4): `@` opens a menu of the working directory's files and directories
+  (`.gitignore`, `.ignore`, `.git`, hidden entries and credentials left out; `@docs/` lists a directory, `@word`
+  searches by name), and a mentioned path is attached to the message: a file's contents (100 KB, not a binary) or a
+  directory's listing. It must pass what a `read` would: inside the working directory or an additional directory, no
+  credentials; otherwise the transcript says `Not attached @path: why`. New: `permission.Layer.MayAttach`,
+  `app.Runtime.MayAttach`.
+
 - **`/mouse [on|off]` gives text selection back to the terminal** (ISSUES.md #5): the TUI captures the mouse so the wheel
   scrolls the transcript, which stops the terminal selecting text. `/mouse off` releases it (pgup and pgdn still
   scroll); `/mouse` toggles. The command's text and the notice name the modifier that selects while the mouse is on
