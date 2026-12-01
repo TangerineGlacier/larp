@@ -46,8 +46,9 @@ func TestExportCommand(t *testing.T) {
 			t.Errorf("export missing %q:\n%s", want, data)
 		}
 	}
-	if !strings.Contains(plain(m.View().Content), "Exported the conversation to "+files[0]) {
-		t.Error("no confirmation in the transcript")
+	// A long temp path wraps over several rows (and behind the info bar), so compare without them.
+	if !strings.Contains(unwrapped(m.View().Content), "Exportedtheconversationto"+unwrapped(files[0])) {
+		t.Errorf("no confirmation in the transcript:\n%s", plain(m.View().Content))
 	}
 
 	// A directory, then a file name; an existing file asks first.

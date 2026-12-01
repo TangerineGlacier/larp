@@ -3,7 +3,9 @@ package tui
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/TangerineGlacier/larp/core/app"
 	"github.com/TangerineGlacier/larp/core/contract"
@@ -19,6 +21,17 @@ func init() { _ = os.Setenv("LARP_NO_LOCAL_DISCOVERY", "1") }
 
 // plain strips styling, so tests can look for text that the renderers colour word by word.
 func plain(s string) string { return ansi.Strip(s) }
+
+// unwrapped is plain without whitespace and the info bar "│", so a long path that the transcript
+// wrapped over several rows can be looked for as one string.
+func unwrapped(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) || r == '│' {
+			return -1
+		}
+		return r
+	}, ansi.Strip(s))
+}
 
 // verifyNoLeaks is goleak.VerifyNone, less two library timers that stop on their own: fasthttp's
 // idle-connection cleaners (TestRealModelIsResolved opens Bifrost in this package) and regexp2's
