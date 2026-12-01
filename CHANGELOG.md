@@ -5,6 +5,10 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **`/export` says when a run ended at the turn limit** (ISSUES.md #20): the Markdown now ends with a "Turn limit" note,
+  as the live transcript does, instead of a blank `## larp` block that looked like the model gave up. The note is added
+  only while nothing has been said since the run ended.
+
 - **A pipe that hides a failure is flagged** (ISSUES.md #21): `go test ./... | tail` printed `FAIL` and `[exit code: 0]`,
   and the compaction digest then recorded "exit 0". When a command exits 0 through a pipe and its output has a failure
   line (`--- FAIL`, `FAIL`, `panic:`, a traceback, `npm ERR!`, ...), the result adds a note, `BashDetails.PipeMasksFailure`

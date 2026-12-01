@@ -61,13 +61,17 @@ type subMsg struct {
 }
 
 type tuiModel struct {
-	ctx   context.Context
-	rt    *app.Runtime
-	agent *agent.Agent // rt.Agent(), read again after a session switch
-	sub   *teabridge.Sub
-	gen   int // the subscription's generation
-	env   contract.ExecEnv
-	done  chan struct{} // closed when the program ends
+	// limitNote is what the last run's end at the turn limit said, and limitAt how many messages the
+	// conversation held then: /export adds the note while nothing has been said since (ISSUES.md #20).
+	limitNote string
+	limitAt   int
+	ctx       context.Context
+	rt        *app.Runtime
+	agent     *agent.Agent // rt.Agent(), read again after a session switch
+	sub       *teabridge.Sub
+	gen       int // the subscription's generation
+	env       contract.ExecEnv
+	done      chan struct{} // closed when the program ends
 
 	warnings *Warnings // the engine's warnings, for the status bar (TUI-007); nil in tests
 
@@ -839,8 +843,10 @@ func (m *tuiModel) apply(e contract.Event) {
 			m.status += " · " + quitHint // the run a ctrl+c stopped ended; a second one still quits
 		}
 		if e.Reason == contract.EndMaxTurns {
-			m.appendError("turn limit", fmt.Sprintf("Stopped after %s, the most one message may take. Say \"continue\" to go on, "+
-				"or raise Max turns in /settings (maxTurns).", plural(e.Turns, "turn")))
+			note := fmt.Sprintf("Stopped after %s, the most one message may take. Say \"continue\" to go on, "+
+				"or raise Max turns in /settings (maxTurns).", plural(e.Turns, "turn"))
+			m.appendError("turn limit", note)
+			m.limitNote, m.limitAt = note, len(m.agent.Messages())
 		}
 		m.refreshStats()
 		if len(m.pendingMsgs) > 0 && e.Reason == contract.EndCompleted {
