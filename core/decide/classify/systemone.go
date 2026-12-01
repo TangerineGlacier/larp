@@ -76,6 +76,8 @@ type SystemOne struct {
 	// means no fixed limit. Either way a request the server refuses as too large is sent again
 	// in halves.
 	MaxQuestions int
+
+	split splitState // the request size the server took after refusing a larger one
 }
 
 var _ contract.Classifier = (*SystemOne)(nil)
@@ -87,7 +89,7 @@ func (s *SystemOne) Classify(ctx context.Context, req *contract.ClassifyRequest)
 	if err := req.Validate(); err != nil {
 		return nil, &contract.ProviderError{Message: err.Error(), Code: contract.ErrInvalidRequest}
 	}
-	return classifySplit(ctx, req, s.MaxQuestions, s.classifyOnce)
+	return classifySplit(ctx, req, s.MaxQuestions, &s.split, s.classifyOnce)
 }
 
 // classifyOnce sends req as one request.

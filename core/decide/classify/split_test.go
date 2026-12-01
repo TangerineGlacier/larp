@@ -11,7 +11,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/TangerineGlacier/larp/core/contract"
 )
@@ -125,7 +127,7 @@ func TestSystemOneHalvesARequestTooLarge(t *testing.T) {
 		t.Fatalf("%d answers", len(res.Answers))
 	}
 	sent := srv.sent()
-	// 16 refused, 8 refused, 4 and 4, 8 refused, 4 and 4.
+	// 16 refused, then 8 and 8 refused, then four parts of 4.
 	if len(sent) != 7 || len(sent[0]) != 16 {
 		t.Errorf("requests of %v questions", sizes(sent))
 	}
@@ -134,25 +136,87 @@ func TestSystemOneHalvesARequestTooLarge(t *testing.T) {
 	}
 }
 
-// One question that is still too large is an error, not an endless split.
+// One question that is still too large is an error, not an endless split; other errors are not
+// split at all.
 func TestSplitStopsAtOneQuestion(t *testing.T) {
-	calls := 0
-	once := func(context.Context, *contract.ClassifyRequest) (*contract.ClassifyResult, error) {
-		calls++
+	var calls atomic.Int32
+	tooBig := func(context.Context, *contract.ClassifyRequest) (*contract.ClassifyResult, error) {
+		calls.Add(1)
 		return nil, &contract.ProviderError{Status: 500, Message: "input (9999 tokens) is too large to process"}
 	}
-	_, err := classifySplit(context.Background(), boolQuestions(4, toolName), 0, once)
-	if err == nil || calls != 3 { // 4 refused, then 2 refused, then 1 refused: stop
-		t.Errorf("err %v after %d calls", err, calls)
+	var st splitState
+	_, err := classifySplit(context.Background(), boolQuestions(4, toolName), 0, &st, tooBig)
+	if err == nil || calls.Load() > 7 { // 4, then 2 and 2, then at most four single questions
+		t.Errorf("err %v after %d calls", err, calls.Load())
 	}
-	// Other errors are not split.
-	calls = 0
-	_, err = classifySplit(context.Background(), boolQuestions(4, toolName), 0, func(context.Context, *contract.ClassifyRequest) (*contract.ClassifyResult, error) {
-		calls++
+	if st.limit() != 1 {
+		t.Errorf("remembered %d questions, want 1", st.limit())
+	}
+
+	calls.Store(0)
+	var st2 splitState
+	_, err = classifySplit(context.Background(), boolQuestions(4, toolName), 0, &st2, func(context.Context, *contract.ClassifyRequest) (*contract.ClassifyResult, error) {
+		calls.Add(1)
 		return nil, &contract.ProviderError{Status: 401, Message: "bad key"}
 	})
-	if err == nil || calls != 1 {
-		t.Errorf("auth error: err %v after %d calls", err, calls)
+	if err == nil || calls.Load() != 1 || st2.limit() != 0 {
+		t.Errorf("auth error: err %v after %d calls, remembered %d", err, calls.Load(), st2.limit())
+	}
+}
+
+// The parts of a split request are sent at the same time, at most splitParallel at once.
+func TestSplitPartsAreSentInParallel(t *testing.T) {
+	var inFlight, peak atomic.Int32
+	both := make(chan struct{})
+	var once sync.Once
+	send := func(_ context.Context, r *contract.ClassifyRequest) (*contract.ClassifyResult, error) {
+		n := inFlight.Add(1)
+		defer inFlight.Add(-1)
+		for {
+			p := peak.Load()
+			if n <= p || peak.CompareAndSwap(p, n) {
+				break
+			}
+		}
+		if n >= 2 {
+			once.Do(func() { close(both) })
+		}
+		select { // wait until a second part is in flight, so a serial sender fails the test
+		case <-both:
+		case <-time.After(2 * time.Second):
+		}
+		answers := contract.Answers{}
+		for id := range r.Questions {
+			answers[id] = &contract.BoolAnswer{Probability: 0.9}
+		}
+		return &contract.ClassifyResult{Answers: answers}, nil
+	}
+	var st splitState
+	res, err := classifySplit(context.Background(), boolQuestions(24, toolName), 2, &st, send)
+	if err != nil || len(res.Answers) != 24 {
+		t.Fatalf("%v, %d answers", err, len(res.Answers))
+	}
+	if p := peak.Load(); p < 2 || p > splitParallel {
+		t.Errorf("at most %d requests in flight, want 2 to %d", p, splitParallel)
+	}
+}
+
+// After the server refuses a request, the backend sends later ones in parts that fit, without a
+// refused attempt first.
+func TestSplitRemembersWhatFits(t *testing.T) {
+	srv := newAnsweringServer(t, 5)
+	s := &SystemOne{BaseURL: srv.URL + "/v1", APIKey: "k", Model: "m"}
+	if _, err := s.Classify(context.Background(), boolQuestions(16, toolName)); err != nil {
+		t.Fatal(err)
+	}
+	first := len(srv.sent())
+	res, err := s.Classify(context.Background(), boolQuestions(16, toolName))
+	if err != nil || len(res.Answers) != 16 {
+		t.Fatalf("%v", err)
+	}
+	second := srv.sent()[first:]
+	if got := sizes(second); len(got) != 4 || slices.Max(got) > 5 {
+		t.Errorf("second call sent requests of %v questions, want four that fit", got)
 	}
 }
 
@@ -165,7 +229,7 @@ func TestMaxQuestionsSplitsUpFront(t *testing.T) {
 	if err != nil || len(res.Answers) != 16 {
 		t.Fatalf("%v, %d answers", err, len(res.Answers))
 	}
-	if got := sizes(srv.sent()); !slices.Equal(got, []int{6, 6, 4}) {
+	if got := sortedSizes(srv.sent()); !slices.Equal(got, []int{4, 6, 6}) {
 		t.Errorf("requests of %v questions", got)
 	}
 
@@ -174,10 +238,13 @@ func TestMaxQuestionsSplitsUpFront(t *testing.T) {
 	if err != nil || len(gres.Answers) != geminiMaxQuestions+1 {
 		t.Fatalf("gemini: %v", err)
 	}
-	if got := sizes(gsrv.sent()); !slices.Equal(got, []int{geminiMaxQuestions, 1}) {
+	if got := sortedSizes(gsrv.sent()); !slices.Equal(got, []int{1, geminiMaxQuestions}) {
 		t.Errorf("gemini requests of %v questions", got)
 	}
 }
+
+// sortedSizes is sizes in increasing order: parts are sent in parallel, in no fixed order.
+func sortedSizes(reqs [][]string) []int { return slices.Sorted(slices.Values(sizes(reqs))) }
 
 func sizes(reqs [][]string) []int {
 	var n []int

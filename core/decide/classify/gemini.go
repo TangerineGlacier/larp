@@ -80,6 +80,8 @@ type Gemini struct {
 	// are sent in parts. Zero means geminiMaxQuestions. A request refused as too large is sent
 	// again in halves.
 	MaxQuestions int
+
+	split splitState // the request size the server took after refusing a larger one
 }
 
 var _ contract.Classifier = (*Gemini)(nil)
@@ -93,7 +95,7 @@ func (g *Gemini) Classify(ctx context.Context, req *contract.ClassifyRequest) (*
 	if g.MaxQuestions > 0 && g.MaxQuestions < limit {
 		limit = g.MaxQuestions
 	}
-	return classifySplit(ctx, req, limit, g.classifyRenamed)
+	return classifySplit(ctx, req, limit, &g.split, g.classifyRenamed)
 }
 
 // classifyRenamed sends req with question IDs the API accepts. The API takes only IDs of 1 to

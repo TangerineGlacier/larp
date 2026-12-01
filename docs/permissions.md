@@ -150,8 +150,10 @@ code (`safety`, `prohibited_content`, …) and goes to the next tier. Drop `stro
 
 A hook can ask many questions at once (the tools hook up to 16, the skills hook one per skill). A `system-one` or
 `gemini` backend sends a request the server refuses as too large again in halves, so a local server with a small
-batch size (llama.cpp's `--batch-size`, 2048 by default) still answers; `"maxQuestions": 8` sends at most 8 questions per
-request from the start, which saves the refused attempts.
+batch size (llama.cpp's `--batch-size`, 2048 by default) still answers. The parts go out at the same time (at most four
+at once; a llama.cpp server answers them together when it has that many slots, `--parallel`), and the backend remembers
+the size that fit, so later requests are split before they are sent. `"maxQuestions": 8` sends at most 8 questions per
+request from the start.
 
 It asks for the call's **risk tier**. If intent checking is on and the tier would be allowed, it then asks, in a second
 request, whether the call is **what you asked for** (or a reasonable step towards it); a call that is asked about or
