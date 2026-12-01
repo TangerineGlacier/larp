@@ -51,7 +51,9 @@ Each tool call is checked in this order, and the first step that settles it wins
 A shell command is allowed by a rule only when **every simple command in it** is, nothing in it is opaque (see below),
 and it writes no file outside the working directory. A command that writes a file with `>` is not read-only, even inside
 the working directory: it needs a rule that names the command (`bash(make)` allows `make > build.log`). `sudo` and
-`xargs` are never allowed by a rule. `env` and `printenv` are not read-only, because their output can carry secrets into
+`xargs` are never allowed by a rule (xargs takes its arguments from the previous command, which cannot be checked; the
+prompt names `xargs`, not the program it runs, and `find ... -exec cmd {} +` is the allowed way to run a command on
+many files). `env` and `printenv` are not read-only, because their output can carry secrets into
 the conversation.
 
 ### How commands are read

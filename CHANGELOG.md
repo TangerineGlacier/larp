@@ -5,6 +5,9 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **Fixed: the approval prompt for `... | xargs wc -l` blamed `wc -l`**, which is allowed (ISSUES.md #1): it now names
+  `xargs`, says why no rule allows it, and points at `find ... -exec wc -l {} +`. `xargs` stays outside the rules (D-113).
+
 - **Fixed: a long command no longer pushes the approval dialog's buttons off the screen** (ISSUES.md #10, #11): the
   call's text is cut to the rows the terminal leaves (the title, buttons and hints always show, and the transcript keeps
   three rows) and scrolls with pgup/pgdn or the wheel. A bash command over 40 lines was shown twice (in full, then as a

@@ -1038,3 +1038,29 @@ func TestSecretOutputIsAskedAboutWhateverTheClassifierSays(t *testing.T) {
 		t.Errorf("printenv with a rule that names it: %s", kind(d))
 	}
 }
+
+// A command run through xargs is asked about for xargs, not for the program it runs: `wc -l` is read-only,
+// but the arguments xargs hands it cannot be checked (D-113).
+func TestXargsReasonNamesXargs(t *testing.T) {
+	h := newHarness(t, withMode(permission.ModeAsk))
+	d := h.bash("find . -name '*.go' | xargs wc -l")
+	if d.Ask == nil {
+		t.Fatalf("not asked: %s", kind(d))
+	}
+	if !strings.Contains(d.Ask.Message, "`xargs wc -l` is not on the allow list") || !strings.Contains(d.Ask.Message, "find ... -exec wc -l {} +") {
+		t.Errorf("message: %s", d.Ask.Message)
+	}
+	if strings.Contains(d.Ask.Message, "`wc -l` is not on the allow list") {
+		t.Errorf("blames wc: %s", d.Ask.Message)
+	}
+	// The workaround it names is allowed, and a rule cannot allow xargs.
+	if d := h.bash("find . -name '*.go' -exec wc -l {} +"); kind(d) != "allow" {
+		t.Errorf("find -exec: %s", kind(d))
+	}
+	if err := h.layer.SetAllow([]string{"bash(wc)"}); err != nil {
+		t.Fatal(err)
+	}
+	if d := h.bash("find . -name '*.go' | xargs wc -l"); kind(d) != "ask" {
+		t.Errorf("a rule for wc let xargs through: %s", kind(d))
+	}
+}

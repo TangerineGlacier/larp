@@ -1742,3 +1742,17 @@ editing `settings.json`.
 
 **Consequences.** `set`, `export -p` and `declare -p` also print the environment and are not yet covered; the last tier
 still has no confidence floor. Both are tracked in `ISSUES.md` (#18).
+
+### D-113 `xargs` stays outside the rules; its refusal names `xargs` (bugfixes, 2026-12-02)
+
+**Context.** `ISSUES.md` #1 and #2: `... | xargs wc -l` asked about `wc -l`, which is on the read-only list, and there
+was no way to allow it.
+
+**Decision.** `xargs` is never allowed by a rule, as in `docs/permissions.md`. The read-only check needs every path a
+command names to be static and inside the working directory, and with `xargs` the arguments come from stdin, so a wrapped
+`cat` can read anything the earlier stage printed (`find / -name '*.pem' | xargs cat`). A carve-out would need the
+upstream stage to be proved read-only and bounded, for what `find ... -exec cmd {} +` already allows. The prompt now
+names `xargs` as the reason and points at `find -exec`.
+
+**Consequences.** A user who wants `xargs` can still allow it with a rule that names it (`bash(xargs)`), accepting that
+the arguments are not checked.

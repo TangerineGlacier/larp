@@ -642,6 +642,13 @@ func (l *Layer) bashVerdict(a *bashparse.Analysis, rules []Rule) (uncovered []ba
 		uncovered = append(uncovered, c)
 	}
 	if len(uncovered) > 0 {
+		if c := uncovered[0]; slices.Contains(c.Wrappers, "xargs") {
+			// The wrapped program may well be read-only (wc); what cannot be checked is the arguments
+			// xargs takes from the previous command, so name xargs, not the program (D-113).
+			return uncovered, "`xargs " + strings.Join(words(c), " ") + "` is not on the allow list: xargs takes its arguments " +
+				"from the previous command, which cannot be checked, so no rule allows it (`find ... -exec " +
+				strings.Join(words(c), " ") + " {} +` can be)"
+		}
 		return uncovered, "`" + strings.Join(words(uncovered[0]), " ") + "` is not on the allow list"
 	}
 	return nil, ""
