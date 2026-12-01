@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -218,10 +217,6 @@ func TestGeminiRejectsBeforeSending(t *testing.T) {
 	withQuestions := func(qs contract.Questions) *contract.ClassifyRequest {
 		return &contract.ClassifyRequest{State: json.RawMessage(`{}`), Questions: qs}
 	}
-	tooMany := contract.Questions{}
-	for i := range geminiMaxQuestions + 1 {
-		tooMany[fmt.Sprintf("q%d", i)] = &contract.BoolQuestion{Instructions: "?", Criteria: contract.BoolCriteria{True: "y", False: "n"}}
-	}
 	tests := []struct {
 		name string
 		b    func() *Gemini
@@ -232,15 +227,6 @@ func TestGeminiRejectsBeforeSending(t *testing.T) {
 		{"no key", func() *Gemini { b := s.gemini(); b.APIKey = ""; return b }, piRequest(), contract.ErrAuth, "no API key"},
 		{"bad url", func() *Gemini { b := s.gemini(); b.BaseURL = "ftp://x"; return b }, piRequest(), contract.ErrInvalidRequest, "invalid Gemini URL"},
 		{"invalid request", s.gemini, &contract.ClassifyRequest{State: json.RawMessage(`[]`)}, contract.ErrInvalidRequest, "state"},
-		{
-			"question id with a space", s.gemini, withQuestions(contract.Questions{"is it": &contract.BoolQuestion{Instructions: "?", Criteria: contract.BoolCriteria{True: "y", False: "n"}}}),
-			contract.ErrInvalidRequest, "question ID",
-		},
-		{
-			"question id too long", s.gemini, withQuestions(contract.Questions{strings.Repeat("x", 65): &contract.BoolQuestion{Instructions: "?", Criteria: contract.BoolCriteria{True: "y", False: "n"}}}),
-			contract.ErrInvalidRequest, "question ID",
-		},
-		{"too many questions", s.gemini, withQuestions(tooMany), contract.ErrInvalidRequest, "at most 1000 questions"},
 		{
 			"too many options", s.gemini, withQuestions(contract.Questions{"c": &contract.ChoiceQuestion{Instructions: "?", Criteria: many(256)}}),
 			contract.ErrInvalidRequest, "at most 255 options",

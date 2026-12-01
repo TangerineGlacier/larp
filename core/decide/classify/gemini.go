@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -74,12 +76,57 @@ type Gemini struct {
 	Timeout time.Duration
 	// HTTPClient sends the request; nil means a client with no timeout of its own.
 	HTTPClient *http.Client
+	// MaxQuestions is the most questions one request carries (at most geminiMaxQuestions); more
+	// are sent in parts. Zero means geminiMaxQuestions. A request refused as too large is sent
+	// again in halves.
+	MaxQuestions int
 }
 
 var _ contract.Classifier = (*Gemini)(nil)
 
 // Classify implements contract.Classifier.
 func (g *Gemini) Classify(ctx context.Context, req *contract.ClassifyRequest) (*contract.ClassifyResult, error) {
+	if err := req.Validate(); err != nil {
+		return nil, &contract.ProviderError{Message: err.Error(), Code: contract.ErrInvalidRequest}
+	}
+	limit := geminiMaxQuestions
+	if g.MaxQuestions > 0 && g.MaxQuestions < limit {
+		limit = g.MaxQuestions
+	}
+	return classifySplit(ctx, req, limit, g.classifyRenamed)
+}
+
+// classifyRenamed sends req with question IDs the API accepts. The API takes only IDs of 1 to
+// 64 of A-Z a-z 0-9 _ -, and the hooks name theirs after what they ask about ("tool:mcp__fs__
+// read_file", "skill:<name>"), so when any ID does not fit, every question is sent as q0, q1, …
+// in sorted order and the answers are mapped back.
+func (g *Gemini) classifyRenamed(ctx context.Context, req *contract.ClassifyRequest) (*contract.ClassifyResult, error) {
+	ids := slices.Sorted(maps.Keys(req.Questions))
+	if !slices.ContainsFunc(ids, func(id string) bool { return !geminiQuestionID.MatchString(id) }) {
+		return g.classifyOnce(ctx, req)
+	}
+	wire := &contract.ClassifyRequest{State: req.State, Images: req.Images, Questions: make(contract.Questions, len(ids))}
+	original := make(map[string]string, len(ids))
+	for i, id := range ids {
+		w := "q" + strconv.Itoa(i)
+		wire.Questions[w] = req.Questions[id]
+		original[w] = id
+	}
+	res, err := g.classifyOnce(ctx, wire)
+	if err != nil {
+		return nil, err
+	}
+	answers := make(contract.Answers, len(res.Answers))
+	for w, a := range res.Answers {
+		answers[original[w]] = a
+	}
+	out := *res
+	out.Answers = answers
+	return &out, nil
+}
+
+// classifyOnce sends req as one request.
+func (g *Gemini) classifyOnce(ctx context.Context, req *contract.ClassifyRequest) (*contract.ClassifyResult, error) {
 	start := time.Now()
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("%s: %w", geminiLabel, err)

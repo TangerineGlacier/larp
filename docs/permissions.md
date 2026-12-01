@@ -148,6 +148,11 @@ page). The request holds the call's arguments and your last messages: on Google'
 improve Google's products, on the paid tier it is not. A request Google's safety filters block fails with the filter's
 code (`safety`, `prohibited_content`, …) and goes to the next tier. Drop `strong` to stop at Gemini.
 
+A hook can ask many questions at once (the tools hook up to 16, the skills hook one per skill). A `system-one` or
+`gemini` backend sends a request the server refuses as too large again in halves, so a local server with a small
+batch size (llama.cpp's `--batch-size`, 2048 by default) still answers; `"maxQuestions": 8` sends at most 8 questions per
+request from the start, which saves the refused attempts.
+
 It asks for the call's **risk tier**. If intent checking is on and the tier would be allowed, it then asks, in a second
 request, whether the call is **what you asked for** (or a reasonable step towards it); a call that is asked about or
 blocked anyway skips that question. Intent checking is **off by default** (D-083): the small decision models measured
