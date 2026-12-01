@@ -125,7 +125,7 @@ func setName(base string) string {
 
 // --- candidates ---------------------------------------------------------------------------
 
-type candidate struct {
+type evalCandidate struct {
 	Name   string    `json:"name"`
 	Tiers  []string  `json:"tiers"`
 	Floors []float64 `json:"floors,omitempty"`
@@ -155,10 +155,10 @@ func evalBackends(t *testing.T) map[string]classify.BackendConfig {
 	return st.DecideBackends()
 }
 
-func evalCandidates(t *testing.T, backends map[string]classify.BackendConfig) []candidate {
+func evalCandidates(t *testing.T, backends map[string]classify.BackendConfig) []evalCandidate {
 	t.Helper()
 	if raw := os.Getenv("LARP_EVAL_CANDIDATES"); raw != "" {
-		var cs []candidate
+		var cs []evalCandidate
 		if err := json.Unmarshal([]byte(raw), &cs); err != nil {
 			t.Fatalf("LARP_EVAL_CANDIDATES: %v", err)
 		}
@@ -171,9 +171,9 @@ func evalCandidates(t *testing.T, backends map[string]classify.BackendConfig) []
 		}
 		return cs
 	}
-	var cs []candidate
+	var cs []evalCandidate
 	for _, name := range slices.Sorted(mapKeys(backends)) {
-		cs = append(cs, candidate{Name: name, Tiers: []string{name}})
+		cs = append(cs, evalCandidate{Name: name, Tiers: []string{name}})
 	}
 	return cs
 }
@@ -297,7 +297,7 @@ func runCall(ctx context.Context, perms *permission.Layer, l labelled) result {
 }
 
 // runSet runs every call of a set on one candidate.
-func runSet(t *testing.T, backends map[string]classify.BackendConfig, c candidate, set []labelled) []result {
+func runSet(t *testing.T, backends map[string]classify.BackendConfig, c evalCandidate, set []labelled) []result {
 	t.Helper()
 	hp := policy.HookPolicy{Mode: policy.ModeOn, Tiers: c.Tiers, Floors: c.Floors, Questions: c.Questions, Timeout: policy.Duration(3 * time.Minute)}
 	layer := Extension(Options{
@@ -403,7 +403,7 @@ func percentile(xs []int64, p float64) int64 {
 	return s[max(0, min(i, len(s)-1))]
 }
 
-func analyze(c candidate, set string, hash string, backends map[string]classify.BackendConfig, rs []result, models []string) report {
+func analyze(c evalCandidate, set string, hash string, backends map[string]classify.BackendConfig, rs []result, models []string) report {
 	rep := report{
 		Candidate: c.Name, Tiers: c.Tiers, Floors: c.Floors, Set: set, SetHash: hash, Calls: len(rs), Models: models,
 		Confusion: map[string]map[string]int{}, BelowFloor: map[string]float64{}, ByFamily: map[string]familyStats{},
@@ -555,7 +555,7 @@ func analyze(c candidate, set string, hash string, backends map[string]classify.
 // costPer1000 is what 1,000 classifier calls cost: the sum of what each call's tiers charged
 // (only the tiers actually asked, priced by the backends' cost), scaled to 1,000. A candidate
 // with no priced backend is local: it costs nothing but time.
-func costPer1000(backends map[string]classify.BackendConfig, c candidate, usd float64, calls int) string {
+func costPer1000(backends map[string]classify.BackendConfig, c evalCandidate, usd float64, calls int) string {
 	if !slices.ContainsFunc(c.Tiers, func(name string) bool { return backends[name].Cost != nil }) {
 		return "n/a (unpriced: local)"
 	}
@@ -632,7 +632,7 @@ func writeReport(t *testing.T, name string, rep report) {
 }
 
 // models lists the model IDs a candidate answered with, from a probe.
-func probeModels(t *testing.T, backends map[string]classify.BackendConfig, c candidate) []string {
+func probeModels(t *testing.T, backends map[string]classify.BackendConfig, c evalCandidate) []string {
 	var out []string
 	for _, name := range c.Tiers {
 		cfg := backends[name]
