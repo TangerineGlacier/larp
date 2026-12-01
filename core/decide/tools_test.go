@@ -224,12 +224,12 @@ func TestShortlistOnlyAdds(t *testing.T) {
 // With many candidates only the first toolMaxAsked are asked about, those the ranking finds first.
 func TestShortlistCapsTheQuestions(t *testing.T) {
 	var tools []contract.Tool
-	for i := range 30 {
+	for i := range toolMaxAsked + 10 {
 		tools = append(tools, fakeTool(fmt.Sprintf("mcp__x__tool%02d", i), fmt.Sprintf("Tool number %d.", i), true))
 	}
 	tools = append(tools, fakeTool("mcp__x__deploy", "Deploy the service to production.", true))
 	cls := larptest.NewMockClassifier()
-	for i := range 30 {
+	for i := range toolMaxAsked + 10 {
 		cls.Bool(fmt.Sprintf("%smcp__x__tool%02d", QuestionToolPrefix, i), 0.1)
 	}
 	cls.Bool(QuestionToolPrefix+"mcp__x__deploy", 0.1)

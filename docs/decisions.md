@@ -58,11 +58,15 @@ means for each) and records the error.
 
 Hidden tools (MCP tools, `docs/mcp.md`) save prompt tokens, but a small model rarely finds them with `tool_search` alone.
 On each request after you write, this hook picks the hidden tools the request needs and declares them, so the model sees
-them from the start. Up to three candidates are one Choice (with "none"); more are a yes/no question each, at most 16,
+them from the start. Up to three candidates are one Choice (with "none"); more are a yes/no question each, at most 64,
 the ones `tool_search`'s ranking matches for your request asked first. An answer at or above `sure` chooses (a Bool at or
 below `1 - sure` drops); anything less sure, and a backend that is down, is settled by the ranking's top three matches.
 It only adds tools: declarations never shrink within a session, which keeps the prompt cache. Continuations are not
-judged. In the tool selection eval on a local 8B model (`core/mcp/testdata/tooleval/REPORT.md`) it passed 10 of 10 tasks
+judged. Up to 64 hidden tools are asked about, so in a typical setup every one is (D-110).
+
+The same hook answers `tool_search`: a search asks whether each hidden tool does what the query asks for, and loads the
+sure ones, the most probable first. With nothing sure, a backend that is down, or the hook in shadow mode, the BM25
+ranking answers. Each search is a record with the action `search` (or `search:ranking`) and the tool call's ID. In the tool selection eval on a local 8B model (`core/mcp/testdata/tooleval/REPORT.md`) it passed 10 of 10 tasks
 with every needed tool declared, at 76% fewer input tokens than declaring all 32 tools.
 
 ### skills (CORE-118, D-107)

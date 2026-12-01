@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/TangerineGlacier/larp/core/contract"
@@ -27,11 +28,15 @@ const (
 // dropped), or when a Choice's confidence is at least this. Unsure answers are settled by the
 // tool_search ranking of the user's request.
 const (
-	ThresholdToolSure  = "sure"
-	DefaultToolSure    = 0.75
-	toolChoiceMax      = 3
-	toolMaxAsked       = 16 // candidates asked about; the ranked ones first
-	toolFallbackLimit  = 3  // how many ranked tools an unsure answer may pick from
+	ThresholdToolSure = "sure"
+	DefaultToolSure   = 0.75
+	toolChoiceMax     = 3
+	// toolMaxAsked is how many candidates are asked about, the ranking's matches first. It is
+	// above the hidden tools of a typical setup, so every tool is asked about and wording does
+	// not decide what can be shortlisted (D-110): a backend splits a request it cannot take
+	// in one go.
+	toolMaxAsked       = 64
+	toolFallbackLimit  = 3 // how many ranked tools an unsure answer may pick from
 	toolMaxDescription = 400
 )
 
@@ -42,6 +47,9 @@ func init() { builders[policy.HookTools] = buildTools }
 // them without searching. It only adds, so a run's declared tools never shrink and the cached
 // prompt prefix moves only forward; built-in tools are never touched. A continuation keeps the
 // run's tools without asking.
+//
+// It also answers tool_search's searches (D-110): the tool asks the hook which candidates do
+// what the query asks for, and uses the BM25 ranking when the hook does not act.
 func buildTools(api contract.ExtensionAPI, d Deps) error {
 	s := &shortlist{d: d, tools: api.Tools()}
 	api.PrepareRequest(s.prepare)
@@ -49,8 +57,9 @@ func buildTools(api contract.ExtensionAPI, d Deps) error {
 }
 
 type shortlist struct {
-	d     Deps
-	tools contract.ToolRegistry
+	d      Deps
+	tools  contract.ToolRegistry
+	linked atomic.Bool // tool_search asks s.search
 }
 
 // candidates are the deferred tools the request does not declare yet, except tool_search.
@@ -72,6 +81,7 @@ func (s *shortlist) sure() float64 {
 }
 
 func (s *shortlist) prepare(ctx context.Context, st *contract.RequestState) error {
+	s.link()
 	if !lastIsUser(st.Messages) {
 		return nil
 	}

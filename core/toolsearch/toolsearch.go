@@ -62,6 +62,25 @@ func (*Extension) Setup(api contract.ExtensionAPI) error {
 	return nil
 }
 
+// Query is one search a Selector is asked to answer.
+type Query struct {
+	// Text is the model's query.
+	Text string
+	// Candidates are the hidden tools not declared or loaded yet, in registry order.
+	Candidates []contract.ToolSpec
+	// Limit is the most tools the search may load.
+	Limit int
+	// CallID is the tool_search call's ID.
+	CallID string
+}
+
+// Selector chooses the tools for a search by what they do rather than by the words they share
+// with the query: the decision layer's tools hook asks its classifier about each candidate
+// (D-110). It returns the names to load, best first, and ok false to leave the search to the
+// BM25 ranking (the hook is in shadow mode, its backend failed, or it found nothing). Names that
+// are not candidates are ignored.
+type Selector func(ctx context.Context, q Query) (names []string, ok bool)
+
 // searcher is one agent's tool_search.
 type searcher struct {
 	tools contract.ToolRegistry
@@ -69,6 +88,7 @@ type searcher struct {
 	mu      sync.Mutex
 	active  map[string]bool // the tools the last request declared
 	pending []string        // tools found since then, declared from the next request
+	sel     Selector        // nil: BM25 only
 }
 
 // details is the result's structured data.
@@ -94,13 +114,21 @@ func (searchTool) Spec() contract.ToolSpec {
 	return contract.ToolSpec{Name: ToolName, Description: description, InputSchema: schema, Exposure: contract.ExposureDeferred}
 }
 
+// SetSelector makes searches ask sel first (D-110). The decision layer, which this package may
+// not import, finds the tool in the registry and calls it; nil goes back to BM25 only.
+func (t searchTool) SetSelector(sel Selector) {
+	t.s.mu.Lock()
+	defer t.s.mu.Unlock()
+	t.s.sel = sel
+}
+
 // Concurrency implements contract.Tool: searches only read the registry and add to a list.
 func (searchTool) Concurrency(json.RawMessage, *contract.ToolContext) contract.Concurrency {
 	return contract.Concurrency{Mode: contract.ConcurrencyShared}
 }
 
 // Execute implements contract.Tool.
-func (t searchTool) Execute(_ context.Context, args json.RawMessage, _ *contract.ToolContext) (contract.ToolResult, error) {
+func (t searchTool) Execute(ctx context.Context, args json.RawMessage, tc *contract.ToolContext) (contract.ToolResult, error) {
 	var p params
 	dec := json.NewDecoder(bytes.NewReader(args))
 	dec.DisallowUnknownFields()
@@ -117,7 +145,11 @@ func (t searchTool) Execute(_ context.Context, args json.RawMessage, _ *contract
 		}
 		limit = int(*p.Limit)
 	}
-	found := t.s.search(p.Query, limit)
+	callID := ""
+	if tc != nil {
+		callID = tc.ToolCallID
+	}
+	found := t.s.search(ctx, p.Query, limit, callID)
 	loaded := make([]string, len(found))
 	text := "No matching tools found."
 	if len(found) > 0 {
@@ -152,21 +184,48 @@ func (s *searcher) candidates() []contract.ToolSpec {
 	return out
 }
 
-// search ranks the candidates and marks the matches to be declared.
-func (s *searcher) search(query string, limit int) []contract.ToolSpec {
+// search finds the candidates for the query, with the Selector when there is one and it answers,
+// else with the BM25 ranking, and marks them to be declared. The Selector is called without the
+// lock held: it may ask a classifier over the network.
+func (s *searcher) search(ctx context.Context, query string, limit int, callID string) []contract.ToolSpec {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	cands := s.candidates()
-	docs := make([]Document, len(cands))
+	sel := s.sel
+	s.mu.Unlock()
+
 	byName := make(map[string]contract.ToolSpec, len(cands))
-	for i, spec := range cands {
-		docs[i] = NewDocument(spec, nil)
+	for _, spec := range cands {
 		byName[spec.Name] = spec
 	}
+	var names []string
+	if sel != nil && len(cands) > 0 {
+		if got, ok := sel(ctx, Query{Text: query, Candidates: cands, Limit: limit, CallID: callID}); ok {
+			for _, name := range got {
+				if _, ok := byName[name]; ok && !slices.Contains(names, name) && len(names) < limit {
+					names = append(names, name)
+				}
+			}
+		}
+	}
+	if len(names) == 0 {
+		docs := make([]Document, len(cands))
+		for i, spec := range cands {
+			docs[i] = NewDocument(spec, nil)
+		}
+		for _, m := range (Ranker{}).Rank(query, docs, limit) {
+			names = append(names, m.Name)
+		}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	var out []contract.ToolSpec
-	for _, m := range (Ranker{}).Rank(query, docs, limit) {
-		s.pending = append(s.pending, m.Name)
-		out = append(out, byName[m.Name])
+	for _, name := range names {
+		if s.active[name] || slices.Contains(s.pending, name) { // loaded by a search that ran meanwhile
+			continue
+		}
+		s.pending = append(s.pending, name)
+		out = append(out, byName[name])
 	}
 	return out
 }

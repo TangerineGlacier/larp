@@ -263,3 +263,61 @@ func TestRemovedToolIsSkipped(t *testing.T) {
 		t.Errorf("declared %q", got)
 	}
 }
+
+// setSelector gives the agent's tool_search a Selector, as the decision layer does (D-110).
+func setSelector(t *testing.T, reg *tool.Registry, sel toolsearch.Selector) {
+	t.Helper()
+	ts, ok := reg.Get(toolsearch.ToolName)
+	if !ok {
+		t.Fatal("tool_search is not registered")
+	}
+	ts.(interface{ SetSelector(toolsearch.Selector) }).SetSelector(sel)
+}
+
+// A Selector answers before the BM25 ranking: it can load a tool that shares no word with the
+// query. Names it returns that are not candidates are ignored, and when it does not answer
+// (ok false) or answers nothing usable, the ranking does.
+func TestSelectorIsAskedFirst(t *testing.T) {
+	m := larptest.NewMockProvider(
+		search(`{"query":"what is broken in the repo"}`).Build(),
+		search(`{"query":"documentation"}`).Build(),
+		search(`{"query":"anything at all"}`).Build(),
+		larptest.Turn().Text("done").Build(),
+	)
+	reg := registry(t,
+		fake("echo", "Repeat the text.", false),
+		fake("mcp__github__list_issues", "List issues in a repository.", true),
+		fake("mcp__docs__search", "Search the documentation.", true),
+		fake("mcp__ci__status", "Show the build status.", true),
+	)
+	a := newAgent(t, m, reg, nil, toolsearch.New())
+	var queries []toolsearch.Query
+	setSelector(t, reg, func(_ context.Context, q toolsearch.Query) ([]string, bool) {
+		queries = append(queries, q)
+		switch q.Text {
+		case "what is broken in the repo":
+			return []string{"no_such_tool", "mcp__github__list_issues", "echo"}, true
+		case "documentation":
+			return nil, false
+		}
+		return []string{"no_such_tool"}, true
+	})
+	run(t, a, "go")
+	res := results(a)
+	if len(res) != 3 {
+		t.Fatalf("%d results", len(res))
+	}
+	if got := string(res[0].Details); got != `{"loaded":["mcp__github__list_issues"]}` {
+		t.Errorf("selector's search loaded %s", got)
+	}
+	if got := string(res[1].Details); got != `{"loaded":["mcp__docs__search"]}` {
+		t.Errorf("ranking's search loaded %s", got)
+	}
+	if got := res[2].Content.Text(); got != "No matching tools found." {
+		t.Errorf("search with no usable answer: %q", got)
+	}
+	if len(queries) != 3 || queries[0].Limit != toolsearch.DefaultLimit || queries[0].CallID == "" ||
+		len(queries[0].Candidates) != 3 || len(queries[1].Candidates) != 2 || len(queries[2].Candidates) != 1 {
+		t.Errorf("queries %+v", queries)
+	}
+}

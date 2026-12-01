@@ -1687,3 +1687,30 @@ kept); anything else, including a UNC path (`//server/share`), with `filepath`. 
 resolution, its directory rules and additional directories, and the root and scope checks use them. On Unix both agree,
 so nothing changes there. A bash path in MSYS form (`/c/Users/…`) is not mapped to `C:\Users\…`, so it counts as outside
 the working directory and is asked about: the safe side.
+
+### D-110 Hidden tools are chosen by the decision model, for the tools hook and for tool_search (CORE-123, 2026-12-01)
+
+**Context.** The Sprints 19 and 20 live runs (about 40 hidden MCP tools, Inkling as the agent, d1 then Gemini deciding)
+showed that BM25 decided what could be found. The tools hook asked about 16 candidates, the ranking's matches for the
+request first, and for "add 17 and 25 using a tool" `get_sum` ("Returns the sum of two numbers") was never among them,
+so d1 said no to all 16 it was shown and the model used bash. When the model searched itself, `tool_search` "calculator
+math add" found nothing: BM25 has no notion of meaning.
+
+**Decision.**
+- The tools hook asks about up to 64 candidates (was 16), the ranking's matches first, so in a typical setup every
+  hidden tool is asked about. A backend that cannot take that many questions at once splits the request (`e27e8dc`,
+  `8cd671e`).
+- `tool_search` asks the tools hook first. `toolsearch.Selector` is set on the tool by the decision layer (which may
+  import `toolsearch`, not the other way round) on the first request. The hook asks a Bool per candidate, with the
+  query as the state ("does the tool do what the query asks for?"), and loads those at or above `sure`, the most
+  probable first, up to the search's limit. With nothing sure, a failing backend or the hook in shadow mode, BM25
+  answers as before; with the hook off there is no selector. Every search is a decision record (`search` or
+  `search:ranking`, with the tool call's ID).
+- The cap is a constant, not a threshold: policy thresholds must be in [0, 1].
+
+**Consequences.** Each user request waits for one classification over every hidden tool (about 0.5 s on d1 for 40
+tools), and each search for another; with Gemini as a tier, each is a billed request. Above 64 hidden tools the ranking
+still picks which are asked about; asking per server first is left for later. Tool descriptions come from MCP servers
+and may try to steer the classifier: the worst case is loading a tool, and every call is still judged by the
+permission layer. `tool_search`'s description (pi's) still says BM25, so the declaration and the prompt cache stay as
+they were.
