@@ -73,8 +73,12 @@ func secretOutput(c bashparse.Command) string {
 		if len(c.Args) == 0 { // `set -e` and `set -- a b` change the shell; `set` alone lists every variable
 			return "the shell's variables (set)"
 		}
-	case "export", "declare", "typeset":
+	case "export", "declare", "typeset", "readonly":
 		return "the environment (" + c.Program() + ")" // bashparse only reports one that lists variables
+	case "ps":
+		if psPrintsEnvironment(c) {
+			return "the environment of every process (ps)"
+		}
 	case "security":
 		for _, a := range c.Args {
 			if strings.HasPrefix(a.Text, "-") {
@@ -90,9 +94,46 @@ func secretOutput(c bashparse.Command) string {
 	return ""
 }
 
-// sensitive reports whether abs holds credentials: SensitivePath, or one of the layer's Secrets.
+// psPrintsEnvironment reports whether a ps command prints the environment of the processes it lists:
+// BSD's `ps e` and `ps eww` (a word without a dash that has an e in it), macOS's `ps -E`, and a
+// format that names environ. `ps -e`, `ps -ef` and `ps aux` select processes and print none.
+func psPrintsEnvironment(c bashparse.Command) bool {
+	for _, a := range c.Args {
+		switch {
+		case a.Dynamic:
+			continue
+		case strings.Contains(a.Text, "environ"):
+			return true
+		case strings.HasPrefix(a.Text, "--"):
+		case strings.HasPrefix(a.Text, "-"):
+			if strings.Contains(a.Text, "E") {
+				return true
+			}
+		case strings.Trim(a.Text, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") == "" && strings.Contains(a.Text, "e"):
+			return true // BSD style: `ps eww`, `ps auxe`
+		}
+	}
+	return false
+}
+
+// sensitive reports whether abs holds credentials: SensitivePath, or one of the layer's Secrets, for
+// the path as written and for where its symlinks lead (a link in the project to ~/.ssh/id_rsa).
 func (l *Layer) sensitive(abs string) bool {
-	return SensitivePath(abs, l.home) ||
+	if l.sensitiveAt(abs, l.home) {
+		return true
+	}
+	if r, err := filepath.EvalSymlinks(abs); err == nil && r != abs {
+		home := l.home
+		if h, err := filepath.EvalSymlinks(home); err == nil {
+			home = h
+		}
+		return l.sensitiveAt(r, home) || l.sensitiveAt(r, l.home)
+	}
+	return false
+}
+
+func (l *Layer) sensitiveAt(abs, home string) bool {
+	return SensitivePath(abs, home) ||
 		(abs != "" && slices.ContainsFunc(l.secrets, func(p string) bool { return ancestorOrSelf(p, abs) }))
 }
 
@@ -110,8 +151,22 @@ func (l *Layer) scope(cwd string, grants []Rule) []string {
 	return dirs
 }
 
+// inScope reports whether abs is inside one of the directories of scope: as written, and, when it is
+// or passes through a symlink, where the link leads (a link in the project to /etc is not inside it).
 func inScope(abs string, scope []string) bool {
-	return slices.ContainsFunc(scope, func(d string) bool { return ancestorOrSelf(d, abs) })
+	if !slices.ContainsFunc(scope, func(d string) bool { return ancestorOrSelf(d, abs) }) {
+		return false
+	}
+	r, err := filepath.EvalSymlinks(abs)
+	if err != nil || r == abs {
+		return true
+	}
+	return slices.ContainsFunc(scope, func(d string) bool {
+		if rd, err := filepath.EvalSymlinks(d); err == nil {
+			d = rd
+		}
+		return ancestorOrSelf(d, r)
+	})
 }
 
 // prepare builds the Call for a tool call: the analysis of a command or the path of a file tool,
@@ -136,9 +191,9 @@ func (l *Layer) prepare(c Call, scope []string) Call {
 			if p == nil || p.Unknown || p.Abs == "" {
 				return
 			}
-			if !p.Inside && inScope(p.Abs, scope) {
-				p.Inside = true
-			}
+			// The parser calls a path inside when it is under the working directory by its name; a symlink
+			// there may lead out (inScope follows it), and one may lead from an additional directory in.
+			p.Inside = inScope(p.Abs, scope)
 			note(p.Abs, p.Inside)
 		}
 		for i := range a.Commands {

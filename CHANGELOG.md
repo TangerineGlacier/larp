@@ -5,6 +5,12 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **Fixed: `ps eww` and symlinks got past the secret checks** (D-112): `ps e`/`ps eww`/`ps auxe`/`ps -E` (they print every
+  process's environment) and `readonly -p` ask like `env` does. A path is now judged by where its symlinks lead: a link in
+  the project to `~/.ssh/id_rsa` is a credential, and one to a file outside the project is outside it, for the tools, shell
+  commands and `@` mentions. The digest quotes the last reply it keeps, so a reply with a line like `Files read:` is not read
+  back as a section.
+
 - **`/decide` sets up the decision layer in the TUI** (ISSUES.md #6): `/decide add gemini` or `/decide add <name> <type>
   url=… model=… keyenv=…` saves a classifier backend to settings.json (checked as a start would), `/decide test [name]`
   asks it about a read, a build and an `rm -rf /` and shows each answer's tier, probability and time, `/decide

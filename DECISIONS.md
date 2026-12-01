@@ -1746,6 +1746,12 @@ editing `settings.json`.
   answer has no floor of its own. By default that is the last tier, which had none: Gemini's `read` at p=0.66 for the
   keychain dump stood. Set it to 0 to turn it off.
 
+- `ps` that prints the environment of the processes it lists (`ps e`, `ps eww`, `ps auxe`, `ps -E`, a format naming
+  `environ`) and `readonly -p` ask too; `ps`, `ps aux`, `ps -ef` do not.
+- Symlinks are followed before a path is judged: a path is inside the working directory only if it is where it leads,
+  and a link to a credential file is a credential. `@` mentions use the same check. (Before this the name alone was
+  judged, for the tools and for mentions.)
+
 **Consequences.** More asks when the last tier is unsure (a classifier answering `read` at p=0.65 now asks). A tier with
 a floor configured is not held to `allow_floor` as well.
 

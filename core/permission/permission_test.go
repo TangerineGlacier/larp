@@ -1018,6 +1018,7 @@ func TestSecretOutputIsAskedAboutWhateverTheClassifierSays(t *testing.T) {
 		"env", "printenv", "printenv API_KEY", "env | sort", "cd src && env",
 		"security find-generic-password -s github -w", "security -q find-internet-password -s x", "security dump-keychain -d",
 		"cat /proc/self/environ", "cat /proc/1234/environ",
+		"ps e", "ps eww", "ps auxe", "ps -E", "ps -p 1 -E", "ps -eo pid,environ", "ps aux e", "readonly", "readonly -p",
 		"set", "export", "export -p", "declare -p", "declare -x", "typeset -p", "set | grep KEY", "declare",
 		"cat ~/.zsh_history", "tail -n 50 ~/.bash_history", "cat ~/Library/Keychains/login.keychain-db", "cat /Library/Keychains/System.keychain",
 	} {
@@ -1029,7 +1030,8 @@ func TestSecretOutputIsAskedAboutWhateverTheClassifierSays(t *testing.T) {
 		t.Errorf("the classifier was asked about %d of them", len(spy.calls))
 	}
 	// Not secrets: a command run with extra variables, other security subcommands, other proc files.
-	for _, cmd := range []string{"env FOO=1 make", "security list-keychains", "cat /proc/cpuinfo", "echo environ",
+	for _, cmd := range []string{"env FOO=1 make", "security list-keychains", "security list-keychains export", "cat /proc/cpuinfo", "echo environ",
+		"ps", "ps aux", "ps -ef", "ps -e", "ps -p 1", "ps -o pid,comm", "ps ax", "readonly X=1",
 		"set -e", "set -euo pipefail", "export FOO=1", "export FOO", "declare -r X=1", "declare -x FOO=1", "declare -f", "typeset -i n=3"} {
 		if d := h.bash(cmd); kind(d) != "allow" {
 			t.Errorf("%q: %s, want allow", cmd, kind(d))
@@ -1139,5 +1141,62 @@ func TestAllowAlwaysOffersTheDirectoryOfAFileAboveTheWorkingDirectory(t *testing
 	}
 	if d := h.call("read", obj{"path": "../.env"}); kind(d) != "ask" {
 		t.Errorf("credentials after the grant: %s", kind(d))
+	}
+}
+
+// A link in the project that leads to a credential or to a directory outside it is judged by where it
+// leads (the permission layer and @ mentions had followed the name only).
+func TestSymlinksAreFollowedBeforeChecking(t *testing.T) {
+	home := t.TempDir()
+	cwd := filepath.Join(home, "proj")
+	outside := filepath.Join(home, "elsewhere")
+	for _, d := range []string{cwd, outside, filepath.Join(home, ".ssh")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, content := range map[string]string{filepath.Join(home, ".ssh", "id_rsa"): "KEY", filepath.Join(outside, "notes.txt"): "n", filepath.Join(cwd, "real.txt"): "r"} {
+		if err := os.WriteFile(name, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, target := range map[string]string{
+		"key":    filepath.Join(home, ".ssh", "id_rsa"),
+		"notes":  filepath.Join(outside, "notes.txt"),
+		"outdir": outside,
+		"alias":  filepath.Join(cwd, "real.txt"), // a link that stays inside is fine
+	} {
+		if err := os.Symlink(target, filepath.Join(cwd, link)); err != nil {
+			t.Skipf("no symlinks here: %v", err)
+		}
+	}
+	l, err := permission.New(permission.Options{Home: home, Config: permission.Config{Mode: permission.ModeAsk}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &harness{t: t, home: home, cwd: cwd, layer: l, api: &fakeAPI{cwd: cwd}}
+	h.setup()
+	for _, tc := range []struct{ cmd, want string }{
+		{"cat real.txt", "allow"}, {"cat alias", "allow"},
+		{"cat key", "ask"}, {"cat notes", "ask"}, {"cat outdir/notes.txt", "ask"}, {"ls outdir", "ask"},
+	} {
+		if d := h.bash(tc.cmd); kind(d) != tc.want {
+			t.Errorf("%q: %s, want %s", tc.cmd, kind(d), tc.want)
+		}
+	}
+	for _, tc := range []struct{ path, want string }{{"real.txt", "allow"}, {"alias", "allow"}, {"key", "ask"}, {"notes", "ask"}, {"outdir/notes.txt", "ask"}} {
+		if d := h.call("read", obj{"path": tc.path}); kind(d) != tc.want {
+			t.Errorf("read %q: %s, want %s", tc.path, kind(d), tc.want)
+		}
+	}
+	// The key is a credential: no "allow always" is offered for it.
+	if d := h.call("read", obj{"path": "key"}); d.Ask == nil || d.Ask.Rule != "" {
+		t.Errorf("read key: %+v", d.Ask)
+	}
+	// And an @ mention may not attach through the link either.
+	for link, want := range map[string]bool{"real.txt": true, "alias": true, "key": false, "notes": false, "outdir": false} {
+		if ok, _ := l.MayAttach(cwd, filepath.Join(cwd, link)); ok != want {
+			t.Errorf("MayAttach %q = %v, want %v", link, ok, want)
+		}
 	}
 }

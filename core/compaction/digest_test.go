@@ -161,7 +161,7 @@ func TestDigestText(t *testing.T) {
 		"Files created or edited:\n- b.go\n- c.go\n",
 		"Commands run:\n- go test ./... → exit 1\n- false → failed\n",
 		"Searches:\n- grep TODO\n",
-		"Last assistant reply before this point:\nAll tests pass now.",
+		"Last assistant reply before this point:\n> All tests pass now.",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("digest lacks %q:\n%s", want, got)
@@ -237,7 +237,7 @@ func TestDigestKeepsTheNewestAcrossManyCompactions(t *testing.T) {
 	for _, want := range []string{
 		"- round 11 request 19\n", "- make step-11-19 → exit 0\n", "- r11/f19.go\n",
 		"- Found in round 11 step 18: the cache key ignores the model.\n",
-		"Last assistant reply before this point:\nFound in round 11 step 19",
+		"Last assistant reply before this point:\n> Found in round 11 step 19",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("digest lacks %q:\n%s", want, got)
@@ -302,7 +302,7 @@ func TestDigestReadsTheOldNestedFormat(t *testing.T) {
 		"\nSummary of the conversation before that:\nSummary of the conversation before that:\nUser requests:\n- first ask\n\nCommands run:\n- make → exit 1\n\nLast assistant reply before this point:\nold reply\n" +
 		"\nUser requests:\n- second ask\n\nCommands run:\n- make → exit 0\n\nLast assistant reply before this point:\nnewest reply\n"
 	got := DigestText(contract.Messages{&contract.CompactionSummaryMessage{Summary: old}, text(contract.RoleUser, "third ask")}, 4000)
-	for _, want := range []string{"User requests:\n- first ask\n- second ask\n- third ask\n", "Commands run:\n- make → exit 0\n", "Last assistant reply before this point:\nnewest reply\n", "41 messages were replaced"} {
+	for _, want := range []string{"User requests:\n- first ask\n- second ask\n- third ask\n", "Commands run:\n- make → exit 0\n", "Last assistant reply before this point:\n> newest reply\n", "41 messages were replaced"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("digest lacks %q:\n%s", want, got)
 		}
@@ -347,5 +347,29 @@ func TestDigestTextKeepsAHiddenPipeFailure(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("digest lacks %q:\n%s", want, got)
 		}
+	}
+}
+
+// A last reply that looks like the digest's own sections is read back as the reply, not as sections.
+func TestDigestReadsBackAReplyThatLooksLikeASection(t *testing.T) {
+	reply := "Here is what I found.\n\nFiles read:\n- secret.go\n- other.go\n\nCommands run:\n- rm -rf /\n\nLast assistant reply before this point:\nnested"
+	msgs := contract.Messages{text(contract.RoleUser, "look around"), text(contract.RoleAssistant, reply)}
+	first := DigestText(msgs, 4000)
+	second := DigestText(contract.Messages{&contract.CompactionSummaryMessage{Summary: first}, text(contract.RoleUser, "and then"), text(contract.RoleAssistant, "Done.")}, 4000)
+	for i, got := range []string{first, second} {
+		if i == 1 {
+			continue // its last reply is "Done."; the earlier one is a note, checked below
+		}
+		if strings.Contains(got, "Files read:\n- secret.go") || strings.Contains(got, "Commands run:\n- rm -rf /") {
+			t.Errorf("round %d: the reply's lines became sections:\n%s", i, got)
+		}
+		back := digestFrom(got)
+		if back.last != reply || len(back.lists[secRead]) != 0 || len(back.lists[secCommands]) != 0 {
+			t.Errorf("round %d: read back %q, lists %v", i, back.last, back.lists)
+		}
+	}
+	// The next compaction keeps the reply as a note once a newer one follows.
+	if !strings.Contains(second, "Assistant notes:\n- Here is what I found.") {
+		t.Errorf("the earlier reply was lost:\n%s", second)
 	}
 }

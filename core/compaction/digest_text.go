@@ -109,7 +109,7 @@ func digestFrom(summary string) *digestData {
 	}
 	var section string
 	var last, foreign []string
-	inForeign, inLast := false, false
+	inForeign, inLast, quoted := false, false, false
 	for i, line := range strings.Split(summary, "\n") {
 		switch {
 		case i == 0:
@@ -131,7 +131,12 @@ func digestFrom(summary string) *digestData {
 			section, inLast = "", false
 			continue
 		case line == secLast+":":
-			section, inLast, last = "", true, nil // a later one is the newer
+			section, inLast, quoted, last = "", true, false, nil // a later one is the newer
+			continue
+		case inLast && (quoted || line == ">" || strings.HasPrefix(line, "> ")):
+			// A quoted reply runs to the end of the digest, whatever its lines look like.
+			quoted = true
+			last = append(last, strings.TrimPrefix(strings.TrimPrefix(line, ">"), " "))
 			continue
 		case strings.HasSuffix(line, ":") && isSection(strings.TrimSuffix(line, ":")):
 			section, inLast = strings.TrimSuffix(line, ":"), false
@@ -337,7 +342,12 @@ func (d *digestData) text() string {
 		}
 	}
 	if d.last != "" {
-		sb.WriteString("\n" + secLast + ":\n" + truncateText(d.last, 2000) + "\n")
+		// Every line is quoted, so a reply that has a line like "Files read:" is not taken for a section
+		// when the digest is read back.
+		sb.WriteString("\n" + secLast + ":\n")
+		for _, line := range strings.Split(truncateText(d.last, 2000), "\n") {
+			sb.WriteString(">" + strings.TrimRight(" "+line, " ") + "\n")
+		}
 	}
 	return sb.String()
 }

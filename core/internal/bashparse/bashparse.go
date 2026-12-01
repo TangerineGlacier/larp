@@ -318,7 +318,7 @@ func (a *analyzer) stmt(s *syntax.Stmt) {
 // permission layer must see. One that sets a variable (`export FOO=1`, `declare -r X=1`) or marks a
 // name is not a command, like `FOO=bar` alone. It reports whether it recorded the command.
 func (a *analyzer) declClause(s *syntax.Stmt, d *syntax.DeclClause) bool {
-	if d.Variant == nil || (d.Variant.Value != "export" && d.Variant.Value != "declare" && d.Variant.Value != "typeset") {
+	if d.Variant == nil || (d.Variant.Value != "export" && d.Variant.Value != "declare" && d.Variant.Value != "typeset" && d.Variant.Value != "readonly") {
 		return false
 	}
 	args := []Arg{{Text: d.Variant.Value}}
