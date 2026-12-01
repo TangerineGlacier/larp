@@ -44,9 +44,10 @@ for example `{ "mcpServers": { "github": { "enabled": false } } }`.
 
 ## Project servers
 
-A project's `.larp/mcp.json` starts programs the repository chose, so larp asks before starting them. "Always" is
-remembered in `$LARP_HOME/mcp-trust.json` until the file changes. Where no one can be asked (`larp -p`, `larp-rpc`),
-project servers are not started.
+A project's `.larp/mcp.json` starts programs the repository chose, so larp asks before starting them: in the TUI's
+approval dialog when the session's first request is sent, or on the terminal with `larp -p --approve-tty`. "Always" is
+remembered in `$LARP_HOME/mcp-trust.json` until the file changes. Where no one can be asked (`larp -p` without
+`--approve-tty`, `larp-rpc`), project servers are not started.
 
 ## When something goes wrong
 
