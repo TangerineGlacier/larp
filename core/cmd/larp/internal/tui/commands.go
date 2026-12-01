@@ -195,6 +195,7 @@ func (m *tuiModel) cmdPermissions(args string) tea.Cmd {
 		return nil
 	}
 	m.status = permissionStatus(mode, m.rt.AutoModeReady())
+	m.noteClassifierProblems()
 	return nil
 }
 
@@ -272,6 +273,46 @@ func (m *tuiModel) cyclePermissionMode() {
 		return
 	}
 	m.status = permissionStatus(next, m.rt.AutoModeReady())
+	m.noteClassifierProblems()
+}
+
+// noteClassifierProblems tells the person, once for each problem, that auto mode's classifier cannot
+// be opened: without it the mode asks about calls it would have decided, which looks like auto mode
+// doing nothing (ISSUES.md #7). Only in auto mode, where it matters.
+func (m *tuiModel) noteClassifierProblems() {
+	if m.rt.PermissionMode() != permission.ModeAuto {
+		return
+	}
+	for _, p := range m.rt.ClassifierStatus().Problems {
+		if m.noted[p] {
+			continue
+		}
+		if m.noted == nil {
+			m.noted = map[string]bool{}
+		}
+		m.noted[p] = true
+		m.appendInfo("Auto mode cannot use its classifier: " + p + ". Calls it would have decided are asked about instead " +
+			"(see docs/permissions.md, and ~/.larp/logs/larp.log).")
+	}
+	m.refresh()
+}
+
+// permissionLabel is the header's permission mode, with what decides in auto mode: the classifier's
+// tiers ("auto · d1→gemini"), or why there is none.
+func (m *tuiModel) permissionLabel() string {
+	mode := m.rt.PermissionMode()
+	label := "permissions: " + string(mode)
+	if mode != permission.ModeAuto {
+		return label
+	}
+	st := m.rt.ClassifierStatus()
+	switch {
+	case !st.Active || len(st.Tiers) == 0:
+		return label + " (no classifier: asks)"
+	case len(st.Problems) > 0:
+		return label + " (classifier down: asks)"
+	}
+	return label + " · " + strings.Join(st.Tiers, "→")
 }
 
 // permissionStatus says what a mode does, for the status bar. Auto mode with no classifier set up

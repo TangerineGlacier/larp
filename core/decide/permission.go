@@ -155,7 +155,23 @@ type judgement struct {
 	action     policy.Action
 	confidence float64
 	notes      []string
+	runnerUp   string // the next most probable tier and its probability, "read 0.24", for a call asked about
 	reason     string // set by finish
+}
+
+// runnerUpOf is the most probable tier other than the answer, "" when the classifier gave no other
+// or it is under 5%: it tells the person asked how close the call was to the other side.
+func runnerUpOf(c *contract.ChoiceAnswer) string {
+	best, p := "", 0.05
+	for tier, v := range c.Probabilities {
+		if tier != c.Choice && v >= p && (best == "" || v > p || tier < best) {
+			best, p = tier, v
+		}
+	}
+	if best == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s %.2f", best, p)
 }
 
 // judgeTier turns the tier answer into an action. The tier's action comes from the policy, and
@@ -165,7 +181,7 @@ func (d *permissionDecider) judgeTier(res *contract.ClassifyResult) judgement {
 	if choice == nil { // a classifier that skipped the question: ask
 		return judgement{action: policy.ActionAsk, reason: "auto: the classifier did not answer the tier question, asked"}
 	}
-	j := judgement{tier: choice.Choice, confidence: contract.Confidence(choice)}
+	j := judgement{tier: choice.Choice, confidence: contract.Confidence(choice), runnerUp: runnerUpOf(choice)}
 
 	// An answer below the floor of the tier of backends that gave it counts as one tier riskier.
 	if floor := d.floorOf(QuestionTier, res.Sources[QuestionTier].Tier); j.confidence < floor {
@@ -231,6 +247,9 @@ func (j *judgement) finish() {
 	j.reason = fmt.Sprintf("auto: %s, %s; p=%.2f", j.tier, verb, j.confidence)
 	if len(j.notes) > 0 {
 		j.reason += "; " + strings.Join(j.notes, "; ")
+	}
+	if j.action != policy.ActionAllow && j.runnerUp != "" {
+		j.reason += " (next: " + j.runnerUp + ")"
 	}
 }
 

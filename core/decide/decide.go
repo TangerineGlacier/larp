@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -213,6 +214,31 @@ func (l *Layer) open(cfg classify.BackendConfig) (contract.Classifier, error) {
 		return l.opts.OpenBackend(cfg)
 	}
 	return classify.Open(cfg)
+}
+
+// Status describes the classifier behind a hook: whether the hook is on (or in shadow mode), its
+// tiers in order, and the reasons any backend it names cannot be opened. It opens the backends, which
+// does nothing but build a client and read its key (ISSUES.md #7).
+type Status struct {
+	Active   bool
+	Mode     policy.Mode
+	Tiers    []string
+	Problems []string
+}
+
+// Status reports the classifier of hook h.
+func (l *Layer) Status(h policy.Hook) Status {
+	hp := l.opts.Policy.Hook(h)
+	st := Status{Active: hp.Active(), Mode: hp.Mode, Tiers: slices.Clone(hp.Tiers)}
+	if !st.Active {
+		return st
+	}
+	for _, name := range hp.Tiers {
+		if f, ok := l.backend(name).(failing); ok {
+			st.Problems = append(st.Problems, f.err.Error())
+		}
+	}
+	return st
 }
 
 // failing is a classifier that cannot be reached.

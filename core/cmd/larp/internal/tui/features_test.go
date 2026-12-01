@@ -11,6 +11,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/TangerineGlacier/larp/core/app"
 	"github.com/TangerineGlacier/larp/core/bifrostx"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/larptest"
@@ -502,5 +503,77 @@ func TestTUIPermissionsDir(t *testing.T) {
 	submit(m, "/permissions dir "+f)
 	if got := rt.AllowRules(); len(got) != 1 {
 		t.Errorf("a file was added: %v", got)
+	}
+}
+
+// openAutoRuntime is a runtime in auto mode whose permission hook names backends from settings.json.
+func openAutoRuntime(t *testing.T, backends, tiers string) *app.Runtime {
+	t.Helper()
+	home := t.TempDir()
+	for name, body := range map[string]string{
+		"settings.json": `{"decide":{"backends":{` + backends + `}}}`,
+		"hooks.json":    `{"hooks":{"permission":{"mode":"on","tiers":[` + tiers + `]}}}`,
+	} {
+		if err := os.WriteFile(filepath.Join(home, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rt, err := app.Open(context.Background(), app.Config{
+		Home: home, CWD: t.TempDir(), Provider: larptest.NewMockProvider(), NoSession: true, Interactive: true, PermissionMode: "auto",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(rt.Close)
+	return rt
+}
+
+// A decision backend that cannot be opened is said so in the transcript, once, and the header shows
+// what decides in auto mode (ISSUES.md #7).
+func TestTUISaysWhenTheClassifierCannotBeOpened(t *testing.T) {
+	defer verifyNoLeaks(t)
+	t.Setenv("LARP_TEST_NO_SUCH_KEY", "")
+	rt := openAutoRuntime(t,
+		`"gemini":{"type":"gemini","apiKeyEnv":"LARP_TEST_NO_SUCH_KEY"}`, `"gemini"`)
+	m := newTUIModel(context.Background(), rt, nil)
+	defer m.close()
+	m.Update(tea.WindowSizeMsg{Width: 140, Height: 30})
+	view := plain(m.View().Content)
+	if !strings.Contains(view, "Auto mode cannot use its classifier") || !strings.Contains(view, "LARP_TEST_NO_SUCH_KEY is empty") {
+		t.Errorf("no notice at start-up:\n%s", view)
+	}
+	if !strings.Contains(view, "permissions: auto (classifier down: asks)") {
+		t.Errorf("header:\n%s", view)
+	}
+	// Said once: cycling the mode away and back does not repeat it.
+	m.cyclePermissionMode() // off
+	m.cyclePermissionMode() // ask
+	m.cyclePermissionMode() // auto
+	if n := strings.Count(plain(m.View().Content), "Auto mode cannot use its classifier"); n != 1 {
+		t.Errorf("notice shown %d times", n)
+	}
+}
+
+// With a working classifier the header names its tiers; without a permission hook it says auto asks.
+func TestTUIHeaderNamesWhatDecidesInAutoMode(t *testing.T) {
+	defer verifyNoLeaks(t)
+	t.Setenv("LARP_TEST_KEY", "k")
+	rt := openAutoRuntime(t,
+		`"d1":{"type":"system-one","url":"http://127.0.0.1:1/v1","apiKey":"local","model":"d1"},"gemini":{"type":"gemini","apiKeyEnv":"LARP_TEST_KEY"}`,
+		`"d1","gemini"`)
+	m := newTUIModel(context.Background(), rt, nil)
+	defer m.close()
+	m.Update(tea.WindowSizeMsg{Width: 140, Height: 30})
+	view := plain(m.View().Content)
+	if !strings.Contains(view, "permissions: auto · d1→gemini") || strings.Contains(view, "cannot use its classifier") {
+		t.Errorf("header:\n%s", view)
+	}
+
+	plainRT := newRuntime(t, larptest.NewMockProvider(), permission.ModeAuto)
+	m2 := newTUIModel(context.Background(), plainRT, nil)
+	defer m2.close()
+	m2.Update(tea.WindowSizeMsg{Width: 140, Height: 30})
+	if view := plain(m2.View().Content); !strings.Contains(view, "permissions: auto (no classifier: asks)") {
+		t.Errorf("header without a hook:\n%s", view)
 	}
 }

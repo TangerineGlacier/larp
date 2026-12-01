@@ -5,6 +5,12 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **Auto mode says what decides, and why it asked** (ISSUES.md #7, #8): the header shows the classifier's tiers
+  (`permissions: auto · d1→gemini`), or `(classifier down: asks)` / `(no classifier: asks)`; a backend that cannot be
+  opened (a missing `GEMINI_API_KEY`) is said once in the transcript, at start-up or when auto mode is switched on,
+  instead of only in `larp.log`. An asked call's reason names the next most probable tier
+  (`auto: external, asked; p=0.75 (next: read 0.24)`). New: `app.Runtime.ClassifierStatus`, `decide.Layer.Status`.
+
 - **Auto mode asks more about what it is unsure of, and about commands that list the environment** (ISSUES.md #18, D-112):
   `set`, `export -p`, `declare -p` and the like ask like `env` does (`bashparse` had ignored `export` and `declare`
   altogether, so they were never seen); and an allow that rests on a classifier answer under

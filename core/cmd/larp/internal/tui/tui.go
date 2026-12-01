@@ -65,13 +65,15 @@ type tuiModel struct {
 	// conversation held then: /export adds the note while nothing has been said since (ISSUES.md #20).
 	limitNote string
 	limitAt   int
-	ctx       context.Context
-	rt        *app.Runtime
-	agent     *agent.Agent // rt.Agent(), read again after a session switch
-	sub       *teabridge.Sub
-	gen       int // the subscription's generation
-	env       contract.ExecEnv
-	done      chan struct{} // closed when the program ends
+	// noted holds the classifier problems already shown, so each is said once.
+	noted map[string]bool
+	ctx   context.Context
+	rt    *app.Runtime
+	agent *agent.Agent // rt.Agent(), read again after a session switch
+	sub   *teabridge.Sub
+	gen   int // the subscription's generation
+	env   contract.ExecEnv
+	done  chan struct{} // closed when the program ends
 
 	warnings *Warnings // the engine's warnings, for the status bar (TUI-007); nil in tests
 
@@ -189,6 +191,7 @@ func newTUIModel(ctx context.Context, rt *app.Runtime, initial []string) *tuiMod
 	if n := rt.Notice(); n != "" {
 		m.appendInfo(n)
 	}
+	m.noteClassifierProblems()
 	m.refreshStats()
 	m.refresh()
 	return m
@@ -1176,7 +1179,7 @@ func (m *tuiModel) header() string {
 			parts = append(parts, "no model · /model to pick one")
 		}
 	}
-	parts = append(parts, "permissions: "+string(m.rt.PermissionMode()))
+	parts = append(parts, m.permissionLabel())
 	brand := " " + tuiBrandStyle.Render("◆ larp")
 	room := m.width - lipgloss.Width(brand) - 3
 	text := strings.Join(parts, " · ")
