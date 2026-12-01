@@ -5,6 +5,11 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **Auto mode asks more about what it is unsure of, and about commands that list the environment** (ISSUES.md #18, D-112):
+  `set`, `export -p`, `declare -p` and the like ask like `env` does (`bashparse` had ignored `export` and `declare`
+  altogether, so they were never seen); and an allow that rests on a classifier answer under
+  `thresholds.allow_floor` (default 0.7) asks, where the tier that gave it has no floor of its own.
+
 - **"Allow always" for a read just above the working directory** (ISSUES.md #12, D-115): `cat ../PLAN.md` is now offered
   `dir(<parent>)`, so it stops asking (and a subagent stops re-asking). Naming the parent itself (`ls ..`), the home
   directory and anything above it are still not offered, and credentials still ask.

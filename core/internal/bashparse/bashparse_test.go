@@ -765,3 +765,30 @@ func TestCleanPathKeepsPOSIXPaths(t *testing.T) {
 		t.Errorf("paths %+v", p)
 	}
 }
+
+// export, declare and typeset are declaration clauses to the shell parser. One that lists variables
+// is a command (it prints the environment); one that sets a variable is not, like `FOO=bar` alone.
+func TestDeclarationsThatListVariablesAreCommands(t *testing.T) {
+	for cmd, want := range map[string]string{
+		"export": "export", "export -p": "export -p", "declare -p": "declare -p", "declare -px FOO": "declare -px FOO",
+		"typeset -x": "typeset -x", "declare": "declare", "export -p | grep KEY": "export -p",
+	} {
+		a := bashparse.Analyze(cmd, bashparse.WithCWD(t.TempDir()))
+		if len(a.Commands) == 0 || a.Commands[0].Name != strings.Fields(want)[0] || strings.TrimSpace(a.Commands[0].Name+" "+joinArgs(a.Commands[0])) != want {
+			t.Errorf("%q: commands %+v", cmd, a.Commands)
+		}
+	}
+	for _, cmd := range []string{"export FOO=1", "export FOO", "declare -r X=1", "declare -f", "declare -i n", "typeset -i n=3", "local x", "readonly Y=2"} {
+		if a := bashparse.Analyze(cmd, bashparse.WithCWD(t.TempDir())); len(a.Commands) != 0 {
+			t.Errorf("%q: commands %+v", cmd, a.Commands)
+		}
+	}
+}
+
+func joinArgs(c bashparse.Command) string {
+	var out []string
+	for _, a := range c.Args {
+		out = append(out, a.Text)
+	}
+	return strings.Join(out, " ")
+}

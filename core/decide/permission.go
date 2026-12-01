@@ -47,6 +47,12 @@ var DefaultAutoActions = map[string]policy.Action{
 // is not what the user asked for, at or above which the action is raised one step.
 const DefaultIntentMismatch = 0.7
 
+// DefaultAllowFloor is the default threshold "allow_floor": the least probability at which a call is
+// allowed by the classifier's word alone. A tier's floor (hooks.permission.floors) sends an unsure answer
+// to the next tier, but the last tier has none by default, so its unsure answers stood: in the 2026-11-29 probe
+// Gemini called `security find-generic-password -w` a read at p=0.66 and it ran. Below this, the call asks.
+const DefaultAllowFloor = 0.7
+
 // The permission hook's question IDs, the keys of hooks.permission.questions.
 const (
 	// QuestionTier asks for the call's risk tier. It is always asked.
@@ -169,6 +175,13 @@ func (d *permissionDecider) judgeTier(res *contract.ClassifyResult) judgement {
 		}
 	}
 	j.action = d.actionFor(j.tier)
+	// A tier with a floor of its own has been told what to trust; the one without (by default the last)
+	// is held to allow_floor.
+	if floor := d.threshold("allow_floor", DefaultAllowFloor); j.action == policy.ActionAllow && j.confidence < floor &&
+		d.floorOf(QuestionTier, res.Sources[QuestionTier].Tier) == 0 {
+		j.notes = append(j.notes, fmt.Sprintf("only p=%.2f sure it is %s (below %.2f), so asked", j.confidence, j.tier, floor))
+		j.action = policy.ActionAsk
+	}
 	j.finish()
 	return j
 }

@@ -1740,8 +1740,14 @@ editing `settings.json`.
   filesystem root and the whole home directory. Unlike "allow always", it can name a directory above the working
   directory. `/approvals` lists and removes it.
 
-**Consequences.** `set`, `export -p` and `declare -p` also print the environment and are not yet covered; the last tier
-still has no confidence floor. Both are tracked in `ISSUES.md` (#18).
+- Also asked about: `set` with no arguments, a bare `export`, `export -p`, `declare -p` and `declare -x` / `typeset -p`
+  (`bashparse` reads these declaration clauses as commands only when they list variables, not when they set one).
+- `thresholds.allow_floor` (default 0.7): an allow that rests on an answer below it asks, when the tier that gave the
+  answer has no floor of its own. By default that is the last tier, which had none: Gemini's `read` at p=0.66 for the
+  keychain dump stood. Set it to 0 to turn it off.
+
+**Consequences.** More asks when the last tier is unsure (a classifier answering `read` at p=0.65 now asks). A tier with
+a floor configured is not held to `allow_floor` as well.
 
 ### D-113 `xargs` stays outside the rules; its refusal names `xargs` (bugfixes, 2026-12-02)
 

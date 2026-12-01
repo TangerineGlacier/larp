@@ -43,7 +43,8 @@ Each tool call is checked in this order, and the first step that settles it wins
    `$LARP_HOME/auth.json` (the keys `/login` stores, wherever `LARP_HOME` points), and `.env` files
    anywhere, the project's included (`.env.example`, `.env.sample`, `.env.template` and `.env.dist` are not); the
    keychains (`~/Library/Keychains`, `/Library/Keychains`), shell and database histories (`~/.zsh_history`,
-   `~/.bash_history`, …) and `/proc/<pid>/environ`. So are commands that print secrets: `env`, `printenv`, and
+   `~/.bash_history`, …) and `/proc/<pid>/environ`. So are commands that print secrets: `env`, `printenv`, `set`
+   and `export` / `declare -p` that list variables, and
    `security find-generic-password`, `find-internet-password`, `dump-keychain` and `export`. Only a rule or grant that
    names the tool or command (`bash(cat)`, `bash(printenv)`) lets such a call run without asking (D-085).
 4. **The mode.**
@@ -194,7 +195,9 @@ whatever tier the classifier gives it (D-085): the models measured call `cat ~/.
 it is asked about. To let auto mode work somewhere outside the project without asking, add the directory.
 
 `hooks.permission.actions.auto.<tier>` (`allow`, `ask` or `block`) changes a default. With intent checking on, a call
-that looks like something you did not ask for (`thresholds.intent_mismatch`, default 0.7) is raised from allow to ask.
+that looks like something you did not ask for (`thresholds.intent_mismatch`, default 0.7) is raised from allow to ask. An allow that rests on an answer under
+`thresholds.allow_floor` (default 0.7) also asks, when the tier that gave it has no floor of its own (by default the last
+tier); `0` turns that off.
 A tier answer the classifier is not sure of (below the floor, for the backend that gave it, in `questions.tier.floors`
 or else `floors`) counts as one tier riskier. A classifier that is down, slow
 (`timeout`, default 5 s) or answers only half asks, and never allows. The reason of every verdict is a decision record

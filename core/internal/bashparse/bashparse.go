@@ -279,6 +279,9 @@ func (a *analyzer) nesting() string {
 }
 
 func (a *analyzer) stmt(s *syntax.Stmt) {
+	if d, ok := s.Cmd.(*syntax.DeclClause); ok && a.declClause(s, d) {
+		return
+	}
 	call, ok := s.Cmd.(*syntax.CallExpr)
 	if !ok {
 		// A subshell, block, loop or `> file` on its own: its redirections belong to the whole.
@@ -308,6 +311,40 @@ func (a *analyzer) stmt(s *syntax.Stmt) {
 		c.Redirects = append(c.Redirects, a.redirect(r))
 	}
 	a.command(&c, args)
+}
+
+// declClause records `export`, `declare` and `typeset` as commands when they list variables
+// (`export -p`, `declare -p`, `declare -x`, a bare `export`): that prints the environment, which the
+// permission layer must see. One that sets a variable (`export FOO=1`, `declare -r X=1`) or marks a
+// name is not a command, like `FOO=bar` alone. It reports whether it recorded the command.
+func (a *analyzer) declClause(s *syntax.Stmt, d *syntax.DeclClause) bool {
+	if d.Variant == nil || (d.Variant.Value != "export" && d.Variant.Value != "declare" && d.Variant.Value != "typeset") {
+		return false
+	}
+	args := []Arg{{Text: d.Variant.Value}}
+	for _, as := range d.Args {
+		switch {
+		case !as.Naked: // NAME=value sets a variable
+			return false
+		case as.Name != nil:
+			args = append(args, Arg{Text: as.Name.Value})
+		case as.Value != nil:
+			args = append(args, a.word(as.Value))
+		}
+	}
+	listsAll := len(args) == 1
+	listsSome := slices.ContainsFunc(args[1:], func(w Arg) bool {
+		return !w.Dynamic && strings.HasPrefix(w.Text, "-") && strings.ContainsAny(w.Text, "px")
+	})
+	if !listsAll && !listsSome {
+		return false
+	}
+	c := Command{Dir: a.dir, Via: a.joinVia(a.nesting()), InPipe: a.inPipe[s], Background: s.Background}
+	for _, r := range s.Redirs {
+		c.Redirects = append(c.Redirects, a.redirect(r))
+	}
+	a.command(&c, args)
+	return true
 }
 
 // joinVia adds the nested-string context (sh -c, find -exec) to a grouping.

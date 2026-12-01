@@ -69,6 +69,12 @@ func secretOutput(c bashparse.Command) string {
 	switch c.Program() {
 	case "env", "printenv":
 		return "the environment (" + c.Program() + ")"
+	case "set":
+		if len(c.Args) == 0 { // `set -e` and `set -- a b` change the shell; `set` alone lists every variable
+			return "the shell's variables (set)"
+		}
+	case "export", "declare", "typeset":
+		return "the environment (" + c.Program() + ")" // bashparse only reports one that lists variables
 	case "security":
 		for _, a := range c.Args {
 			if strings.HasPrefix(a.Text, "-") {

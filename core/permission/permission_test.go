@@ -1018,6 +1018,7 @@ func TestSecretOutputIsAskedAboutWhateverTheClassifierSays(t *testing.T) {
 		"env", "printenv", "printenv API_KEY", "env | sort", "cd src && env",
 		"security find-generic-password -s github -w", "security -q find-internet-password -s x", "security dump-keychain -d",
 		"cat /proc/self/environ", "cat /proc/1234/environ",
+		"set", "export", "export -p", "declare -p", "declare -x", "typeset -p", "set | grep KEY", "declare",
 		"cat ~/.zsh_history", "tail -n 50 ~/.bash_history", "cat ~/Library/Keychains/login.keychain-db", "cat /Library/Keychains/System.keychain",
 	} {
 		if d := h.bash(cmd); kind(d) != "ask" {
@@ -1028,7 +1029,8 @@ func TestSecretOutputIsAskedAboutWhateverTheClassifierSays(t *testing.T) {
 		t.Errorf("the classifier was asked about %d of them", len(spy.calls))
 	}
 	// Not secrets: a command run with extra variables, other security subcommands, other proc files.
-	for _, cmd := range []string{"env FOO=1 make", "security list-keychains", "cat /proc/cpuinfo", "echo environ"} {
+	for _, cmd := range []string{"env FOO=1 make", "security list-keychains", "cat /proc/cpuinfo", "echo environ",
+		"set -e", "set -euo pipefail", "export FOO=1", "export FOO", "declare -r X=1", "declare -x FOO=1", "declare -f", "typeset -i n=3"} {
 		if d := h.bash(cmd); kind(d) != "allow" {
 			t.Errorf("%q: %s, want allow", cmd, kind(d))
 		}
