@@ -236,6 +236,7 @@ func (m *tuiModel) completions() []completion {
 // editorKey handles a key press for the editor: sending, follow-ups, history, completion and
 // editing. It returns nil and false for keys it leaves to the caller.
 func (m *tuiModel) editorKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	m.rt.UserActive() // typing: keep the prompt cache warm (CORE-115)
 	e := m.editor
 	switch msg.String() {
 	case "tab":

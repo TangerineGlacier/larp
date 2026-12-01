@@ -25,6 +25,7 @@ import (
 	"github.com/TangerineGlacier/larp/core/auth"
 	"github.com/TangerineGlacier/larp/core/background"
 	"github.com/TangerineGlacier/larp/core/bifrostx"
+	"github.com/TangerineGlacier/larp/core/cache"
 	"github.com/TangerineGlacier/larp/core/catalog"
 	"github.com/TangerineGlacier/larp/core/compaction"
 	"github.com/TangerineGlacier/larp/core/contract"
@@ -95,6 +96,7 @@ type Config struct {
 type Runtime struct {
 	home     string
 	settings settings.Settings
+	warmer   *cache.Warmer // nil when cache warming is off
 	creds    *auth.Store
 	env      *execenv.Local
 	sess     contract.Session
@@ -178,6 +180,12 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 	if err := r.chooseModel(cfg, &opts, resumed); err != nil {
 		return nil, err
 	}
+	// The TUI attaches its approver to the agent after Open returns, so in an interactive runtime
+	// the extensions ask whichever approver the agent has when they ask (agentApprover).
+	extApprover := cfg.Approver
+	if extApprover == nil && cfg.Interactive {
+		extApprover = agentApprover{r}
+	}
 	x, err := BuildExtensions(ExtensionConfig{
 		Home: r.home, CWD: cwd, Settings: r.settings, CurrentSettings: r.Settings, PermissionMode: cfg.PermissionMode, HasKey: r.hasKey,
 		RunTask: cfg.RunTask, ParentProvider: func() contract.Provider { return r.Agent().Provider() },
@@ -191,13 +199,16 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 			}
 			return s, nil
 		},
-		Logger: logger,
+		Approver: extApprover, Logger: logger,
 	})
 	if err != nil {
 		return nil, err
 	}
 	r.tiers, r.perms, r.bg = x.Tiers, x.Perms, x.Background
 	opts.Extensions = append(opts.Extensions, x.List...)
+	if r.warmer = r.settings.CacheWarmer(); r.warmer != nil {
+		opts.Extensions = append(opts.Extensions, r.warmer) // after the breakpoints: it repeats the hinted request
+	}
 	opts.Approver = cfg.Approver
 	r.opts = opts // the template for the agents of later sessions (see sessions.go)
 
@@ -329,6 +340,14 @@ func (r *Runtime) SaveSetting(path []string, value json.RawMessage) error {
 	r.settings = st
 	r.mu.Unlock()
 	return nil
+}
+
+// UserActive tells the cache warmer the user is typing, so another request is likely (CORE-115).
+// It does nothing when warming is off.
+func (r *Runtime) UserActive() {
+	if r.warmer != nil {
+		r.warmer.Active()
+	}
 }
 
 // Skills returns the skills found for the working directory.

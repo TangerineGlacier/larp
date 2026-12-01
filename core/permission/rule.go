@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/TangerineGlacier/larp/core/internal/bashparse"
 )
 
 // Mode is how calls that no rule settles are handled.
@@ -131,7 +133,7 @@ func ParseRule(s string) (Rule, error) {
 		if !filepath.IsAbs(dir) && !strings.HasPrefix(dir, "/") {
 			return Rule{}, fmt.Errorf("rule %q: the directory must be an absolute path", s)
 		}
-		return Rule{Dir: filepath.Clean(dir)}, nil
+		return Rule{Dir: bashparse.CleanPath(dir)}, nil
 	}
 	if slices.Contains(scopedTools, name) {
 		dir := strings.TrimSpace(strings.TrimSuffix(rest, ")"))

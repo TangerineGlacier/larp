@@ -148,6 +148,13 @@ page). The request holds the call's arguments and your last messages: on Google'
 improve Google's products, on the paid tier it is not. A request Google's safety filters block fails with the filter's
 code (`safety`, `prohibited_content`, …) and goes to the next tier. Drop `strong` to stop at Gemini.
 
+A hook can ask many questions at once (the tools hook up to 16, the skills hook one per skill). A `system-one` or
+`gemini` backend sends a request the server refuses as too large again in halves, so a local server with a small
+batch size (llama.cpp's `--batch-size`, 2048 by default) still answers. The parts go out at the same time (at most four
+at once; a llama.cpp server answers them together when it has that many slots, `--parallel`), and the backend remembers
+the size that fit, so later requests are split before they are sent. `"maxQuestions": 8` sends at most 8 questions per
+request from the start.
+
 It asks for the call's **risk tier**. If intent checking is on and the tier would be allowed, it then asks, in a second
 request, whether the call is **what you asked for** (or a reasonable step towards it); a call that is asked about or
 blocked anyway skips that question. Intent checking is **off by default** (D-083): the small decision models measured
@@ -238,7 +245,8 @@ The layer judges every call of every agent (`docs/subagents.md`). A subagent run
 the parent's mode and grants, and its questions come to the same dialog marked `Subagent <name>:`; the `subagent` tool
 call itself is never asked about, since each call the child makes is. `bg_start` is analysed and judged as `bash` is (a
 rule for `bash(…)` allows or denies it too), and `bg_output`, `bg_list` and `bg_kill`, which only read or stop the agent's
-own jobs, are never asked about. A deny rule still blocks any of them.
+own jobs, are never asked about. Neither is `tool_search`, which only searches the descriptions of the agent's own tools:
+the tools it finds are judged when they are called. A deny rule still blocks any of them.
 
 ## Commands you run yourself (`!`)
 

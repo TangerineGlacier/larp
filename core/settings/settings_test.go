@@ -9,7 +9,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/TangerineGlacier/larp/core/cache"
 	"github.com/TangerineGlacier/larp/core/compaction"
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/permission"
@@ -322,6 +324,32 @@ func TestPromptCacheSettings(t *testing.T) {
 	}
 	if b := s.CacheBreakpoints(); b != nil {
 		t.Errorf("disabled but got %+v", b)
+	}
+}
+
+// CORE-115: cache warming is off unless promptCache.warm.maxSpendUsd is above 0; it follows the
+// TTL, needs breakpoints, and a negative limit is refused.
+func TestCacheWarmerSettings(t *testing.T) {
+	if w := (Settings{}).CacheWarmer(); w != nil {
+		t.Errorf("default %+v", w)
+	}
+	for file, want := range map[string]*cache.Warmer{
+		`{"promptCache":{"warm":{"maxSpendUsd":0.05}}}`:                 {MaxSpend: 0.05},
+		`{"promptCache":{"ttl":"1h","warm":{"maxSpendUsd":0.2}}}`:       {MaxSpend: 0.2, TTL: time.Hour},
+		`{"promptCache":{"warm":{"maxSpendUsd":0}}}`:                    nil,
+		`{"promptCache":{"enabled":false,"warm":{"maxSpendUsd":0.05}}}`: nil,
+	} {
+		s, err := Load(writeSettings(t, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := s.CacheWarmer()
+		if (got == nil) != (want == nil) || got != nil && (got.MaxSpend != want.MaxSpend || got.TTL != want.TTL) {
+			t.Errorf("%s: %+v, want %+v", file, got, want)
+		}
+	}
+	if _, err := Load(writeSettings(t, `{"promptCache":{"warm":{"maxSpendUsd":-1}}}`)); err == nil || !strings.Contains(err.Error(), "negative") {
+		t.Errorf("negative limit: %v", err)
 	}
 }
 

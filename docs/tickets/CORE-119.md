@@ -8,9 +8,9 @@ PLAN D3: a Choice over error classes for failed tool calls, driving retry policy
 
 ## Acceptance criteria
 
-- [ ] Classes: `transient` (retry once), `usage` (append a hint about correct use), `environment` (missing binary, permission), `real` (leave to the model)
-- [ ] Actions are code, not model text; each is a decision record
-- [ ] Tests per class
+- [x] Classes: `transient` (retry once), `usage` (append a hint about correct use), `environment` (missing binary, permission), `real` (leave to the model)
+- [x] Actions are code, not model text; each is a decision record
+- [x] Tests per class
 
 ## Details
 

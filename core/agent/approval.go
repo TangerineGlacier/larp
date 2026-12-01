@@ -25,6 +25,10 @@ func (a *Agent) SetApprover(ap contract.Approver) {
 	a.approver.Store(&approverBox{ap})
 }
 
+// Approver returns the current Approver (Options.Approver or the last SetApprover), or nil when
+// there is none. Extensions that ask the user outside a tool call look it up when they ask.
+func (a *Agent) Approver() contract.Approver { return a.currentApprover() }
+
 // currentApprover returns the Approver, or nil when there is none.
 func (a *Agent) currentApprover() contract.Approver {
 	if b := a.approver.Load(); b != nil {

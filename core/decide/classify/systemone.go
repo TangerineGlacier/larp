@@ -72,6 +72,12 @@ type SystemOne struct {
 	Timeout time.Duration
 	// HTTPClient sends the request; nil means a client with no timeout of its own.
 	HTTPClient *http.Client
+	// MaxQuestions is the most questions one request carries; more are sent in parts. Zero
+	// means no fixed limit. Either way a request the server refuses as too large is sent again
+	// in halves.
+	MaxQuestions int
+
+	split splitState // the request size the server took after refusing a larger one
 }
 
 var _ contract.Classifier = (*SystemOne)(nil)
@@ -80,6 +86,14 @@ const systemOneLabel = "System One API"
 
 // Classify implements contract.Classifier.
 func (s *SystemOne) Classify(ctx context.Context, req *contract.ClassifyRequest) (*contract.ClassifyResult, error) {
+	if err := req.Validate(); err != nil {
+		return nil, &contract.ProviderError{Message: err.Error(), Code: contract.ErrInvalidRequest}
+	}
+	return classifySplit(ctx, req, s.MaxQuestions, &s.split, s.classifyOnce)
+}
+
+// classifyOnce sends req as one request.
+func (s *SystemOne) classifyOnce(ctx context.Context, req *contract.ClassifyRequest) (*contract.ClassifyResult, error) {
 	start := time.Now()
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("%s: %w", systemOneLabel, err)

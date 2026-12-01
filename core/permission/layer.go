@@ -165,7 +165,7 @@ func New(opts Options) (*Layer, error) {
 		if d == "~" || strings.HasPrefix(d, "~/") {
 			d = filepath.Join(l.home, d[1:])
 		}
-		l.dirs = append(l.dirs, filepath.Clean(d))
+		l.dirs = append(l.dirs, bashparse.CleanPath(d))
 	}
 	for _, p := range opts.Secrets {
 		if p == "" {
@@ -432,6 +432,12 @@ const (
 // ownJobTools only read or stop the background jobs of the agent that calls them.
 var ownJobTools = []string{"bg_output", "bg_list", "bg_kill"}
 
+// toolSearchTool (core/toolsearch, CORE-116) searches the descriptions of tools the agent already
+// has and declares the matches; it reads no file and reaches no server. The tools it finds are
+// judged by this layer when they are called, so asking about the search protects nothing, and in
+// print mode, where no one can be asked, it would leave every deferred MCP tool out of reach.
+const toolSearchTool = "tool_search"
+
 // isShell reports whether a tool runs a shell command, which is analysed and judged as bash.
 func isShell(tool string) bool { return tool == "bash" || tool == bgStartTool }
 
@@ -538,7 +544,7 @@ func (l *Layer) resolve(cwd, p string) (abs string, inside bool) {
 	case p == "~" || strings.HasPrefix(p, "~/"):
 		abs = filepath.Join(l.home, p[1:])
 	case filepath.IsAbs(p) || strings.HasPrefix(p, "/"):
-		abs = filepath.Clean(p)
+		abs = bashparse.CleanPath(p)
 	default:
 		abs = filepath.Join(cwd, p)
 	}
@@ -591,7 +597,7 @@ func (l *Layer) allowed(c Call, grants []Rule) bool {
 		slices.ContainsFunc(rules, func(r Rule) bool { return r.Tool == c.ToolName && r.Under != "" && ancestorOrSelf(r.Under, c.Path.Abs) }) {
 		return true
 	}
-	if c.ToolName == delegateTool || slices.Contains(ownJobTools, c.ToolName) {
+	if c.ToolName == delegateTool || c.ToolName == toolSearchTool || slices.Contains(ownJobTools, c.ToolName) {
 		return true
 	}
 	if isShell(c.ToolName) {

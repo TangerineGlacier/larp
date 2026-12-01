@@ -104,6 +104,39 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
   another tool, again and again. It now adds "Do not retry it or do the same another way: stop and ask the user how to
   go on." A deny with a note passes the note on as before.
 
+- **Phase 3 closes** (Sprints 19 and 20; CORE-122): contract `2.1.0` (additive; `CONTRACTS_CHANGELOG.md`),
+  `docs/decisions.md` (a guide for policy authors: every hook, its questions, thresholds and fallback), and the plan's
+  status.
+
+- **MCP servers** (CORE-120, D-104, `docs/mcp.md`): larp connects to the MCP servers in `$LARP_HOME/mcp.json` and a
+  project's `.larp/mcp.json` (the `mcpServers` shape pi, Claude Desktop and Cursor use; stdio and streamable HTTP)
+  through the official Go MCP SDK. Their tools are `mcp__<server>__<tool>`, hidden by default and found with
+  `tool_search`, and every call goes through the permission layer. A project's own servers start only after you approve
+  them, and again when the file changes. A crashed or slow server is an error result for that call; servers stop with
+  the session. Not yet: OAuth sign-in, resources, `/mcp`.
+
+- **`tool_search`** (CORE-116, D-103): pi's search over hidden (deferred) tools, BM25 over names, descriptions and
+  parameters; the matches are declared from the next request on. It is declared only while there are hidden tools, so
+  nothing changes without MCP servers.
+
+- **Decision hooks for tools, skills and errors** (CORE-117, CORE-118, CORE-119; D-105 to D-107): `hooks.tools`
+  declares the hidden tools a request needs before the model asks (falling back to the `tool_search` ranking when
+  unsure); `hooks.skills` lists only the skills a session may need when there are more than 20; `hooks.errors`
+  classifies failed tool calls and retries the temporary failures of tools that are safe to repeat, or adds a hint. All
+  three are shadow by default. Every policy hook now has an implementation.
+
+- **Tool selection eval** (CORE-121, `core/mcp/testdata/tooleval/REPORT.md`): 32 tools, 10 tasks, three setups. On
+  local Qwen3 8B, declaring every tool passed 9/10 at 3,701 input tokens per run; `tool_search` alone 3/10; the
+  shortlist 10/10, with every needed tool declared, at 870 tokens per run.
+
+- **Cache warming** (CORE-115, D-108, `docs/context.md`): off by default; `promptCache.warm.maxSpendUsd` keeps the
+  cached prefix warm while you are idle for less than the cache's lifetime (or typing in the TUI), within the limit.
+
+- **Fixed on Windows** (CORE-123, D-109): the hard deny rules for removing or opening up the filesystem root and for
+  writing to disk devices did not match, so those commands were asked about (or allowed in `off` mode) instead of
+  refused: shell paths starting with `/` were rewritten with backslashes. Several tests that could not pass on Windows
+  were fixed too; `go test ./...` passes there except a session timing budget.
+
 - **Subagents and background jobs** (CORE-127, CORE-128; D-100; `docs/subagents.md`; from the `subagents-branch`, ported
   onto the permission layer): the `subagent` tool, pi's: one agent and task, several side by side (up to 8, four at a
   time) or a chain with `{previous}`, run by child agents with their own context that return a final report and a usage

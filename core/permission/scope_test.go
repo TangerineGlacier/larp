@@ -144,12 +144,14 @@ func TestAllowAlwaysGrantsADirectory(t *testing.T) {
 	if err := os.MkdirAll(logs, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	d := h.bash("tail -50 " + filepath.Join(logs, "app.log"))
+	// Bash reads a backslash as an escape, so paths in commands use forward slashes (Windows takes them).
+	sh := filepath.ToSlash
+	d := h.bash("tail -50 " + sh(filepath.Join(logs, "app.log")))
 	if kind(d) != "ask" || d.Ask.Rule != "dir("+logs+")" {
 		t.Fatalf("%s %+v", kind(d), d.Ask)
 	}
 	answer(d, contract.AllowAlways, contract.ByUser, d.Ask.Rule)
-	for _, c := range []string{"cat " + filepath.Join(logs, "other.log"), "ls " + logs, "grep -r ERROR " + logs} {
+	for _, c := range []string{"cat " + sh(filepath.Join(logs, "other.log")), "ls " + sh(logs), "grep -r ERROR " + sh(logs)} {
 		if got := kind(h.bash(c)); got != "allow" {
 			t.Errorf("after the grant, %q is %s", c, got)
 		}
@@ -166,17 +168,17 @@ func TestAllowAlwaysGrantsADirectory(t *testing.T) {
 		t.Fatalf("grant entries %s", raw)
 	}
 	h.setup()
-	if got := kind(h.bash("cat " + filepath.Join(logs, "y"))); got != "allow" {
+	if got := kind(h.bash("cat " + sh(filepath.Join(logs, "y")))); got != "allow" {
 		t.Errorf("after resume: %s", got)
 	}
 
 	// A directory is offered only when it is enough, and never a broad one or for credentials.
 	h2 := newHarness(t, withMode(permission.ModeAsk))
 	for cmd, rule := range map[string]string{
-		"cat " + filepath.Join(h2.home, "notes.txt"): "bash(cat " + filepath.Join(h2.home, "notes.txt") + ")", // the home directory itself
-		"cat /etc/hosts && make":                     "bash(cat /etc/hosts); bash(make)",                      // make is not a read
-		"cat ~/.ssh/config":                          "bash(cat " + filepath.Join(h2.home, ".ssh", "config") + ")",
-		"cp /etc/hosts .":                            "bash(cp /etc/hosts .)",
+		"cat " + sh(filepath.Join(h2.home, "notes.txt")): "bash(cat " + sh(filepath.Join(h2.home, "notes.txt")) + ")", // the home directory itself
+		"cat /etc/hosts && make":                         "bash(cat /etc/hosts); bash(make)",                          // make is not a read
+		"cat ~/.ssh/config":                              "bash(cat " + h2.home + "/.ssh/config)",                     // bash puts the home directory before the rest as written
+		"cp /etc/hosts .":                                "bash(cp /etc/hosts .)",
 	} {
 		if d := h2.bash(cmd); d.Ask == nil || d.Ask.Rule != rule {
 			t.Errorf("%q offers %+v, want %q", cmd, d.Ask, rule)

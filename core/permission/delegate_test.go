@@ -64,6 +64,26 @@ func TestBackgroundJobToolsNeverAsk(t *testing.T) {
 	}
 }
 
+// tool_search only searches the agent's own tool descriptions; the tools it finds are judged when
+// they are called (CORE-116). It is not asked about in any mode, and a deny rule still blocks it.
+func TestToolSearchIsNotAskedAbout(t *testing.T) {
+	for _, mode := range permission.Modes {
+		h := newHarness(t, withMode(mode))
+		if d := h.call("tool_search", obj{"query": "add two numbers"}); kind(d) != "allow" {
+			t.Errorf("%s mode: tool_search is %s", mode, kind(d))
+		}
+	}
+	h := newHarness(t, permission.Options{Config: permission.Config{Deny: []string{"tool_search"}}})
+	if d := h.call("tool_search", obj{"query": "x"}); !d.Block {
+		t.Errorf("deny tool_search: %s", kind(d))
+	}
+	// The tools it finds are still asked about.
+	h = newHarness(t, withMode(permission.ModeAsk))
+	if d := h.call("mcp__fs__write_file", obj{"path": "x", "content": "y"}); kind(d) != "ask" {
+		t.Errorf("an MCP tool in ask mode: %s", kind(d))
+	}
+}
+
 // The subagent tool is never asked about, since each call a child makes is judged by this layer;
 // a deny rule for it still blocks it.
 func TestSubagentToolIsNotAskedAbout(t *testing.T) {

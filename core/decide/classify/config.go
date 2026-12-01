@@ -57,6 +57,10 @@ type BackendConfig struct {
 	Cost *contract.ModelPricing `json:"cost,omitempty"`
 	// Headers are extra headers for a system-one, llama-server or gemini backend.
 	Headers map[string]string `json:"headers,omitempty"`
+	// MaxQuestions is the most questions one request to a system-one or gemini backend carries;
+	// more are sent in parts. Zero means no fixed limit; a request the server refuses as too
+	// large is sent again in halves either way.
+	MaxQuestions int `json:"maxQuestions,omitempty"`
 }
 
 // Validate reports whether the configuration is complete, without opening anything.
@@ -114,7 +118,7 @@ func Open(c BackendConfig) (contract.Classifier, error) {
 		if key == "" {
 			return nil, fmt.Errorf("gemini backend: no apiKey or apiKeyEnv")
 		}
-		return &Gemini{BaseURL: c.URL, APIKey: key, Model: c.Model, Provider: c.Provider, Pricing: c.Cost, Headers: c.Headers}, nil
+		return &Gemini{BaseURL: c.URL, APIKey: key, Model: c.Model, Provider: c.Provider, Pricing: c.Cost, Headers: c.Headers, MaxQuestions: c.MaxQuestions}, nil
 	case TypeLlama:
 		return &Llama{BaseURL: c.URL, Model: c.Model, Provider: c.Provider, APIKey: key, Headers: c.Headers}, nil
 	}
@@ -123,7 +127,7 @@ func Open(c BackendConfig) (contract.Classifier, error) {
 	}
 	return &SystemOne{
 		BaseURL: c.URL, APIKey: key, Model: c.Model, Provider: c.Provider, SupportsImages: c.Images,
-		ImageInput: c.ImageInput, Pricing: c.Cost, Headers: c.Headers,
+		ImageInput: c.ImageInput, Pricing: c.Cost, Headers: c.Headers, MaxQuestions: c.MaxQuestions,
 	}, nil
 }
 

@@ -345,6 +345,9 @@ type Tiered struct{ Tiers []Classifier; Floors []float64 }
 
 **Record:** each route as a `model_change` entry, so sessions show why the model changed.
 
+**Status (2026-11-25): built** (Sprint 17; CORE-105 to CORE-108, CORE-125): the `escalate` and `route` hooks, measured by
+the routing eval (`core/internal/routeeval/REPORT.md`).
+
 ### D2 · Context and caching management
 
 **Build:**
@@ -352,6 +355,10 @@ type Tiered struct{ Tiers []Classifier; Floors []float64 }
 - A relevance-based compaction strategy: evict low scorers first, then summarize the rest.
 - Cache breakpoints: place Bifrost `CacheControl` after the stable prefix (system prompt, tools, pinned context). Never evict above the last breakpoint mid-turn, or the cache is lost.
 - Port `cache-warmer.ts` and `cache-stats.ts` so cache hits are visible and measurable.
+
+**Status (2026-11-25): built** (Sprints 18 and 19; CORE-110 to CORE-115): relevance eviction (`evict`), the
+decision-model compactor (`compact`), cache breakpoints and stats, and cache warming with a spend limit instead of pi's
+economics (D-108). Eviction and decision compaction stay in shadow mode after the context eval (D-099).
 
 ### D3 · Tool, MCP and skill selection
 
@@ -363,6 +370,12 @@ type Tiered struct{ Tiers []Classifier; Floors []float64 }
 - `BeforeToolCall`: a risk-tier Choice for bash commands and file edits, behind hard-coded deny rules. Never the only gate.
 - `AfterToolCall`: an error-class Choice that drives retry policy in code.
 - MCP comes in here: use the official Go MCP SDK to list and call tools, and register them as `deferred`.
+
+**Status (2026-11-25): built** (Sprints 16, 19 and 20; CORE-100 to CORE-104, CORE-116 to CORE-121): `tool_search`
+(D-103), the MCP client (D-104), and the `tools`, `skills` and `errors` hooks (D-105 to D-107), with the risk-tier
+permission hook from Sprint 16. In the tool selection eval (`core/mcp/testdata/tooleval/REPORT.md`) the shortlist kept
+every needed tool at about a quarter of the input tokens of declaring all of them; `tool_search` alone was not enough for
+a small model.
 
 ### D4 · Agentic memory
 

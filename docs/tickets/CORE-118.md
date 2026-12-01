@@ -8,9 +8,9 @@ PLAN D3: decide which skill descriptions go in the system prompt when there are 
 
 ## Acceptance criteria
 
-- [ ] Above a configurable count, a Bool per skill decides inclusion for the session's first request; later changes only add
-- [ ] `/skill:<name>` still works for any skill
-- [ ] Tests with 50 synthetic skills
+- [x] Above a configurable count, a Bool per skill decides inclusion for the session's first request; later changes only add
+- [x] `/skill:<name>` still works for any skill
+- [x] Tests with 50 synthetic skills
 
 ## Details
 

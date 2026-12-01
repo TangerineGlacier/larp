@@ -11,10 +11,12 @@ import (
 	"github.com/TangerineGlacier/larp/core/contract"
 	"github.com/TangerineGlacier/larp/core/decide"
 	"github.com/TangerineGlacier/larp/core/decide/route"
+	"github.com/TangerineGlacier/larp/core/mcp"
 	"github.com/TangerineGlacier/larp/core/permission"
 	"github.com/TangerineGlacier/larp/core/settings"
 	"github.com/TangerineGlacier/larp/core/subagent"
 	"github.com/TangerineGlacier/larp/core/tool/builtin"
+	"github.com/TangerineGlacier/larp/core/toolsearch"
 )
 
 // ExtensionConfig says how to build the extensions every front end puts around its agents
@@ -38,7 +40,10 @@ type ExtensionConfig struct {
 	ParentProvider func() contract.Provider
 	// NewSession creates a subagent's own session; nil runs children unsaved.
 	NewSession func(ctx context.Context, cwd, name string) (contract.Session, error)
-	Logger     *slog.Logger
+	// Approver asks the person to approve the project's MCP servers (.larp/mcp.json) once; nil
+	// starts only the global ones ($LARP_HOME/mcp.json), as larp-rpc does (CORE-120).
+	Approver contract.Approver
+	Logger   *slog.Logger
 }
 
 // Extensions are the built extensions, in the order an agent takes them, and the layers a front
@@ -52,8 +57,10 @@ type Extensions struct {
 }
 
 // BuildExtensions builds the permission layer (first: a call it refuses never reaches the decision
-// hooks), the decision layer, the background-job tools, the subagent tool (with RunTask) and the
-// cache breakpoints (last: they mark the request that is sent).
+// hooks), the MCP client, the decision layer, the background-job tools, tool_search, the subagent
+// tool (with RunTask) and the cache breakpoints (last: they mark the request that is sent). The MCP
+// client comes before the decision layer and tool_search, so the MCP tools it registers for the
+// first request can be shortlisted (decide's tools hook) and searched in it.
 func BuildExtensions(cfg ExtensionConfig) (*Extensions, error) {
 	logger := cfg.Logger
 	if logger == nil {
@@ -88,7 +95,9 @@ func BuildExtensions(cfg ExtensionConfig) (*Extensions, error) {
 		return nil, err
 	}
 	x := &Extensions{Tiers: tiers, Decide: layer, Perms: perms, Background: background.New(background.Options{})}
-	x.List = append(x.List, perms, layer, x.Background)
+	x.List = append(x.List, perms,
+		mcp.New(mcp.Options{Home: cfg.Home, Project: cfg.CWD, Approver: cfg.Approver, Logger: logger}),
+		layer, x.Background, toolsearch.New())
 	if cfg.RunTask != nil {
 		x.List = append(x.List, subagent.New(subagentOptions(cfg, resolver, hasKey, layer, perms, logger)))
 	}

@@ -8,9 +8,9 @@ Port pi's `tool_search`: deferred tools are not declared; the model finds them b
 
 ## Acceptance criteria
 
-- [ ] BM25 over name, description and parameter names of deferred tools
-- [ ] Calling `tool_search` adds the top results to the active set through the existing deferred-tool mechanism (D-062)
-- [ ] Tests for ranking and activation; the active set only grows within a run, to keep the cache
+- [x] BM25 over name, description and parameter names of deferred tools
+- [x] Calling `tool_search` adds the top results to the active set through the existing deferred-tool mechanism (D-062)
+- [x] Tests for ranking and activation; the active set only grows within a run, to keep the cache
 
 ## Details
 

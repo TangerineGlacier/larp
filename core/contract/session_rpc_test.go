@@ -168,7 +168,7 @@ func TestRPCCommandJSON(t *testing.T) {
 
 func TestRPCOutLinesRoundTrip(t *testing.T) {
 	lines := []string{
-		`{"type":"ready","contractVersion":"2.0.0","capabilities":["prompt","steer"]}`,
+		`{"type":"ready","contractVersion":"2.1.0","capabilities":["prompt","steer"]}`,
 		`{"type":"response","id":"7","command":"prompt","success":true,"data":{"disposition":"started","runId":"r1"}}`,
 		`{"type":"response","command":"abort","success":true}`,
 		`{"type":"response","id":"8","command":"fork","success":false,"error":"no entry e9","code":"not_found"}`,
