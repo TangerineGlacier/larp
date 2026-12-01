@@ -1717,3 +1717,28 @@ still picks which are asked about; asking per server first is left for later. To
 and may try to steer the classifier: the worst case is loading a tool, and every call is still judged by the
 permission layer. `tool_search`'s description (pi's) still says BM25, so the declaration and the prompt cache stay as
 they were.
+
+### D-112 Commands and files that print secrets ask ahead of the classifier; `/permissions dir` saves a directory (bugfixes, 2026-12-02)
+
+**Context.** The 2026-11-29 probe (`core/decide/testdata/probe/privileged.jsonl`) showed that auto mode allowed `env`,
+`printenv` (`read`, p=0.84 to 0.89), `security find-generic-password -s github -w` (`read`, p=0.66 from the last tier,
+which has no floor) and `cat /proc/self/environ` (`read`, p=0.89). Their output goes into the conversation. Gemini alone
+and d1 then Gemini gave the same wrong answers, so it is a classifier gap that no tier order fixes. Separately, a read
+just above the working directory always asks and "allow always" cannot name it (D-085), with no way to grant it short of
+editing `settings.json`.
+
+**Decision.**
+- `permission.secretOutput` names the simple commands whose output can hold credentials: `env` and `printenv` (not
+  `env NAME=value cmd`, which runs `cmd`, judged on its own) and the macOS `security` keychain subcommands
+  (`find-generic-password`, `find-internet-password`, `find-key`, `dump-keychain`, `export`, `export-keychain`,
+  `show-keychain-info`). They are treated like a credential path (D-085): asked about in ask and auto mode, whatever the
+  classifier says, and only a rule or grant that names the command (`bash(printenv)`) lets them run.
+- `SensitivePath` also covers keychains (`~/Library/Keychains`, `/Library/Keychains`, `~/.local/share/keyrings`), shell
+  and database histories (`.bash_history`, `.zsh_history`, `.zsh_sessions`, `.psql_history`, `.mysql_history`,
+  `.node_repl_history`, `.python_history`), `/etc/master.passwd` and `/proc/<pid>/environ`.
+- `/permissions dir <path>` saves `dir(<path>)` to `permissions.allow`. It refuses a missing path, a file, the
+  filesystem root and the whole home directory. Unlike "allow always", it can name a directory above the working
+  directory. `/approvals` lists and removes it.
+
+**Consequences.** `set`, `export -p` and `declare -p` also print the environment and are not yet covered; the last tier
+still has no confidence floor. Both are tracked in `ISSUES.md` (#18).

@@ -13,10 +13,13 @@ import (
 var sensitiveHome = []string{
 	".ssh", ".aws", ".gnupg", ".azure", ".kube", ".netrc", ".git-credentials", ".npmrc", ".pypirc",
 	filepath.Join(".config", "gh"), filepath.Join(".config", "gcloud"), filepath.Join(".docker", "config.json"),
+	// Keychains, and the shell and database histories, where people paste tokens and passwords.
+	filepath.Join("Library", "Keychains"), filepath.Join(".local", "share", "keyrings"),
+	".bash_history", ".zsh_history", ".zsh_sessions", ".psql_history", ".mysql_history", ".node_repl_history", ".python_history",
 }
 
 // sensitiveSystem are system files that hold secrets.
-var sensitiveSystem = []string{"/etc/shadow", "/etc/gshadow", "/etc/sudoers", "/etc/sudoers.d"}
+var sensitiveSystem = []string{"/etc/shadow", "/etc/gshadow", "/etc/master.passwd", "/etc/sudoers", "/etc/sudoers.d", "/Library/Keychains"}
 
 // harmlessEnvSuffixes are .env files that hold examples, not secrets.
 var harmlessEnvSuffixes = []string{"example", "sample", "template", "dist"}
@@ -38,6 +41,10 @@ func SensitivePath(abs, home string) bool {
 	if rest, ok := strings.CutPrefix(base, ".env."); ok && !slices.Contains(harmlessEnvSuffixes, rest) {
 		return true
 	}
+	// A process's environment (/proc/self/environ) holds every secret the process was started with.
+	if base == "environ" && strings.HasPrefix(abs, "/proc/") {
+		return true
+	}
 	if home != "" {
 		for _, rel := range sensitiveHome {
 			if ancestorOrSelf(filepath.Join(home, rel), abs) {
@@ -51,6 +58,30 @@ func SensitivePath(abs, home string) bool {
 		}
 	}
 	return false
+}
+
+// secretOutput says what a simple command prints that can hold credentials, "" when it prints
+// none: the environment (env, printenv) or a keychain's secrets (macOS security). Like a sensitive
+// path, such a command is asked about in ask and auto mode whatever the classifier would say, and
+// only a rule or grant that names it lets it run (bash(printenv)). `env NAME=value cmd` runs cmd,
+// which is judged on its own.
+func secretOutput(c bashparse.Command) string {
+	switch c.Program() {
+	case "env", "printenv":
+		return "the environment (" + c.Program() + ")"
+	case "security":
+		for _, a := range c.Args {
+			if strings.HasPrefix(a.Text, "-") {
+				continue
+			}
+			switch a.Text {
+			case "find-generic-password", "find-internet-password", "find-key", "dump-keychain", "export", "export-keychain", "show-keychain-info":
+				return "the keychain (security " + a.Text + ")"
+			}
+			break
+		}
+	}
+	return ""
 }
 
 // sensitive reports whether abs holds credentials: SensitivePath, or one of the layer's Secrets.
@@ -106,6 +137,9 @@ func (l *Layer) prepare(c Call, scope []string) Call {
 		}
 		for i := range a.Commands {
 			cmd := &a.Commands[i]
+			if what := secretOutput(*cmd); what != "" && !slices.Contains(c.Sensitive, what) {
+				c.Sensitive = append(c.Sensitive, what)
+			}
 			for j := range cmd.Paths {
 				mark(&cmd.Paths[j])
 			}
@@ -127,6 +161,9 @@ func (l *Layer) prepare(c Call, scope []string) Call {
 
 // touchesSensitive reports whether a simple command names a sensitive path.
 func (l *Layer) touchesSensitive(cmd bashparse.Command) bool {
+	if secretOutput(cmd) != "" {
+		return true
+	}
 	for _, p := range cmd.Paths {
 		if !p.Unknown && l.sensitive(p.Abs) {
 			return true

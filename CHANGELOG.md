@@ -5,6 +5,13 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **Auto and ask mode ask about commands and files that print secrets** (D-112): `env`, `printenv`, the macOS `security`
+  keychain subcommands, keychains, shell and database histories and `/proc/<pid>/environ` always ask, whatever the
+  classifier says; only a rule that names the command lets them run. `/permissions dir <path>` saves a `dir(...)` rule
+  so reads in that directory stop asking, in every session. The eval harness (`go test -tags eval ./decide`) compiles
+  again (`candidate` renamed `evalCandidate` in `eval_test.go`), and `TestProbe` runs a labelled set through the
+  classifier tiers.
+
 - **`/providers`: the model is optional, and options follow** (TUI-034): instead of ticking models, type the model ID
   (or several); left empty, every model the server lists is taken and `/model` opens on them (a model named is switched
   to at once; a keyless server left empty has its models asked at each start). Then the options for those models: the

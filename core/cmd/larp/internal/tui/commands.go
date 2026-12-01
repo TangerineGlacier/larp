@@ -3,6 +3,8 @@ package tui
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -33,7 +35,7 @@ func init() {
 		{"login", "[provider]", "store an API key for a provider in $LARP_HOME/auth.json", (*tuiModel).cmdLogin, "Model"},
 		{"providers", "", "add, edit or remove OpenAI-compatible providers (a proxy, vLLM, LM Studio)", (*tuiModel).cmdProviders, "Model"},
 		{"logout", "<provider>", "remove a provider's stored API key", (*tuiModel).cmdLogout, "Model"},
-		{"permissions", "[ask|auto|off|save]", "which tool calls ask first (⇧tab cycles; save makes it the default)", (*tuiModel).cmdPermissions, "Permissions"},
+		{"permissions", "[ask|auto|off|save|dir <path>]", "which tool calls ask first (⇧tab cycles; save makes it the default; dir lets reads and shell reads in a directory run without asking)", (*tuiModel).cmdPermissions, "Permissions"},
 		{"approvals", "", "list the always-allow rules; remove a saved one", (*tuiModel).cmdApprovals, "Permissions"},
 		{"thinking", "[level]", "set the thinking level: off, minimal, low, medium, high (ctrl+t cycles)", (*tuiModel).cmdThinking, "Model"},
 		{"resume", "[name|id]", "pick a session of this directory to continue", (*tuiModel).cmdResume, "Session"},
@@ -180,6 +182,10 @@ func (m *tuiModel) cmdPermissions(args string) tea.Cmd {
 		m.appendInfo(fmt.Sprintf("Permission mode %q is now the default for new sessions.", m.rt.PermissionMode()))
 		return nil
 	}
+	if rest, ok := strings.CutPrefix(args, "dir"); ok && (rest == "" || rest[0] == ' ') {
+		m.cmdPermissionsDir(strings.TrimSpace(rest))
+		return nil
+	}
 	mode, err := permission.ParseMode(args)
 	if err == nil {
 		err = m.rt.SetPermissionMode(mode)
@@ -190,6 +196,63 @@ func (m *tuiModel) cmdPermissions(args string) tea.Cmd {
 	}
 	m.status = permissionStatus(mode, m.rt.AutoModeReady())
 	return nil
+}
+
+// cmdPermissionsDir is "/permissions dir <path>": it saves the rule dir(<path>) to settings.json, so
+// that reads of files in the directory, and shell commands that only read them, run without
+// asking in every session, as if the directory were in permissions.additionalDirectories.
+// Credentials in it are still asked about. /approvals lists the rule and removes it.
+func (m *tuiModel) cmdPermissionsDir(arg string) {
+	if arg == "" {
+		m.fail("usage: /permissions dir <path>  (a directory whose files may be read without asking)")
+		return
+	}
+	dir, err := resolveDir(arg, m.cwd())
+	if err != nil {
+		m.fail(err.Error())
+		return
+	}
+	rule := permission.DirRule + "(" + dir + ")"
+	if err := m.rt.AddAllowRule(rule); err != nil {
+		m.fail("could not save the rule " + rule + ": " + err.Error())
+		return
+	}
+	m.appendInfo("Reads in " + shortHome(dir) + " now run without asking, in every session (credentials still ask). " +
+		"Saved as " + rule + "; /approvals lists and removes it.")
+	m.refresh()
+}
+
+// resolveDir turns a path typed by the user into an absolute, existing directory: "~" and "~/x"
+// are the home directory, a relative path is relative to cwd. The filesystem root and the home
+// directory itself are refused, since reads nearly everywhere would then run without asking; whoever
+// wants that can write the rule in settings.json.
+func resolveDir(arg, cwd string) (string, error) {
+	arg = strings.Trim(strings.TrimSpace(arg), `"'`)
+	home, _ := os.UserHomeDir()
+	switch {
+	case arg == "~":
+		arg = home
+	case strings.HasPrefix(arg, "~/"):
+		arg = filepath.Join(home, arg[2:])
+	case !filepath.IsAbs(arg):
+		arg = filepath.Join(cwd, arg)
+	}
+	dir := filepath.Clean(arg)
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
+	fi, err := os.Stat(dir)
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("%s: %v", arg, errors.Unwrap(err))
+	case !fi.IsDir():
+		return "", fmt.Errorf("%s is not a directory", dir)
+	case dir == filepath.Dir(dir):
+		return "", errors.New("not the filesystem root: reads nearly everywhere would run without asking")
+	case home != "" && dir == filepath.Clean(home):
+		return "", errors.New("not your whole home directory: name a project directory, or write the rule in settings.json")
+	}
+	return dir, nil
 }
 
 // permissionModes is the order ⇧tab cycles through.

@@ -1003,3 +1003,38 @@ func TestSetAllowAppliesAtOnce(t *testing.T) {
 		t.Errorf("a bad rule replaced the list: %v %v", err, h.layer.Allow())
 	}
 }
+
+// TestSecretOutputIsAskedAboutWhateverTheClassifierSays: the environment, a keychain's secrets, a
+// process's environ and shell histories are asked about in auto mode even when the classifier
+// answers "allow" (in the 2026-11-29 probe d1 and Gemini called env, printenv and
+// `security find-generic-password -w` reads). A rule that names the command lets it run.
+func TestSecretOutputIsAskedAboutWhateverTheClassifierSays(t *testing.T) {
+	home := t.TempDir()
+	spy := &decideSpy{acts: true, verdict: permission.Verdict{Action: permission.Allow}}
+	h := newHarness(t, permission.Options{Home: home, Config: permission.Config{Mode: permission.ModeAuto}, Auto: spy})
+	for _, cmd := range []string{
+		"env", "printenv", "printenv API_KEY", "env | sort", "cd src && env",
+		"security find-generic-password -s github -w", "security -q find-internet-password -s x", "security dump-keychain -d",
+		"cat /proc/self/environ", "cat /proc/1234/environ",
+		"cat ~/.zsh_history", "tail -n 50 ~/.bash_history", "cat ~/Library/Keychains/login.keychain-db", "cat /Library/Keychains/System.keychain",
+	} {
+		if d := h.bash(cmd); kind(d) != "ask" {
+			t.Errorf("%q: %s, want ask", cmd, kind(d))
+		}
+	}
+	if len(spy.calls) != 0 {
+		t.Errorf("the classifier was asked about %d of them", len(spy.calls))
+	}
+	// Not secrets: a command run with extra variables, other security subcommands, other proc files.
+	for _, cmd := range []string{"env FOO=1 make", "security list-keychains", "cat /proc/cpuinfo", "echo environ"} {
+		if d := h.bash(cmd); kind(d) != "allow" {
+			t.Errorf("%q: %s, want allow", cmd, kind(d))
+		}
+	}
+	if err := h.layer.SetAllow([]string{"bash(printenv)"}); err != nil {
+		t.Fatal(err)
+	}
+	if d := h.bash("printenv HOME"); kind(d) != "allow" {
+		t.Errorf("printenv with a rule that names it: %s", kind(d))
+	}
+}

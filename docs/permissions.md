@@ -41,8 +41,11 @@ Each tool call is checked in this order, and the first step that settles it wins
    `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.azure`, `~/.kube`, `~/.config/gh`, `~/.config/gcloud`, `~/.docker/config.json`,
    `~/.netrc`, `~/.git-credentials`, `~/.npmrc`, `~/.pypirc`, `/etc/shadow`, `/etc/sudoers`, larp's own
    `$LARP_HOME/auth.json` (the keys `/login` stores, wherever `LARP_HOME` points), and `.env` files
-   anywhere, the project's included (`.env.example`, `.env.sample`, `.env.template` and `.env.dist` are not). Only a
-   rule or grant that names the tool or command (`bash(cat)`) lets such a call run without asking (D-085).
+   anywhere, the project's included (`.env.example`, `.env.sample`, `.env.template` and `.env.dist` are not); the
+   keychains (`~/Library/Keychains`, `/Library/Keychains`), shell and database histories (`~/.zsh_history`,
+   `~/.bash_history`, …) and `/proc/<pid>/environ`. So are commands that print secrets: `env`, `printenv`, and
+   `security find-generic-password`, `find-internet-password`, `dump-keychain` and `export`. Only a rule or grant that
+   names the tool or command (`bash(cat)`, `bash(printenv)`) lets such a call run without asking (D-085).
 4. **The mode.**
 
 A shell command is allowed by a rule only when **every simple command in it** is, nothing in it is opaque (see below),
@@ -92,6 +95,11 @@ chose that.
 A project can add deny rules in `<project>/.larp/settings.json` (`{"permissions": {"deny": ["bash(npm publish)"]}}`).
 Anything else it says under `permissions`, `additionalDirectories` included, is ignored with a warning: a repository
 must not loosen what you set.
+
+In the TUI, `/permissions dir <path>` adds `dir(<path>)` to `permissions.allow` in your settings.json, so reads there
+(and shell commands that only read them) stop asking, in every session. `~`, `~/x` and paths relative to the working
+directory work; the filesystem root and your whole home directory are refused (write the rule by hand if you mean it).
+`/approvals` lists the rule and removes it. Unlike "allow always", it can name a directory above the working directory.
 
 ### Allow always
 

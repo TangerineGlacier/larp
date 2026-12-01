@@ -465,3 +465,42 @@ func TestTUINoModelNotice(t *testing.T) {
 		t.Errorf("no notice:\n%s", plain(m.View().Content))
 	}
 }
+
+// TestTUIPermissionsDir: /permissions dir <path> saves a dir(...) allow rule, so reads there stop
+// asking; a bad path, the filesystem root and the home directory are refused.
+func TestTUIPermissionsDir(t *testing.T) {
+	defer verifyNoLeaks(t)
+	rt := newRuntime(t, larptest.NewMockProvider(), permission.ModeAsk)
+	m := newTUIModel(context.Background(), rt, nil)
+	defer m.close()
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+
+	shared := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(shared); err == nil {
+		shared = resolved
+	}
+	submit(m, "/permissions dir "+shared)
+	if got := rt.AllowRules(); len(got) != 1 || got[0] != "dir("+shared+")" {
+		t.Fatalf("rules after /permissions dir: %v", got)
+	}
+	submit(m, "/permissions dir "+shared) // again: still one rule
+	if got := rt.AllowRules(); len(got) != 1 {
+		t.Errorf("a second add duplicated the rule: %v", got)
+	}
+
+	for _, bad := range []string{"", "/nonexistent-dir-for-larp-test", "/", "~", filepath.Join(shared, "missing")} {
+		submit(m, "/permissions dir "+bad)
+		if got := rt.AllowRules(); len(got) != 1 {
+			t.Errorf("/permissions dir %q added a rule: %v", bad, got)
+		}
+	}
+	// A plain file is not a directory.
+	f := filepath.Join(shared, "a.txt")
+	if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	submit(m, "/permissions dir "+f)
+	if got := rt.AllowRules(); len(got) != 1 {
+		t.Errorf("a file was added: %v", got)
+	}
+}
