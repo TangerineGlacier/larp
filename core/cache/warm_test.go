@@ -79,10 +79,14 @@ type warmProvider struct {
 	mu   sync.Mutex
 	reqs []*contract.Request
 	cost float64
+	// noCost: the provider reports no cost (Gemini over Bifrost), so it comes from pricing,
+	// the model's price list, which may be nil (a local model).
+	noCost  bool
+	pricing *contract.ModelPricing
 }
 
 func (p *warmProvider) Info() contract.ModelInfo {
-	return contract.ModelInfo{Provider: "anthropic", ID: "claude-test"}
+	return contract.ModelInfo{Provider: "anthropic", ID: "claude-test", Pricing: p.pricing}
 }
 
 func (p *warmProvider) Stream(_ context.Context, req *contract.Request) <-chan contract.ProviderEvent {
@@ -91,7 +95,11 @@ func (p *warmProvider) Stream(_ context.Context, req *contract.Request) <-chan c
 	p.mu.Unlock()
 	ch := make(chan contract.ProviderEvent, 3)
 	read, total := int64(5000), p.cost
-	ch <- &contract.StreamUsage{Usage: contract.UsagePatch{CacheReadTokens: &read, Cost: &contract.Cost{Total: total, TotalFromProvider: true}}}
+	patch := contract.UsagePatch{CacheReadTokens: &read, Cost: &contract.Cost{Total: total, TotalFromProvider: true}}
+	if p.noCost {
+		patch.Cost = nil
+	}
+	ch <- &contract.StreamUsage{Usage: patch}
 	ch <- &contract.StreamDone{StopReason: contract.StopEndTurn}
 	close(ch)
 	return ch
@@ -255,5 +263,45 @@ func TestOneHourTTL(t *testing.T) {
 	r.clock.advance(time.Second)
 	if len(r.p.requests()) != 1 {
 		t.Error("did not warm at 1h")
+	}
+}
+
+// A provider that reports no cost (Gemini over Bifrost, in the live runs) is priced from the
+// model's price list: the entry records that cost, and the spend limit counts it. The live run's
+// entry said $0 although the replies around it cost about $0.001 each.
+func TestPriceListCostIsRecordedAndCounted(t *testing.T) {
+	r := newRig(t, 0.025)
+	r.p.noCost = true
+	r.p.pricing = &contract.ModelPricing{CacheReadPerMTok: 2} // 5000 cached tokens: $0.01
+	r.request()
+	for range 6 {
+		r.clock.advance(DefaultTTL - DefaultLead - 10*time.Second)
+		r.w.Active()
+		r.clock.advance(10 * time.Second)
+	}
+	if n := len(r.p.requests()); n != 2 {
+		t.Errorf("%d warm requests, want 2 within $0.025", n)
+	}
+	if len(r.entries) == 0 {
+		t.Fatal("no entry")
+	}
+	var e warmRecord
+	if err := json.Unmarshal(r.entries[0], &e); err != nil || e.Usage.Cost == nil || e.Usage.Cost.Total != 0.01 {
+		t.Errorf("entry %s (%v)", r.entries[0], err)
+	}
+}
+
+// A model without a price list and a provider that reports no cost (a local model) warms at no
+// counted cost, without crashing the timer's goroutine.
+func TestUnpricedModelWarmsWithoutCost(t *testing.T) {
+	r := newRig(t, 0.025)
+	r.p.noCost = true
+	r.request()
+	r.clock.advance(DefaultTTL - DefaultLead)
+	if n := len(r.p.requests()); n != 1 || len(r.entries) != 1 {
+		t.Fatalf("%d warm requests, %d entries", n, len(r.entries))
+	}
+	if spent := r.st.spentUSD(); spent != 0 {
+		t.Errorf("spent %v", spent)
 	}
 }

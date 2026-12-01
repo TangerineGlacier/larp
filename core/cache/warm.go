@@ -222,11 +222,15 @@ func (s *warmState) refresh(gen int) {
 		return
 	}
 	if err == nil {
+		// The provider's cost when it reports one, else the model's price list (recorded too, as
+		// the agent does for messages); a model with neither, such as a local one, costs nothing.
 		cost := 0.0
-		if usage.Cost != nil {
+		switch {
+		case usage.Cost != nil:
 			cost = usage.Cost.Total
-		} else {
+		case model.Pricing != nil:
 			c := model.Pricing.Cost(usage)
+			usage.Cost = &c
 			cost = c.Total
 		}
 		s.spent += cost
