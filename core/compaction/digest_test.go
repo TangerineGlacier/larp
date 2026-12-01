@@ -190,11 +190,125 @@ func TestDigestCarriesEarlierSummary(t *testing.T) {
 	first := DigestText(contract.Messages{text(contract.RoleUser, "build the parser")}, 4000)
 	prev := &contract.CompactionSummaryMessage{Summary: first}
 	got := DigestText(contract.Messages{prev, text(contract.RoleUser, "now add tests")}, 4000)
-	if !strings.Contains(got, "Summary of the conversation before that:\nUser requests:\n- build the parser") {
-		t.Errorf("earlier summary not carried:\n%s", got)
+	// Merged into one list, oldest first, not nested under a header (ISSUES.md #19).
+	if !strings.Contains(got, "User requests:\n- build the parser\n- now add tests\n") {
+		t.Errorf("earlier summary not merged:\n%s", got)
 	}
-	if !strings.Contains(got, "User requests:\n- now add tests\n") || strings.Count(got, "[Earlier conversation compacted") != 1 {
+	if strings.Count(got, "[Earlier conversation compacted") != 1 || strings.Contains(got, "Summary of the conversation before that") {
 		t.Errorf("digest:\n%s", got)
+	}
+	if !strings.Contains(got, "2 messages were replaced") {
+		t.Errorf("the count should include what the earlier summary stood for:\n%s", got)
+	}
+}
+
+// round is one stretch of a long task: n requests, each with a distinct command and a reply.
+func round(r, n int) contract.Messages {
+	var msgs contract.Messages
+	for i := range n {
+		id := fmt.Sprintf("c%d-%d", r, i)
+		msgs = append(msgs,
+			text(contract.RoleUser, fmt.Sprintf("round %d request %d", r, i)),
+			call(id, "bash", fmt.Sprintf(`{"command":"make step-%d-%d"}`, r, i)), result(id, `{"exitCode":0}`),
+			call(id+"r", "read", fmt.Sprintf(`{"path":"r%d/f%d.go"}`, r, i)), result(id+"r", ""),
+			text(contract.RoleAssistant, fmt.Sprintf("Found in round %d step %d: the cache key ignores the model.", r, i)))
+	}
+	return msgs
+}
+
+// Compacting round after round keeps one header and the newest items of every list, however long it
+// goes on: it used to nest one more header each time and cut the newest sections (ISSUES.md #19).
+func TestDigestKeepsTheNewestAcrossManyCompactions(t *testing.T) {
+	var summary *contract.CompactionSummaryMessage
+	for r := range 12 {
+		msgs := round(r, 20)
+		if summary != nil {
+			msgs = append(contract.Messages{summary}, msgs...)
+		}
+		summary = &contract.CompactionSummaryMessage{Summary: DigestText(msgs, 4000)}
+	}
+	got := summary.Summary
+	if n := strings.Count(got, "[Earlier conversation compacted"); n != 1 {
+		t.Errorf("%d headers", n)
+	}
+	if strings.Contains(got, "Summary of the conversation before that") {
+		t.Error("nested summary")
+	}
+	for _, want := range []string{
+		"- round 11 request 19\n", "- make step-11-19 → exit 0\n", "- r11/f19.go\n",
+		"- Found in round 11 step 18: the cache key ignores the model.\n",
+		"Last assistant reply before this point:\nFound in round 11 step 19",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("digest lacks %q:\n%s", want, got)
+		}
+	}
+	// The last 15 requests and 20 commands are the newest, and what was dropped is counted.
+	for _, want := range []string{"- round 11 request 5\n", "- make step-11-0 → exit 0\n", "- (225 earlier omitted)\n", "- (220 earlier omitted)\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("digest lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "round 10 request 19") {
+		t.Errorf("an old request outlived the limit:\n%s", got)
+	}
+	if got, limit := len([]rune(got)), 4000*bytesPerToken; got > limit {
+		t.Errorf("%d runes, over the budget of %d", got, limit)
+	}
+	// 12 rounds of 20 requests, each with 6 messages.
+	if !strings.Contains(got, "1440 messages were replaced") {
+		t.Errorf("message count:\n%s", strings.SplitN(got, "\n", 2)[0])
+	}
+}
+
+// A command that ran again is listed once, with its last result.
+func TestDigestKeepsTheLastResultOfACommand(t *testing.T) {
+	msgs := contract.Messages{
+		call("1", "bash", `{"command":"go test ./..."}`), result("1", `{"exitCode":1}`),
+		call("2", "bash", `{"command":"go vet ./..."}`), result("2", `{"exitCode":0}`),
+		call("3", "bash", `{"command":"go test ./..."}`), result("3", `{"exitCode":0}`),
+	}
+	got := DigestText(msgs, 4000)
+	if !strings.Contains(got, "Commands run:\n- go vet ./... → exit 0\n- go test ./... → exit 0\n") || strings.Contains(got, "exit 1") {
+		t.Errorf("digest:\n%s", got)
+	}
+	// Also across a compaction.
+	prev := &contract.CompactionSummaryMessage{Summary: got}
+	next := DigestText(append(contract.Messages{prev}, call("4", "bash", `{"command":"go vet ./..."}`), result("4", `{"exitCode":2}`)), 4000)
+	if !strings.Contains(next, "- go test ./... → exit 0\n- go vet ./... → exit 2\n") || strings.Contains(next, "go vet ./... → exit 0") {
+		t.Errorf("next:\n%s", next)
+	}
+}
+
+// A summary some other compactor wrote is kept, once, behind markers, and not cut by later compactions.
+func TestDigestKeepsAForeignSummary(t *testing.T) {
+	model := &contract.CompactionSummaryMessage{Summary: "## Goal\nMigrate the billing service.\n\n## Decisions\n- keep the old API"}
+	first := DigestText(contract.Messages{model, text(contract.RoleUser, "go on")}, 4000)
+	second := DigestText(contract.Messages{&contract.CompactionSummaryMessage{Summary: first}, text(contract.RoleUser, "and then")}, 4000)
+	for _, got := range []string{first, second} {
+		if !strings.Contains(got, "Migrate the billing service.") || !strings.Contains(got, "- keep the old API") || strings.Count(got, foreignOpen) != 1 {
+			t.Errorf("foreign summary:\n%s", got)
+		}
+	}
+	if !strings.Contains(second, "- go on\n- and then\n") {
+		t.Errorf("requests:\n%s", second)
+	}
+}
+
+// A summary in the old nested format (a session saved before the fix) is read: the headers go and the
+// newest section of each list wins.
+func TestDigestReadsTheOldNestedFormat(t *testing.T) {
+	old := "[Earlier conversation compacted: 40 messages were replaced by this summary to save context. The full history is still in the session file.]\n" +
+		"\nSummary of the conversation before that:\nSummary of the conversation before that:\nUser requests:\n- first ask\n\nCommands run:\n- make → exit 1\n\nLast assistant reply before this point:\nold reply\n" +
+		"\nUser requests:\n- second ask\n\nCommands run:\n- make → exit 0\n\nLast assistant reply before this point:\nnewest reply\n"
+	got := DigestText(contract.Messages{&contract.CompactionSummaryMessage{Summary: old}, text(contract.RoleUser, "third ask")}, 4000)
+	for _, want := range []string{"User requests:\n- first ask\n- second ask\n- third ask\n", "Commands run:\n- make → exit 0\n", "Last assistant reply before this point:\nnewest reply\n", "41 messages were replaced"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("digest lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "Summary of the conversation before that") || strings.Contains(got, "make → exit 1") {
+		t.Errorf("old nesting survived:\n%s", got)
 	}
 }
 
