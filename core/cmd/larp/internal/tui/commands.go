@@ -47,6 +47,7 @@ func init() {
 		{"children", "", "list this session's subagents; open one's transcript", (*tuiModel).cmdChildren, "Agents"},
 		{"jobs", "", "list background jobs; show one's output or kill it", (*tuiModel).cmdJobs, "Agents"},
 		{"export", "[path|clipboard]", "save the conversation as Markdown (default: this directory)", (*tuiModel).cmdExport, "Transcript"},
+		{"mouse", "[on|off]", "off: select and copy text with the mouse (the wheel stops); on: wheel scrolling (hold Option on macOS, or Shift, to select)", (*tuiModel).cmdMouse, "Transcript"},
 		{"copy", "[n]", "copy code block n (default: the last one)", (*tuiModel).cmdCopy, "Transcript"},
 		{"expand", "", "show every tool output, diff and thinking block whole (ctrl+o: the latest)", (*tuiModel).cmdExpand, "Transcript"},
 		{"collapse", "", "fold them back to one line each", (*tuiModel).cmdCollapse, "Transcript"},
@@ -327,6 +328,29 @@ func permissionStatus(mode permission.Mode, autoReady bool) string {
 		permission.ModeOff:  "never ask; hard deny rules still apply",
 	}[mode]
 	return fmt.Sprintf("permissions: %s, %s", mode, what)
+}
+
+// cmdMouse is "/mouse [on|off]": the TUI captures the mouse so the wheel scrolls the transcript, which
+// takes selection away from the terminal; off gives selection back (ISSUES.md #5).
+func (m *tuiModel) cmdMouse(args string) tea.Cmd {
+	switch strings.ToLower(strings.TrimSpace(args)) {
+	case "":
+		m.mouseOff = !m.mouseOff
+	case "on":
+		m.mouseOff = false
+	case "off":
+		m.mouseOff = true
+	default:
+		m.fail("usage: /mouse [on|off]")
+		return nil
+	}
+	if m.mouseOff {
+		m.appendInfo("Mouse off: select and copy text with the mouse. The wheel no longer scrolls; use pgup and pgdn. /mouse turns it back on.")
+	} else {
+		m.appendInfo("Mouse on: the wheel scrolls. To select text, hold Option (macOS) or Shift while dragging, or use /mouse off.")
+	}
+	m.refresh()
+	return nil
 }
 
 func (m *tuiModel) cmdCopy(args string) tea.Cmd {

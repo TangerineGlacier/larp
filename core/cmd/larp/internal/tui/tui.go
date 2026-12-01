@@ -67,13 +67,15 @@ type tuiModel struct {
 	limitAt   int
 	// noted holds the classifier problems already shown, so each is said once.
 	noted map[string]bool
-	ctx   context.Context
-	rt    *app.Runtime
-	agent *agent.Agent // rt.Agent(), read again after a session switch
-	sub   *teabridge.Sub
-	gen   int // the subscription's generation
-	env   contract.ExecEnv
-	done  chan struct{} // closed when the program ends
+	// mouseOff gives the mouse back to the terminal, for selecting text (/mouse off).
+	mouseOff bool
+	ctx      context.Context
+	rt       *app.Runtime
+	agent    *agent.Agent // rt.Agent(), read again after a session switch
+	sub      *teabridge.Sub
+	gen      int // the subscription's generation
+	env      contract.ExecEnv
+	done     chan struct{} // closed when the program ends
 
 	warnings *Warnings // the engine's warnings, for the status bar (TUI-007); nil in tests
 
@@ -1136,6 +1138,9 @@ func (m *tuiModel) View() tea.View {
 	// text then takes shift+drag in most terminals.
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
+	if m.mouseOff {
+		v.MouseMode = tea.MouseModeNone
+	}
 	return v
 }
 

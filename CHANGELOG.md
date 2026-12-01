@@ -5,6 +5,11 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **`/mouse [on|off]` gives text selection back to the terminal** (ISSUES.md #5): the TUI captures the mouse so the wheel
+  scrolls the transcript, which stops the terminal selecting text. `/mouse off` releases it (pgup and pgdn still
+  scroll); `/mouse` toggles. The command's text and the notice name the modifier that selects while the mouse is on
+  (Option on macOS, Shift elsewhere).
+
 - **Auto mode says what decides, and why it asked** (ISSUES.md #7, #8): the header shows the classifier's tiers
   (`permissions: auto · d1→gemini`), or `(classifier down: asks)` / `(no classifier: asks)`; a backend that cannot be
   opened (a missing `GEMINI_API_KEY`) is said once in the transcript, at start-up or when auto mode is switched on,

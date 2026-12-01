@@ -254,6 +254,7 @@ against the window, cost, cache hit ratio and thinking level.
 | Agents | `/children` | | List this session's subagents; open one's transcript |
 | Agents | `/jobs` | | List background jobs; show one's output or kill it (ctrl+x) |
 | Transcript | `/export` | `[path\|clipboard]` | Save the conversation as Markdown (`larp-<name>-<time>.md` here by default; asks before overwriting), or copy it |
+| Transcript | `/mouse` | `[on\|off]` | Off: select and copy text with the mouse (the wheel stops). On: the wheel scrolls; hold Option (macOS) or Shift to select |
 | Transcript | `/copy` | `[n]` | Copy code block *n* (default: the last) |
 | Transcript | `/expand`, `/collapse` | | Show every tool output, diff and thinking block whole, or fold them back |
 | Other | `/editor` | | Write the prompt in `$VISUAL` / `$EDITOR` (ctrl+g) |

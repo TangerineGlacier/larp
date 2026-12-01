@@ -113,3 +113,32 @@ func TestScrollStaysInsideTheWindow(t *testing.T) {
 		t.Errorf("wheel up in the picker: %d", m.picker.cursor)
 	}
 }
+
+// /mouse off gives the mouse back to the terminal, so text can be selected and copied; /mouse
+// turns the wheel back on (ISSUES.md #5).
+func TestMouseCommandTogglesMouseCapture(t *testing.T) {
+	defer verifyNoLeaks(t)
+	m := newTUIModel(context.Background(), newRuntime(t, larptest.NewMockProvider(), ""), nil)
+	defer m.close()
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	if m.View().MouseMode != tea.MouseModeCellMotion {
+		t.Fatalf("mouse mode %v at start", m.View().MouseMode)
+	}
+	submit(m, "/mouse off")
+	if m.View().MouseMode != tea.MouseModeNone || !strings.Contains(plain(m.View().Content), "Mouse off") {
+		t.Errorf("after /mouse off: %v\n%s", m.View().MouseMode, plain(m.View().Content))
+	}
+	submit(m, "/mouse") // toggles
+	if m.View().MouseMode != tea.MouseModeCellMotion {
+		t.Errorf("after /mouse: %v", m.View().MouseMode)
+	}
+	submit(m, "/mouse off")
+	submit(m, "/mouse on")
+	if m.View().MouseMode != tea.MouseModeCellMotion {
+		t.Errorf("after /mouse on: %v", m.View().MouseMode)
+	}
+	submit(m, "/mouse sideways")
+	if !strings.Contains(plain(m.View().Content), "usage: /mouse") {
+		t.Errorf("no usage:\n%s", plain(m.View().Content))
+	}
+}
