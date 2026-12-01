@@ -238,7 +238,8 @@ The layer judges every call of every agent (`docs/subagents.md`). A subagent run
 the parent's mode and grants, and its questions come to the same dialog marked `Subagent <name>:`; the `subagent` tool
 call itself is never asked about, since each call the child makes is. `bg_start` is analysed and judged as `bash` is (a
 rule for `bash(…)` allows or denies it too), and `bg_output`, `bg_list` and `bg_kill`, which only read or stop the agent's
-own jobs, are never asked about. A deny rule still blocks any of them.
+own jobs, are never asked about. Neither is `tool_search`, which only searches the descriptions of the agent's own tools:
+the tools it finds are judged when they are called. A deny rule still blocks any of them.
 
 ## Commands you run yourself (`!`)
 
