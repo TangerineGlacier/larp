@@ -1706,6 +1706,9 @@ math add" found nothing: BM25 has no notion of meaning.
   probable first, up to the search's limit. With nothing sure, a failing backend or the hook in shadow mode, BM25
   answers as before; with the hook off there is no selector. Every search is a decision record (`search` or
   `search:ranking`, with the tool call's ID).
+- A search covers every hidden tool, declared or not. A match the model already has (declared by the request, as when
+  the hook shortlisted it, or loaded by an earlier search) is listed as "Already available, call them directly" instead
+  of being dropped: in the live runs Inkling, told nothing matched, searched five times for a `get_sum` it already had.
 - The cap is a constant, not a threshold: policy thresholds must be in [0, 1].
 
 **Consequences.** Each user request waits for one classification over every hidden tool (about 0.5 s on d1 for 40

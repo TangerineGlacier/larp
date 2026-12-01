@@ -66,7 +66,8 @@ judged. Up to 64 hidden tools are asked about, so in a typical setup every one i
 
 The same hook answers `tool_search`: a search asks whether each hidden tool does what the query asks for, and loads the
 sure ones, the most probable first. With nothing sure, a backend that is down, or the hook in shadow mode, the BM25
-ranking answers. Each search is a record with the action `search` (or `search:ranking`) and the tool call's ID. In the tool selection eval on a local 8B model (`core/mcp/testdata/tooleval/REPORT.md`) it passed 10 of 10 tasks
+ranking answers. Each search is a record with the action `search` (or `search:ranking`) and the tool call's ID. A match the
+model already has, because the hook declared it or an earlier search loaded it, is named as already available. In the tool selection eval on a local 8B model (`core/mcp/testdata/tooleval/REPORT.md`) it passed 10 of 10 tasks
 with every needed tool declared, at 76% fewer input tokens than declaring all 32 tools.
 
 ### skills (CORE-118, D-107)

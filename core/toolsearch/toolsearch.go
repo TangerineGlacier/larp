@@ -66,7 +66,8 @@ func (*Extension) Setup(api contract.ExtensionAPI) error {
 type Query struct {
 	// Text is the model's query.
 	Text string
-	// Candidates are the hidden tools not declared or loaded yet, in registry order.
+	// Candidates are the hidden tools, in registry order, including those already declared or
+	// loaded: a match the model already has is reported as available rather than loaded again.
 	Candidates []contract.ToolSpec
 	// Limit is the most tools the search may load.
 	Limit int
@@ -95,6 +96,8 @@ type searcher struct {
 type details struct {
 	// Loaded are the tools this call loaded.
 	Loaded []string `json:"loaded"`
+	// Available are matches the model already has (declared, or loaded by an earlier search).
+	Available []string `json:"available,omitempty"`
 }
 
 type params struct {
@@ -149,57 +152,90 @@ func (t searchTool) Execute(ctx context.Context, args json.RawMessage, tc *contr
 	if tc != nil {
 		callID = tc.ToolCallID
 	}
-	found := t.s.search(ctx, p.Query, limit, callID)
-	loaded := make([]string, len(found))
-	text := "No matching tools found."
-	if len(found) > 0 {
-		var b strings.Builder
+	found, available := t.s.search(ctx, p.Query, limit, callID)
+	var b strings.Builder
+	list := func(specs []contract.ToolSpec) []string {
+		names := make([]string, len(specs))
+		for i, spec := range specs {
+			names[i] = spec.Name
+			first, _, _ := strings.Cut(strings.TrimSpace(spec.Description), "\n")
+			fmt.Fprintf(&b, "\n- %s: %s", spec.Name, strings.TrimSuffix(first, "\r"))
+		}
+		return names
+	}
+	var d details
+	switch {
+	case len(found) > 0:
 		plural := "s"
 		if len(found) == 1 {
 			plural = ""
 		}
 		fmt.Fprintf(&b, "Loaded %d tool%s. They are available from your next call:", len(found), plural)
-		for i, spec := range found {
-			loaded[i] = spec.Name
-			first, _, _ := strings.Cut(strings.TrimSpace(spec.Description), "\n")
-			fmt.Fprintf(&b, "\n- %s: %s", spec.Name, strings.TrimSuffix(first, "\r"))
-		}
-		text = b.String()
+		d.Loaded = list(found)
+	case len(available) > 0:
+		b.WriteString("No new tools found.")
+	default:
+		b.WriteString("No matching tools found.")
 	}
-	data, err := json.Marshal(details{Loaded: loaded})
+	if len(available) > 0 {
+		// The model searched for something it already has: say so, or it keeps searching.
+		b.WriteString("\n\nAlready available, call them directly:")
+		d.Available = list(available)
+	}
+	if d.Loaded == nil {
+		d.Loaded = []string{}
+	}
+	data, err := json.Marshal(d)
 	if err != nil {
 		return contract.ToolResult{}, err
 	}
-	return contract.ToolResult{Content: contract.Blocks{&contract.TextBlock{Text: text}}, Details: data}, nil
+	return contract.ToolResult{Content: contract.Blocks{&contract.TextBlock{Text: b.String()}}, Details: data}, nil
 }
 
-// candidates are the hidden tools not declared or loaded yet. The caller holds s.mu.
-func (s *searcher) candidates() []contract.ToolSpec {
+// hidden are every hidden tool but tool_search, declared or not. The caller holds s.mu.
+func (s *searcher) hidden() []contract.ToolSpec {
 	var out []contract.ToolSpec
 	for _, spec := range s.tools.Specs() {
-		if spec.Exposure == contract.ExposureDeferred && spec.Name != ToolName && !s.active[spec.Name] && !slices.Contains(s.pending, spec.Name) {
+		if spec.Exposure == contract.ExposureDeferred && spec.Name != ToolName {
 			out = append(out, spec)
 		}
 	}
 	return out
 }
 
-// search finds the candidates for the query, with the Selector when there is one and it answers,
-// else with the BM25 ranking, and marks them to be declared. The Selector is called without the
-// lock held: it may ask a classifier over the network.
-func (s *searcher) search(ctx context.Context, query string, limit int, callID string) []contract.ToolSpec {
+// has reports whether the model already has the tool: declared by the last request, or loaded
+// since. The caller holds s.mu.
+func (s *searcher) has(name string) bool { return s.active[name] || slices.Contains(s.pending, name) }
+
+// candidates are the hidden tools not declared or loaded yet. The caller holds s.mu.
+func (s *searcher) candidates() []contract.ToolSpec {
+	var out []contract.ToolSpec
+	for _, spec := range s.tools.Specs() {
+		if spec.Exposure == contract.ExposureDeferred && spec.Name != ToolName && !s.has(spec.Name) {
+			out = append(out, spec)
+		}
+	}
+	return out
+}
+
+// search finds the hidden tools for the query, with the Selector when there is one and it
+// answers, else with the BM25 ranking, at most limit. It searches every hidden tool: the matches
+// not declared or loaded yet are marked to be declared and returned as found, and those the model
+// already has are returned as available. The Selector is called without the lock held: it may ask
+// a classifier over the network.
+func (s *searcher) search(ctx context.Context, query string, limit int, callID string) (found, available []contract.ToolSpec) {
 	s.mu.Lock()
-	cands := s.candidates()
+	pool := s.hidden()
 	sel := s.sel
 	s.mu.Unlock()
 
-	byName := make(map[string]contract.ToolSpec, len(cands))
-	for _, spec := range cands {
+	byName := make(map[string]contract.ToolSpec, len(pool))
+	for _, spec := range pool {
 		byName[spec.Name] = spec
 	}
 	var names []string
-	if sel != nil && len(cands) > 0 {
-		if got, ok := sel(ctx, Query{Text: query, Candidates: cands, Limit: limit, CallID: callID}); ok {
+	if sel != nil && len(pool) > 0 {
+		if got, ok := sel(ctx, Query{Text: query, Candidates: pool, Limit: limit, CallID: callID}); ok {
 			for _, name := range got {
 				if _, ok := byName[name]; ok && !slices.Contains(names, name) && len(names) < limit {
 					names = append(names, name)
@@ -208,8 +244,8 @@ func (s *searcher) search(ctx context.Context, query string, limit int, callID s
 		}
 	}
 	if len(names) == 0 {
-		docs := make([]Document, len(cands))
-		for i, spec := range cands {
+		docs := make([]Document, len(pool))
+		for i, spec := range pool {
 			docs[i] = NewDocument(spec, nil)
 		}
 		for _, m := range (Ranker{}).Rank(query, docs, limit) {
@@ -219,15 +255,15 @@ func (s *searcher) search(ctx context.Context, query string, limit int, callID s
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var out []contract.ToolSpec
 	for _, name := range names {
-		if s.active[name] || slices.Contains(s.pending, name) { // loaded by a search that ran meanwhile
+		if s.has(name) {
+			available = append(available, byName[name])
 			continue
 		}
 		s.pending = append(s.pending, name)
-		out = append(out, byName[name])
+		found = append(found, byName[name])
 	}
-	return out
+	return found, available
 }
 
 // prepare declares the tools searches loaded, and tool_search itself while there are hidden

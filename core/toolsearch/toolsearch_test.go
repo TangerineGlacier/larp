@@ -150,9 +150,12 @@ func TestSearchLoadsMatchesForTheNextRequest(t *testing.T) {
 	if res[1].Content.Text() != "ran mcp__github__list_issues" {
 		t.Errorf("the loaded tool: %q", res[1].Content.Text())
 	}
-	// A loaded tool is not found again; nothing else matches.
-	if got := res[2].Content.Text(); got != "No matching tools found." || res[2].IsError {
+	// A loaded tool is not loaded again: the search says the model already has it.
+	if got := res[2].Content.Text(); got != "No new tools found.\n\nAlready available, call them directly:\n- mcp__github__list_issues: List issues in a repository." || res[2].IsError {
 		t.Errorf("second search %q", got)
+	}
+	if string(res[2].Details) != `{"loaded":[],"available":["mcp__github__list_issues"]}` {
+		t.Errorf("second search details %s", res[2].Details)
 	}
 }
 
@@ -317,7 +320,68 @@ func TestSelectorIsAskedFirst(t *testing.T) {
 		t.Errorf("search with no usable answer: %q", got)
 	}
 	if len(queries) != 3 || queries[0].Limit != toolsearch.DefaultLimit || queries[0].CallID == "" ||
-		len(queries[0].Candidates) != 3 || len(queries[1].Candidates) != 2 || len(queries[2].Candidates) != 1 {
+		len(queries[0].Candidates) != 3 || len(queries[1].Candidates) != 3 || len(queries[2].Candidates) != 3 {
 		t.Errorf("queries %+v", queries)
 	}
+}
+
+// A search that matches a tool the model already has and a new one loads the new one and names
+// the other as available, so the model calls it instead of searching again. A tool the request
+// declared counts as available too, as when the tools hook shortlisted it (live run L2).
+func TestSearchNamesToolsAlreadyAvailable(t *testing.T) {
+	m := larptest.NewMockProvider(
+		search(`{"query":"issues"}`).Build(),
+		search(`{"query":"issues documentation"}`).Build(),
+		larptest.Turn().Text("done").Build(),
+	)
+	a := newAgent(t, m, github(t), nil, toolsearch.New())
+	run(t, a, "go")
+	res := results(a)
+	if len(res) != 2 {
+		t.Fatalf("%d results", len(res))
+	}
+	want := "Loaded 1 tool. They are available from your next call:\n- mcp__docs__search: Search the documentation.\n\n" +
+		"Already available, call them directly:\n- mcp__github__list_issues: List issues in a repository."
+	if got := res[1].Content.Text(); got != want {
+		t.Errorf("result %q", got)
+	}
+	if got := string(res[1].Details); got != `{"loaded":["mcp__docs__search"],"available":["mcp__github__list_issues"]}` {
+		t.Errorf("details %s", got)
+	}
+
+	// Declared by the request (the tools hook's shortlist), not by a search.
+	reg := github(t)
+	m2 := larptest.NewMockProvider(search(`{"query":"list issues"}`).Build(), larptest.Turn().Text("done").Build())
+	shortlisted := &declare{name: "mcp__github__list_issues"}
+	a2 := newAgentWith(t, m2, reg, shortlisted, toolsearch.New())
+	run(t, a2, "go")
+	if got := string(results(a2)[0].Details); got != `{"loaded":[],"available":["mcp__github__list_issues"]}` {
+		t.Errorf("shortlisted tool: details %s", got)
+	}
+}
+
+// declare is an extension that declares one hidden tool on every request, as the tools hook
+// does when it shortlists it.
+type declare struct{ name string }
+
+func (*declare) Name() string { return "declare" }
+
+func (d *declare) Setup(api contract.ExtensionAPI) error {
+	api.PrepareRequest(func(_ context.Context, st *contract.RequestState) error {
+		if !slices.Contains(st.ActiveTools, d.name) {
+			st.ActiveTools = append(st.ActiveTools, d.name)
+		}
+		return nil
+	})
+	return nil
+}
+
+func newAgentWith(t *testing.T, p contract.Provider, reg *tool.Registry, exts ...contract.Extension) *agent.Agent {
+	t.Helper()
+	a, err := agent.New(agent.Options{Provider: p, Tools: reg, CWD: t.TempDir(), Extensions: exts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	return a
 }
