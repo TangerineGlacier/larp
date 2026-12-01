@@ -54,7 +54,8 @@ the working directory: it needs a rule that names the command (`bash(make)` allo
 `xargs` are never allowed by a rule (xargs takes its arguments from the previous command, which cannot be checked; the
 prompt names `xargs`, not the program it runs, and `find ... -exec cmd {} +` is the allowed way to run a command on
 many files). `env` and `printenv` are not read-only, because their output can carry secrets into
-the conversation.
+the conversation. `sed` is read-only only as a line print, `sed -n 'N,Mp' file` (also `Np`, `N,$p`, `$p`); any other script, or
+`-i`, `-e`, `-f` or `-s`, can write or run a command.
 
 ### How commands are read
 

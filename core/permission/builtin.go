@@ -291,10 +291,42 @@ func readOnly(c bashparse.Command) bool {
 		})
 	case "sort":
 		return !f.any("o", "output")
-	case "tee", "sed", "awk":
+	case "sed":
+		return sedPrintsLines(c)
+	case "tee", "awk":
 		return false
 	}
 	return readOnlyPrograms[prog]
+}
+
+// sedLineRange is the one sed script that reads a slice of a file: print line N, lines N,M, N to the
+// end ($) or the last line.
+var sedLineRange = regexp.MustCompile(`^(\d+(,(\d+|\$))?|\$)p$`)
+
+// sedPrintsLines reports whether a sed command only prints lines: `sed -n 'N,Mp' file`. Models read
+// slices of files that way all the time. Every other sed can write (-i, the w command, s///w) or run
+// a command (e), so it is not read-only: the one flag is exactly -n, the script is the first
+// word that is not a flag and must be a bare line range, and what follows are files.
+func sedPrintsLines(c bashparse.Command) bool {
+	quiet, script := false, false
+	for _, a := range c.Args {
+		switch {
+		case a.Dynamic:
+			return false
+		case !script && a.Text == "-n" && !quiet:
+			quiet = true
+		case !script && strings.HasPrefix(a.Text, "-"):
+			return false // -i, -e, -f, -s, -E, --expression, --in-place, --, ...
+		case !script:
+			if !quiet || !sedLineRange.MatchString(a.Text) {
+				return false
+			}
+			script = true
+		case strings.HasPrefix(a.Text, "-") && a.Text != "-":
+			return false // a flag after the script, as GNU sed allows, is not looked at
+		}
+	}
+	return script
 }
 
 // onlyArgs reports whether every argument is one of the listed options.

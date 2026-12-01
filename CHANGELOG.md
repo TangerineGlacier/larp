@@ -5,6 +5,9 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **`sed -n 'N,Mp' file` no longer asks** (ISSUES.md #3): a bare line-range print (`Np`, `N,Mp`, `N,$p`, `$p`) with `-n`
+  and no other flag only reads. Any other `sed` still asks.
+
 - **Fixed: the approval prompt for `... | xargs wc -l` blamed `wc -l`**, which is allowed (ISSUES.md #1): it now names
   `xargs`, says why no rule allows it, and points at `find ... -exec wc -l {} +`. `xargs` stays outside the rules (D-113).
 

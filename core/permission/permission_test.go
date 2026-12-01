@@ -1064,3 +1064,32 @@ func TestXargsReasonNamesXargs(t *testing.T) {
 		t.Errorf("a rule for wc let xargs through: %s", kind(d))
 	}
 }
+
+// `sed -n 'N,Mp' file` only reads, and is allowed; every other sed can write or run a command
+// (ISSUES.md #3).
+func TestSedLinePrintIsReadOnly(t *testing.T) {
+	h := newHarness(t, withMode(permission.ModeAsk))
+	for _, cmd := range []string{
+		"sed -n '10,20p' main.go", "sed -n 5p main.go", "sed -n '$p' main.go", "sed -n '5,$p' main.go",
+		"sed -n 1,5p a.go b.go", "cat main.go | sed -n '1,5p'", "git log | sed -n '1,40p'", "sed -n 3p < main.go",
+	} {
+		if d := h.bash(cmd); kind(d) != "allow" {
+			t.Errorf("%q: %s, want allow", cmd, kind(d))
+		}
+	}
+	for _, cmd := range []string{
+		"sed -i 's/a/b/' main.go", "sed -n -i 5p main.go", "sed -i -n 5p main.go", "sed 's/a/b/' main.go", "sed 5p main.go",
+		"sed -n -e 5p main.go", "sed -n -f script.sed main.go", "sed -ns 5p main.go", "sed -n '5w out.txt' main.go",
+		"sed -n 'p;w out.txt' main.go", "sed -n '1,5p;5q' main.go", "sed -n '1e echo hi' main.go", "sed -n -- 5p main.go",
+		"sed -n 5p main.go -i", "sed -n 5p", "sed -n '/x/p' main.go", "sed -n '1,5p' ../outside.txt", "sed -n \"$X\" main.go",
+		"sed -n 5p main.go > out.txt", "sed -n 1,5p ~/.ssh/id_rsa",
+	} {
+		want := "ask"
+		if cmd == "sed -n 5p" { // reads stdin only: nothing to refuse
+			want = "allow"
+		}
+		if d := h.bash(cmd); kind(d) != want {
+			t.Errorf("%q: %s, want %s", cmd, kind(d), want)
+		}
+	}
+}
