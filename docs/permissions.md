@@ -114,8 +114,10 @@ no grant could allow: an opaque or `sudo` command, an expansion in the arguments
 For a call that is asked about only because it **reads outside the working directory** (`tail /var/log/app.log`,
 `read ~/work/other/README.md`), *allow always* grants the **directory** instead: `dir(/var/log)`. For the rest of the
 session that directory counts as an additional directory. It is not offered for your home directory, a filesystem
-root, or a directory above the home or working directory (that would allow reads nearly everywhere), nor for
-credentials. A command that also does something else (`cat /etc/hosts && make`) is offered the commands instead.
+root or a directory above the home directory (that would allow reads nearly everywhere), nor for credentials. A file
+just above the working directory (`cat ../PLAN.md`) is offered its own directory, `dir(<parent>)`, which also covers
+the parent's other files and subdirectories; naming the parent itself (`ls ..`) is not offered the grant. To grant a
+directory without asking first, use `/permissions dir <path>`. A command that also does something else (`cat /etc/hosts && make`) is offered the commands instead.
 
 ## When no one can be asked
 

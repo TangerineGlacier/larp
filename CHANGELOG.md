@@ -5,6 +5,10 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **"Allow always" for a read just above the working directory** (ISSUES.md #12, D-115): `cat ../PLAN.md` is now offered
+  `dir(<parent>)`, so it stops asking (and a subagent stops re-asking). Naming the parent itself (`ls ..`), the home
+  directory and anything above it are still not offered, and credentials still ask.
+
 - **Compaction keeps what the model concluded** (ISSUES.md #19, D-114): `larp` now compacts with the model's summary by
   default (`--compactor summary`; it falls back to the digest with a warning when the call fails), so a long task no
   longer repeats what it had already learned (a traced session ran the same test five times, and a full run 13 times).

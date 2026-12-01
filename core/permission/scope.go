@@ -181,19 +181,23 @@ func (l *Layer) touchesSensitive(cmd bashparse.Command) bool {
 // about only because it reads outside the working directory: for each outside path, the
 // directory itself or the file's directory. It is nil when the call touches a sensitive path,
 // when a directory would be too broad (a filesystem root, the home directory or a directory
-// above it or above the working directory), or when the directories would not make the call
-// allowed by the rules.
+// above it, or, for a directory named in the call, one above the working directory), or when the
+// directories would not make the call allowed by the rules. A file's own directory may be above
+// the working directory (`cat ../PLAN.md` offers the parent): the call names a file, which is
+// what the person is allowing, and credentials in the directory still ask (ISSUES.md #12).
 func (l *Layer) grantDirs(c Call, scope []string, grants []Rule) []Rule {
 	if len(c.Outside) == 0 || len(c.Sensitive) > 0 {
 		return nil
 	}
 	var dirs []string
 	for _, abs := range c.Outside {
-		d := abs
+		d, isFile := abs, true
 		if fi, err := os.Stat(abs); err != nil || !fi.IsDir() {
 			d = bashparse.DirPath(abs)
+		} else {
+			isFile = false
 		}
-		if d == bashparse.DirPath(d) || ancestorOrSelf(d, l.home) || ancestorOrSelf(d, filepath.Clean(c.CWD)) {
+		if d == bashparse.DirPath(d) || ancestorOrSelf(d, l.home) || (!isFile && ancestorOrSelf(d, filepath.Clean(c.CWD))) {
 			return nil
 		}
 		if !slices.Contains(dirs, d) {

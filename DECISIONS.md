@@ -1781,3 +1781,18 @@ survived and the newest sections were lost.
 bounded by the summary's 2-minute timeout). The decision compactor (D-097) is unchanged: it falls back to whichever
 compactor the agent has, now the summary. Whether the summary is good enough on a small local model is not measured;
 `--compactor digest` is the way back.
+
+### D-115 "Allow always" for a file above the working directory offers the file's own directory (bugfixes, 2026-12-02)
+
+**Context.** `ISSUES.md` #12. D-085 raises a read outside the working directory to `external` and offers "allow always"
+as `dir(<directory>)`, but refused any directory above the working directory. So `cat ../PLAN.md` (a file in the parent,
+a common place for a plan or a shared config) asked every time, with no way to say yes for good, and a subagent
+re-asked on every read.
+
+**Decision.** When the call names a *file* outside the working directory, its own directory is offered even if it is above
+the working directory. A directory named in the call (`ls ..`), the filesystem root, the home directory and any directory
+above it are still not offered. The grant is `dir(<parent>)`, so it also covers the parent's other files and
+subdirectories; credentials there still ask (D-085, D-112). `/permissions dir <path>` saves the same rule without asking.
+
+**Consequences.** One answer opens a whole parent directory, which can be wider than the file. The dialog shows the rule
+it adds, and `/approvals` lists and removes it.

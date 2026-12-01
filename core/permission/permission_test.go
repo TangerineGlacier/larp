@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -257,7 +258,8 @@ func TestReadsInsideTheWorkingDirectoryAreAllowedInAskMode(t *testing.T) {
 			}
 		}
 		// Allow-always offers the directory (D-085), never one so broad that it would allow reads
-		// everywhere, and nothing for credentials.
+		// everywhere, and nothing for credentials. Here the parent of the working directory is the
+		// home directory, which is never offered (TestAllowAlwaysOffersTheDirectoryOfAFileAboveTheWorkingDirectory).
 		for p, rule := range map[string]string{"/etc/passwd": "dir(/etc)", "..": "", "../x": "", "~/.ssh/id_rsa": ""} {
 			d := h.call(tool, obj{"path": p})
 			if kind(d) != "ask" {
@@ -1091,5 +1093,49 @@ func TestSedLinePrintIsReadOnly(t *testing.T) {
 		if d := h.bash(cmd); kind(d) != want {
 			t.Errorf("%q: %s, want %s", cmd, kind(d), want)
 		}
+	}
+}
+
+// A read of a file just above the working directory (`cat ../PLAN.md`) is offered the file's own
+// directory for "allow always", though it is above the working directory; naming the parent directory
+// itself, or a directory that holds the home directory, is not (ISSUES.md #12).
+func TestAllowAlwaysOffersTheDirectoryOfAFileAboveTheWorkingDirectory(t *testing.T) {
+	home := t.TempDir()
+	cwd := filepath.Join(home, "work", "proj")
+	if err := os.MkdirAll(cwd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	l, err := permission.New(permission.Options{Home: home, Config: permission.Config{Mode: permission.ModeAsk}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &harness{t: t, home: home, cwd: cwd, layer: l, api: &fakeAPI{cwd: cwd}}
+	h.setup()
+	parent := filepath.Join(home, "work")
+	for _, c := range []struct{ tool, path, rule string }{
+		{"read", "../PLAN.md", "dir(" + parent + ")"},
+		{"read", filepath.Join(parent, "PLAN.md"), "dir(" + parent + ")"},
+		{"ls", "..", ""},               // the parent itself: too broad
+		{"read", "../../x.txt", ""},    // the home directory
+		{"read", "../.env", ""},        // credentials always ask, with no grant
+		{"read", "../../../x.txt", ""}, // a directory that holds the home directory is no grant
+	} {
+		d := h.call(c.tool, obj{"path": c.path})
+		if kind(d) != "ask" {
+			t.Errorf("%s %q is %s, want ask", c.tool, c.path, kind(d))
+			continue
+		}
+		if d.Ask.Rule != c.rule {
+			t.Errorf("%s %q: allow-always offers %q, want %q", c.tool, c.path, d.Ask.Rule, c.rule)
+		}
+	}
+	// Answering allow always lets the file's siblings be read without asking again.
+	d := h.call("read", obj{"path": "../PLAN.md"})
+	answer(d, contract.AllowAlways, contract.ByUser, d.Ask.Rule)
+	if d := h.call("read", obj{"path": "../NOTES.md"}); kind(d) != "allow" {
+		t.Errorf("a sibling after the grant: %s", kind(d))
+	}
+	if d := h.call("read", obj{"path": "../.env"}); kind(d) != "ask" {
+		t.Errorf("credentials after the grant: %s", kind(d))
 	}
 }
