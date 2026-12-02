@@ -59,8 +59,12 @@ func TestLarpCommand(t *testing.T) {
 		t.Fatalf("AGENTS.md not written: %v", err)
 	}
 	first, _ := json.Marshal(p.Requests()[0].Messages)
+	jsonEscaped := func(s string) string { // the request is JSON: a Windows path's backslashes are doubled in it
+		b, _ := json.Marshal(s)
+		return string(b[1 : len(b)-1])
+	}
 	for _, want := range []string{"Write " + target, "a part of the repository at " + root, "read-only", "under about 150 lines", "Notes from the user: we use pnpm, not npm"} {
-		if !strings.Contains(string(first), want) {
+		if !strings.Contains(string(first), jsonEscaped(want)) {
 			t.Errorf("the request does not say %q", want)
 		}
 	}

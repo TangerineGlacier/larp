@@ -238,6 +238,9 @@ func resolveDir(arg, cwd string) (string, error) {
 		arg = home
 	case strings.HasPrefix(arg, "~/"):
 		arg = filepath.Join(home, arg[2:])
+	case strings.HasPrefix(arg, "/") || strings.HasPrefix(arg, `\`):
+		// Rooted without a drive letter on Windows ("/"): the current drive's root, not under cwd.
+		arg, _ = filepath.Abs(arg)
 	case !filepath.IsAbs(arg):
 		arg = filepath.Join(cwd, arg)
 	}
@@ -248,7 +251,7 @@ func resolveDir(arg, cwd string) (string, error) {
 	fi, err := os.Stat(dir)
 	switch {
 	case err != nil:
-		return "", fmt.Errorf("%s: %v", arg, errors.Unwrap(err))
+		return "", fmt.Errorf("%s: %w", arg, errors.Unwrap(err))
 	case !fi.IsDir():
 		return "", fmt.Errorf("%s is not a directory", dir)
 	case dir == filepath.Dir(dir):

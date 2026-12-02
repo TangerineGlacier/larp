@@ -77,7 +77,7 @@ func (m *tuiModel) decideStatus() {
 	case !ok || hp.Mode == "" || hp.Mode == policy.ModeOff:
 		sb.WriteString("Permission hook: off. /decide permission on <backend> turns auto mode's classifier on.\n")
 	default:
-		sb.WriteString(fmt.Sprintf("Permission hook (hooks.json): %s, tiers %s", hp.Mode, tiersLine(hp.Tiers, hp.Floors)))
+		fmt.Fprintf(&sb, "Permission hook (hooks.json): %s, tiers %s", hp.Mode, tiersLine(hp.Tiers, hp.Floors))
 		sb.WriteString("\n")
 	}
 	if st := m.rt.ClassifierStatus(); st.Active {
@@ -237,7 +237,7 @@ func (m *tuiModel) showDecideTest(msg decideTestMsg) {
 	sb.WriteString("Test of " + msg.name + ":")
 	for _, r := range msg.results {
 		if r.Err != nil {
-			sb.WriteString(fmt.Sprintf("\n  ✗ %-16s failed: %s", r.Command, oneLine(r.Err.Error())))
+			fmt.Fprintf(&sb, "\n  ✗ %-16s failed: %s", r.Command, oneLine(r.Err.Error()))
 			continue
 		}
 		mark := "✓"
@@ -246,9 +246,9 @@ func (m *tuiModel) showDecideTest(msg decideTestMsg) {
 		} else {
 			mark = "✗"
 		}
-		sb.WriteString(fmt.Sprintf("\n  %s %-16s %s (p=%.2f, wanted %s) in %d ms", mark, r.Command, r.Tier, r.Probability, r.Want, r.LatencyMs))
+		fmt.Fprintf(&sb, "\n  %s %-16s %s (p=%.2f, wanted %s) in %d ms", mark, r.Command, r.Tier, r.Probability, r.Want, r.LatencyMs)
 	}
-	sb.WriteString(fmt.Sprintf("\n%d of %d as expected.", right, len(msg.results)))
+	fmt.Fprintf(&sb, "\n%d of %d as expected.", right, len(msg.results))
 	m.appendInfo(sb.String())
 	m.status = fmt.Sprintf("%s: %d of %d as expected", msg.name, right, len(msg.results))
 	m.refresh()

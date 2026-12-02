@@ -52,7 +52,11 @@ func TestImagePaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	escaped := strings.ReplaceAll(shot, " ", `\ `)
-	for _, in := range []string{escaped, "'" + shot + "'", "file://" + strings.ReplaceAll(shot, " ", "%20"), "Screen\\ Shot.png"} {
+	slashed := filepath.ToSlash(shot)
+	if !strings.HasPrefix(slashed, "/") {
+		slashed = "/" + slashed // file:///C:/dir/x.png
+	}
+	for _, in := range []string{escaped, "'" + shot + "'", "file://" + strings.ReplaceAll(slashed, " ", "%20"), "Screen\\ Shot.png"} {
 		if got := imagePaths(in, dir); len(got) != 1 || got[0] != shot {
 			t.Errorf("imagePaths(%q) = %q", in, got)
 		}

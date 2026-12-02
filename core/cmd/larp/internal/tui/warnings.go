@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -88,7 +89,7 @@ func (m *tuiModel) showWarnings(msgs []string) {
 // shortHome writes a path under the home directory as "~/…".
 func shortHome(path string) string {
 	if home, err := os.UserHomeDir(); err == nil && home != "" && strings.HasPrefix(path, home+string(os.PathSeparator)) {
-		return "~" + strings.TrimPrefix(path, home)
+		return "~" + filepath.ToSlash(strings.TrimPrefix(path, home))
 	}
 	return path
 }

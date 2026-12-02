@@ -551,7 +551,7 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.cyclePermissionMode()
 			return m, nil
 		case "ctrl+l":
-			return m, func() tea.Msg { return tea.ClearScreen() } // redraw, e.g. after something scribbled on the terminal
+			return m, tea.ClearScreen // redraw, e.g. after something scribbled on the terminal
 		case "ctrl+t":
 			m.cycleThinking()
 			return m, nil

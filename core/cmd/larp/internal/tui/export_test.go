@@ -133,6 +133,7 @@ func runBatch(cmd tea.Cmd) []tea.Msg {
 func TestExportPathHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // os.UserHomeDir on Windows
 	m := newTUIModel(context.Background(), newRuntime(t, larptest.NewMockProvider(), ""), nil)
 	defer m.close()
 	for _, arg := range []string{"~", "~/"} {
