@@ -63,7 +63,8 @@ type LoadOptions struct {
 	Mode string
 	// Project is the project directory, whose .larp/settings.json may add deny rules.
 	Project string
-	// Auto decides calls in auto mode (CORE-102); nil asks instead.
+	// Auto decides calls in auto mode (CORE-102); nil asks instead. With a decider and no mode given,
+	// on the command line or in settings.json, the mode starts as auto (D-116).
 	Auto Decider
 	// Secrets are more credential files, asked about like ~/.ssh (Options.Secrets).
 	Secrets []string
@@ -72,9 +73,13 @@ type LoadOptions struct {
 }
 
 // Load builds the layer for a binary: the user's settings, the mode from the command line, and
-// the project's deny rules. The default mode is ask.
+// the project's deny rules. The default mode is auto when a classifier is set up and nothing chose a
+// mode, else ask.
 func Load(o LoadOptions) (*Layer, error) {
 	cfg := o.Config
+	if o.Mode == "" && cfg.Mode == "" && o.Auto != nil {
+		cfg.Mode = ModeAuto // a classifier is set up and nobody chose: let it work (a failing one asks)
+	}
 	if o.Mode != "" {
 		m, err := ParseMode(o.Mode)
 		if err != nil {

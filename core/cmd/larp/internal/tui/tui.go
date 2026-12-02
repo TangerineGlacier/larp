@@ -69,13 +69,16 @@ type tuiModel struct {
 	noted map[string]bool
 	// mouseOff gives the mouse back to the terminal, for selecting text (/mouse off).
 	mouseOff bool
-	ctx      context.Context
-	rt       *app.Runtime
-	agent    *agent.Agent // rt.Agent(), read again after a session switch
-	sub      *teabridge.Sub
-	gen      int // the subscription's generation
-	env      contract.ExecEnv
-	done     chan struct{} // closed when the program ends
+	// sel is the text selected with the mouse, click the last click (selection.go).
+	sel   *selection
+	click clickState
+	ctx   context.Context
+	rt    *app.Runtime
+	agent *agent.Agent // rt.Agent(), read again after a session switch
+	sub   *teabridge.Sub
+	gen   int // the subscription's generation
+	env   contract.ExecEnv
+	done  chan struct{} // closed when the program ends
 
 	warnings *Warnings // the engine's warnings, for the status bar (TUI-007); nil in tests
 
@@ -482,8 +485,20 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.view, cmd = m.view.Update(msg)
 		return m, cmd
 
+	case tea.MouseClickMsg, tea.MouseMotionMsg, tea.MouseReleaseMsg:
+		cmd, _ := m.mouseSelect(msg)
+		return m, cmd
+
+	case selectionCopiedMsg:
+		if msg.err != nil {
+			m.status = fmt.Sprintf("copied %d characters via the terminal (system clipboard: %v)", msg.chars, msg.err)
+		} else {
+			m.status = fmt.Sprintf("copied %d characters", msg.chars)
+		}
+		return m, nil
+
 	case tea.MouseMsg:
-		return m, nil // clicks and motion: nothing to do
+		return m, nil // anything else: nothing to do
 
 	case spinner.TickMsg:
 		if !m.running && m.bash == nil {
@@ -503,6 +518,9 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyPressMsg:
+		if m.sel != nil && msg.String() != "pgup" && msg.String() != "pgdown" {
+			m.sel = nil // typing ends a selection, as in a terminal
+		}
 		if msg.String() == "ctrl+c" {
 			return m, m.interrupt()
 		}
@@ -532,6 +550,8 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "shift+tab":
 			m.cyclePermissionMode()
 			return m, nil
+		case "ctrl+l":
+			return m, func() tea.Msg { return tea.ClearScreen() } // redraw, e.g. after something scribbled on the terminal
 		case "ctrl+t":
 			m.cycleThinking()
 			return m, nil
@@ -1113,6 +1133,9 @@ func (m *tuiModel) View() tea.View {
 	}
 	label, color := m.pill()
 	body := m.view.View()
+	if m.sel != nil && !m.showSplash() && m.picker == nil && m.settings == nil {
+		body = m.highlightSelection(body)
+	}
 	switch {
 	case m.picker != nil:
 		body = m.picker.view()

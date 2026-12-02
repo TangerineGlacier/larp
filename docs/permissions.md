@@ -12,12 +12,13 @@ tool suite in a container (`docs/ARCHITECTURE.md`).
 
 | Mode | Calls that no rule settles | Set with |
 |---|---|---|
-| `ask` (default) | ask the user | `--permission-mode ask`, `permissions.mode` |
+| `ask` (default without a classifier) | ask the user | `--permission-mode ask`, `permissions.mode` |
 | `auto` | a classifier decides (below); asks when it is not sure, not on, or down | `--permission-mode auto` |
 | `off` | run | `--permission-mode off` |
 
-`larp-rpc` clients change the mode with `set_permission_mode` (`docs/rpc.md`). The flag wins over settings; the default
-is `ask`. In the TUI, ⇧tab cycles `ask` → `auto` → `off` for the session, `/permissions <mode>` sets one, and
+`larp-rpc` clients change the mode with `set_permission_mode` (`docs/rpc.md`). The flag wins over settings. With nothing chosen,
+larp starts in `auto` when the permission hook is on with a backend (`hooks.json`), else in `ask` (D-116); a classifier
+that cannot be opened makes auto mode ask, so the default never allows more than `ask` does. In the TUI, ⇧tab cycles `ask` → `auto` → `off` for the session, `/permissions <mode>` sets one, and
 `/permissions save` writes the current mode to `permissions.mode` (D-089).
 
 ## What happens to a call

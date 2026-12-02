@@ -277,17 +277,14 @@ func (l *Layer) grantDirs(c Call, scope []string, grants []Rule) []Rule {
 }
 
 // MayAttach says whether the person may attach the file or directory at abs to a message (an @mention in
-// the TUI) without a question: it must lie inside the working directory or a directory that counts as
-// inside it (permissions.additionalDirectories, a saved dir(...) rule) and hold no credentials. It is
-// the check a `read` of it would pass, so a mention cannot read what the model could not. why says what
-// is wrong when it may not.
-func (l *Layer) MayAttach(cwd, abs string) (ok bool, why string) {
+// the TUI): it must hold no credentials, here or where a symlink leads. Unlike a call by the model, it need
+// not be inside the working directory: the person named the path themself, which is the answer a question
+// about reading it would have got (`@../PLAN.md`). outside tells the caller it is outside the working
+// directory and the additional directories, to say so. why says what is wrong when it may not be attached.
+func (l *Layer) MayAttach(cwd, abs string) (ok bool, outside bool, why string) {
 	abs = filepath.Clean(abs)
-	switch {
-	case l.sensitive(abs):
-		return false, "it can hold credentials"
-	case !inScope(abs, l.scope(cwd, nil)):
-		return false, "it is outside the working directory (add it with /permissions dir)"
+	if l.sensitive(abs) {
+		return false, false, "it can hold credentials"
 	}
-	return true, ""
+	return true, !inScope(abs, l.scope(cwd, nil)), ""
 }

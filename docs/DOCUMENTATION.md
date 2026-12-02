@@ -246,7 +246,7 @@ against the window, cost, cache hit ratio and thinking level.
 | Permissions | `/permissions` | `[ask\|auto\|off\|save]` | Set the mode for the session; `save` makes it the default |
 | Permissions | `/approvals` | | List saved always-allow rules and this session's grants; remove a saved rule |
 | Session | `/resume` | `[name\|id]` | Pick a session of this directory, or resume one by name or ID |
-| Session | `/new` | | Start a new session |
+| Session | `/new`, `/clear` | | Start a new session: a clean screen and an empty context (the old one stays in `/resume`) |
 | Session | `/fork` | | Branch a new session from an earlier message |
 | Session | `/name` | `<text>` | Name this session |
 | Session | `/larp` | `[notes]` | Explore the repo read-only and write or improve the project's `AGENTS.md` (larp's `/init`) |
@@ -254,7 +254,7 @@ against the window, cost, cache hit ratio and thinking level.
 | Agents | `/children` | | List this session's subagents; open one's transcript |
 | Agents | `/jobs` | | List background jobs; show one's output or kill it (ctrl+x) |
 | Transcript | `/export` | `[path\|clipboard]` | Save the conversation as Markdown (`larp-<name>-<time>.md` here by default; asks before overwriting), or copy it |
-| Transcript | `/mouse` | `[on\|off]` | Off: select and copy text with the mouse (the wheel stops). On: the wheel scrolls; hold Option (macOS) or Shift to select |
+| Transcript | `/mouse` | `[on\|off]` | On (default): the wheel scrolls and dragging selects and copies. Off: your terminal's own selection, no wheel |
 | Transcript | `/copy` | `[n]` | Copy code block *n* (default: the last) |
 | Transcript | `/expand`, `/collapse` | | Show every tool output, diff and thinking block whole, or fold them back |
 | Other | `/editor` | | Write the prompt in `$VISUAL` / `$EDITOR` (ctrl+g) |
@@ -283,7 +283,9 @@ they were given in.
 | ctrl+g | Write the prompt in `$EDITOR` |
 | ctrl+v | Paste an image from the clipboard into the prompt (backspace on an empty prompt removes the last) |
 | ctrl+y | Copy the last code block |
-| pgup / pgdown, mouse wheel | Scroll the transcript (`/mouse off` hands the mouse to the terminal for selecting text) |
+| ctrl+l | Redraw the screen |
+| pgup / pgdown, mouse wheel | Scroll the transcript |
+| drag, double-click, triple-click | Select text in the transcript (copied when you let go), a word, a line. `/mouse off` hands the mouse to your terminal instead |
 
 ### Mentioning files and directories (`@`)
 
@@ -294,9 +296,10 @@ credentials are not offered. tab or enter fills the path in; a directory opens i
 
 When the message is sent, each `@path` that exists is attached after your text: a file's contents (the first 100 KB;
 a binary file is not attached) or a directory's listing (up to 300 entries), and the transcript says what was
-attached. A mention must pass what a `read` by the model would: inside the working directory or an additional
-directory (`/permissions dir <path>` adds one) and no credentials, else it says `Not attached @path: <why>`. A word
-that names no path (`@google`, an e-mail address) is left as it is.
+attached. You may mention a path outside the working directory (`@../PLAN.md`, `@~/notes/x.md`, `@/tmp/log.txt`): you
+named it, and the transcript says it is outside. Credentials (and a symlink that leads to one) are never attached: it
+says `Not attached @path: it can hold credentials`. A word that names no path (`@google`, an e-mail address) is left
+as it is.
 
 ### Running commands yourself (`!`)
 

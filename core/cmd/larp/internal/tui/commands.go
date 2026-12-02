@@ -40,7 +40,8 @@ func init() {
 		{"approvals", "", "list the always-allow rules; remove a saved one", (*tuiModel).cmdApprovals, "Permissions"},
 		{"thinking", "[level]", "set the thinking level: off, minimal, low, medium, high (ctrl+t cycles)", (*tuiModel).cmdThinking, "Model"},
 		{"resume", "[name|id]", "pick a session of this directory to continue", (*tuiModel).cmdResume, "Session"},
-		{"new", "", "start a new session", (*tuiModel).cmdNew, "Session"},
+		{"new", "", "start a new session: a clean screen and an empty context (the old one stays in /resume)", (*tuiModel).cmdNew, "Session"},
+		{"clear", "", "same as /new: clear the screen and the context (ctrl+l just redraws the screen)", (*tuiModel).cmdNew, "Session"},
 		{"fork", "", "branch a new session from an earlier message", (*tuiModel).cmdFork, "Session"},
 		{"name", "<text>", "name this session", (*tuiModel).cmdName, "Session"},
 		{"larp", "[notes]", "write or improve the project's AGENTS.md (larp's /init)", (*tuiModel).cmdLarp, "Session"},
@@ -48,7 +49,7 @@ func init() {
 		{"children", "", "list this session's subagents; open one's transcript", (*tuiModel).cmdChildren, "Agents"},
 		{"jobs", "", "list background jobs; show one's output or kill it", (*tuiModel).cmdJobs, "Agents"},
 		{"export", "[path|clipboard]", "save the conversation as Markdown (default: this directory)", (*tuiModel).cmdExport, "Transcript"},
-		{"mouse", "[on|off]", "off: select and copy text with the mouse (the wheel stops); on: wheel scrolling (hold Option on macOS, or Shift, to select)", (*tuiModel).cmdMouse, "Transcript"},
+		{"mouse", "[on|off]", "on (default): the wheel scrolls, and dragging selects and copies; off: your terminal's own selection, no wheel", (*tuiModel).cmdMouse, "Transcript"},
 		{"copy", "[n]", "copy code block n (default: the last one)", (*tuiModel).cmdCopy, "Transcript"},
 		{"expand", "", "show every tool output, diff and thinking block whole (ctrl+o: the latest)", (*tuiModel).cmdExpand, "Transcript"},
 		{"collapse", "", "fold them back to one line each", (*tuiModel).cmdCollapse, "Transcript"},
@@ -346,9 +347,9 @@ func (m *tuiModel) cmdMouse(args string) tea.Cmd {
 		return nil
 	}
 	if m.mouseOff {
-		m.appendInfo("Mouse off: select and copy text with the mouse. The wheel no longer scrolls; use pgup and pgdn. /mouse turns it back on.")
+		m.appendInfo("Mouse off: your terminal selects and copies text, as in any program. The wheel no longer scrolls; use pgup and pgdn. /mouse turns it back on.")
 	} else {
-		m.appendInfo("Mouse on: the wheel scrolls. To select text, hold Option (macOS) or Shift while dragging, or use /mouse off.")
+		m.appendInfo("Mouse on: the wheel scrolls. Drag over the transcript to select and copy (it copies when you let go), double-click a word, triple-click a line. Option (macOS) or Shift while dragging uses your terminal's own selection.")
 	}
 	m.refresh()
 	return nil

@@ -86,8 +86,14 @@ func TestMentionCompletions(t *testing.T) {
 	if got := texts(m.mentionCompletions(".h")); strings.Join(got, " ") != ".hidden" {
 		t.Errorf("@.h finds %v", got)
 	}
-	if got := m.mentionCompletions("/etc/"); len(got) != 0 {
-		t.Errorf("a directory outside the working directory is offered: %v", texts(got))
+	// A directory outside the working directory can be listed, minus its credentials and hidden entries.
+	if got := m.mentionCompletions("../"); len(got) == 0 {
+		t.Errorf("@../ lists nothing")
+	}
+	for _, c := range m.mentionCompletions("/etc/") {
+		if strings.HasPrefix(c.text, "/etc/shadow") || strings.HasPrefix(c.text, "/etc/sudoers") {
+			t.Errorf("a credential file is offered: %q", c.text)
+		}
 	}
 	if got := m.mentionCompletions("nothing-like-it"); len(got) != 0 {
 		t.Errorf("a miss offers %v", texts(got))
@@ -152,14 +158,14 @@ func TestAttachMentions(t *testing.T) {
 		t.Errorf("a repeated mention attached twice:\n%s", got)
 	}
 
-	// Credentials, outside paths, binaries and misses are left out, and the transcript says why.
-	got = m.attachMentions("see @.env, @/etc/hosts, @build/out.bin, @google and mail a@a.go")
+	// Credentials, binaries and misses are left out, and the transcript says why.
+	got = m.attachMentions("see @.env, @build/out.bin, @google and mail a@a.go")
 	if strings.Contains(got, "<attached") {
 		t.Errorf("attached what it should not:\n%s", got)
 	}
 	view := plain(m.View().Content)
 	flat := unwrapped(m.View().Content)
-	for _, want := range []string{"Not attached @.env: it can hold credentials", "Not attached @/etc/hosts: it is outside the working directory", "Not attached @build/out.bin: it is a binary file"} {
+	for _, want := range []string{"Not attached @.env: it can hold credentials", "Not attached @build/out.bin: it is a binary file"} {
 		if !strings.Contains(flat, unwrapped(want)) {
 			t.Errorf("transcript lacks %q:\n%s", want, view)
 		}
@@ -178,8 +184,9 @@ func TestAttachMentions(t *testing.T) {
 	}
 }
 
-// A directory outside the working directory can be mentioned once it counts as inside it.
-func TestAttachMentionsOfAnAdditionalDirectory(t *testing.T) {
+// A path outside the working directory can be mentioned: the person named it. The transcript says it is
+// outside, and credentials there are still refused.
+func TestAttachMentionsOutsideTheWorkingDirectory(t *testing.T) {
 	defer verifyNoLeaks(t)
 	m, _ := mentionModel(t)
 	defer m.close()
@@ -190,13 +197,23 @@ func TestAttachMentionsOfAnAdditionalDirectory(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(other, "shared.md"), []byte("shared\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	mention := "@" + filepath.Join(other, "shared.md")
-	if got := m.attachMentions(mention); strings.Contains(got, "<attached") {
-		t.Errorf("attached from outside:\n%s", got)
+	if err := os.MkdirAll(filepath.Join(other, ".ssh"), 0o700); err != nil {
+		t.Fatal(err)
 	}
-	submit(m, "/permissions dir "+other)
-	if got := m.attachMentions(mention); !strings.Contains(got, "shared\n</attached>") {
-		t.Errorf("not attached after /permissions dir:\n%s", got)
+	got := m.attachMentions("@" + filepath.Join(other, "shared.md"))
+	if !strings.Contains(got, "shared\n</attached>") {
+		t.Errorf("not attached from outside:\n%s", got)
+	}
+	if !strings.Contains(unwrapped(m.View().Content), unwrapped("outside the working directory")) {
+		t.Errorf("the transcript does not say it is outside:\n%s", plain(m.View().Content))
+	}
+	// A relative path that leaves the directory, through ../ , works the same.
+	rel, err := filepath.Rel(m.cwd(), filepath.Join(other, "shared.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.attachMentions("@" + rel); !strings.Contains(got, "shared\n</attached>") {
+		t.Errorf("@%s not attached:\n%s", rel, got)
 	}
 }
 

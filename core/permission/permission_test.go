@@ -1194,9 +1194,37 @@ func TestSymlinksAreFollowedBeforeChecking(t *testing.T) {
 		t.Errorf("read key: %+v", d.Ask)
 	}
 	// And an @ mention may not attach through the link either.
-	for link, want := range map[string]bool{"real.txt": true, "alias": true, "key": false, "notes": false, "outdir": false} {
-		if ok, _ := l.MayAttach(cwd, filepath.Join(cwd, link)); ok != want {
-			t.Errorf("MayAttach %q = %v, want %v", link, ok, want)
+	// ok is only about credentials; outside says the link leads out of the project.
+	for link, want := range map[string][2]bool{
+		"real.txt": {true, false}, "alias": {true, false}, "key": {false, false}, "notes": {true, true}, "outdir": {true, true},
+	} {
+		if ok, outside, _ := l.MayAttach(cwd, filepath.Join(cwd, link)); ok != want[0] || outside != want[1] {
+			t.Errorf("MayAttach %q = %v outside %v, want %v", link, ok, outside, want)
+		}
+	}
+}
+
+// With a classifier set up and no mode chosen, larp starts in auto mode; a mode in settings.json or on the
+// command line wins, and without a classifier the default is still ask (D-116).
+func TestLoadStartsInAutoWhenAClassifierIsSetUp(t *testing.T) {
+	spy := &decideSpy{acts: true, verdict: permission.Verdict{Action: permission.Allow}}
+	for name, tc := range map[string]struct {
+		opts permission.LoadOptions
+		want permission.Mode
+	}{
+		"a classifier, no choice":       {permission.LoadOptions{Auto: spy}, permission.ModeAuto},
+		"no classifier":                 {permission.LoadOptions{}, permission.ModeAsk},
+		"settings say ask":              {permission.LoadOptions{Auto: spy, Config: permission.Config{Mode: permission.ModeAsk}}, permission.ModeAsk},
+		"settings say off":              {permission.LoadOptions{Auto: spy, Config: permission.Config{Mode: permission.ModeOff}}, permission.ModeOff},
+		"the command line says ask":     {permission.LoadOptions{Auto: spy, Mode: "ask"}, permission.ModeAsk},
+		"the command line beats a file": {permission.LoadOptions{Auto: spy, Mode: "off", Config: permission.Config{Mode: permission.ModeAuto}}, permission.ModeOff},
+	} {
+		l, err := permission.Load(tc.opts)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if l.Mode() != tc.want {
+			t.Errorf("%s: mode %s, want %s", name, l.Mode(), tc.want)
 		}
 	}
 }

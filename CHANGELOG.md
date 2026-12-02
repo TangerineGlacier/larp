@@ -5,6 +5,16 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **Start in auto mode when a classifier is set up** (D-116): with the permission hook on and nothing choosing a mode
+  (`--permission-mode`, `permissions.mode`), larp starts in `auto`, not `ask`. A classifier that cannot be opened makes
+  auto mode ask, so nothing runs that `ask` would have asked about.
+- **Select text with the mouse inside larp**: drag over the transcript (copied when you let go), double-click a word,
+  triple-click a line; the wheel scrolls while selecting and the edges scroll a drag. `/mouse off` still hands the mouse to
+  the terminal. `/clear` is `/new` under a clearer name (a clean screen and an empty context), and ctrl+l redraws the screen.
+- **`@` can name a path outside the working directory** (`@../PLAN.md`, `@~/x`, `@/tmp/y`): you typed it, so it is attached
+  and the transcript says it is outside. Credentials, and links that lead to them, are still never attached. (`@` had
+  refused anything outside; `Runtime.MayAttach` now returns whether the path is outside.)
+
 - **Fixed: `ps eww` and symlinks got past the secret checks** (D-112): `ps e`/`ps eww`/`ps auxe`/`ps -E` (they print every
   process's environment) and `readonly -p` ask like `env` does. A path is now judged by where its symlinks lead: a link in
   the project to `~/.ssh/id_rsa` is a credential, and one to a file outside the project is outside it, for the tools, shell

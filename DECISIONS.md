@@ -1808,3 +1808,17 @@ subdirectories; credentials there still ask (D-085, D-112). `/permissions dir <p
 
 **Consequences.** One answer opens a whole parent directory, which can be wider than the file. The dialog shows the rule
 it adds, and `/approvals` lists and removes it.
+
+### D-116 larp starts in auto mode when a classifier is set up (bugfixes, 2026-12-02)
+
+**Context.** With d1 and Gemini configured and the permission hook on, larp still started in `ask`, and the person had
+to press ⇧tab to get the classifier they had set up. Auto mode with no working classifier asks about everything ask mode
+does (D-081, D-085), so starting in it cannot allow more.
+
+**Decision.** `permission.Load`: with a decider (the permission hook is on with tiers), no `--permission-mode` and no
+`permissions.mode` in settings.json, the mode starts as `auto`. Any explicit choice, including `ask`, wins. Without a
+classifier the default is `ask`. `@` mentions are separate from this: a path the person names outside the working
+directory is attached (they named it), except credentials.
+
+**Consequences.** The first session after the hook is turned on behaves differently from before. A classifier that is
+down is said once in the transcript, and the header shows `(classifier down: asks)`.

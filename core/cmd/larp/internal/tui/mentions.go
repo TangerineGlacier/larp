@@ -15,9 +15,8 @@ import (
 
 // @path mentions (ISSUES.md #4): typing "@" in the prompt opens a menu of files and directories under
 // the working directory (what .gitignore and .ignore leave), and a path mentioned in a message is
-// attached to it: a file's contents, a directory's listing. What may be attached is what the model could
-// read without asking (Runtime.MayAttach): inside the working directory or an additional directory, and
-// no credentials.
+// attached to it: a file's contents, a directory's listing. You may mention a path outside the working
+// directory (@../PLAN.md, @~/notes/x.md): you named it. Credentials are never attached (Runtime.MayAttach).
 
 const (
 	mentionMenuRows   = 50        // completions offered
@@ -91,12 +90,15 @@ func (m *tuiModel) listMention(root, query string) []completion {
 	if dir == "" {
 		return nil
 	}
-	if ok, _ := m.rt.MayAttach(dir); !ok {
+	if ok, _, _ := m.rt.MayAttach(dir); !ok {
 		return nil
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
+	}
+	if mentionRel(root, dir) == "" && dir != root {
+		root = dir // outside the working directory: its own ignore files apply
 	}
 	stack := ignoreStack(root, dir)
 	relDir := mentionRel(root, dir)
@@ -192,7 +194,7 @@ func (m *tuiModel) searchMention(root, q string) []completion {
 
 // mayAttach is Runtime.MayAttach without the reason: what cannot be attached is not offered.
 func (m *tuiModel) mayAttach(abs string) bool {
-	ok, _ := m.rt.MayAttach(abs)
+	ok, _, _ := m.rt.MayAttach(abs)
 	return ok
 }
 
@@ -258,14 +260,19 @@ func (m *tuiModel) attachMentions(text string) string {
 		}
 		done[abs] = true
 		shown := "@" + raw
-		if ok, why := m.rt.MayAttach(abs); !ok {
+		ok, outside, why := m.rt.MayAttach(abs)
+		if !ok {
 			m.appendInfo("Not attached " + shown + ": " + why + ".")
 			continue
+		}
+		where := ""
+		if outside {
+			where = ", outside the working directory"
 		}
 		if fi.IsDir() {
 			listing, n := m.dirListing(abs)
 			fmt.Fprintf(&sb, "\n\n<attached path=%q kind=\"directory\">\n%s</attached>", raw, listing)
-			m.appendInfo(fmt.Sprintf("Attached %s (%s).", shown, plural(n, "entry")))
+			m.appendInfo(fmt.Sprintf("Attached %s (%s%s).", shown, entries(n), where))
 			continue
 		}
 		data, note := readForMention(abs, fi.Size(), mentionTotalLimit-total)
@@ -279,7 +286,7 @@ func (m *tuiModel) attachMentions(text string) string {
 			sb.WriteString("\n")
 		}
 		sb.WriteString("</attached>")
-		msg := fmt.Sprintf("Attached %s (%s)", shown, humanBytes(len(data)))
+		msg := fmt.Sprintf("Attached %s (%s%s)", shown, humanBytes(len(data)), where)
 		if note != "" {
 			msg += ", " + note
 		}
@@ -349,4 +356,11 @@ func (m *tuiModel) dirListing(dir string) (string, int) {
 		sb.WriteString("\n")
 	}
 	return sb.String(), n
+}
+
+func entries(n int) string {
+	if n == 1 {
+		return "1 entry"
+	}
+	return fmt.Sprintf("%d entries", n)
 }
