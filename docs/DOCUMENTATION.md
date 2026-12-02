@@ -1835,7 +1835,7 @@ so the linter's deps never change the versions `core` builds with (D-027). The M
 | Job | What |
 |---|---|
 | `lint` | Pinned golangci-lint, formatting diff, lint, `go vet`, govulncheck |
-| `test` | ubuntu/macos/windows × Go minimum/stable, `LARP_CI=1`, `-race`. Linux installs ripgrep and fd; macOS removes ripgrep so the Go fallback runs end to end. Coverage gate on Linux/minimum. A weekly scheduled run repeats tests 20× to catch flakes |
+| `test` | ubuntu/macos/windows on Go stable, `LARP_CI=1`, `-race`. Linux installs ripgrep and fd; macOS removes ripgrep so the Go fallback runs end to end. Coverage gate on Linux. A weekly scheduled run repeats tests 20× to catch flakes |
 | `docker-env` (optional) | The Docker `ExecEnv` and the built-in tool suite through `docker exec` |
 | `pi-compat` | pi's own `SessionManager` opens larp's sessions, pinned to pi `ab74d4624`, Node 22.19.0 |
 
