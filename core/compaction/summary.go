@@ -29,7 +29,7 @@ What has been done, including commands run and their outcomes (tests passing or 
 ## Open tasks
 What remains, including anything the agent promised to do next.
 
-Be specific: keep paths, names, error messages and numbers exactly. Leave out pleasantries and anything that no longer matters. Do not invent anything that is not in the transcript. Write only the summary.`
+Be specific: keep paths, names, error messages and numbers exactly. Leave out pleasantries and anything that no longer matters. Do not invent anything that is not in the transcript. Keep the whole summary under 600 words: a longer one is cut off and thrown away. Write only the summary.`
 
 // Summary is a Compactor that asks the model to summarize the compacted messages. It falls
 // back to Digest (with a warning) when the call fails, times out, is truncated, or

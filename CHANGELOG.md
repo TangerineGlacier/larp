@@ -63,7 +63,9 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
   `--compactor digest` keeps the old no-model-call behaviour. The digest, which is the fallback, no longer nests: each
   compaction merges the earlier digest's lists with the new items, drops the oldest (counting them as "earlier omitted"),
   lists a command once with its last result, and keeps what the assistant said along the way ("Assistant notes"), not
-  only its last reply. Summaries from the old nested format read back, and lose their repeated headers.
+  only its last reply. Summaries from the old nested format read back, and lose their repeated headers. The summary compactor's own text (it starts with the same header) is kept whole, not read as a digest and dropped:
+  a live run at a 10K window lost its goal this way and wandered off the task. The summary prompt asks for under 600 words,
+  since one cut off at the output limit is thrown away.
 
 - **`/export` says when a run ended at the turn limit** (ISSUES.md #20): the Markdown now ends with a "Turn limit" note,
   as the live transcript does, instead of a blank `## larp` block that looked like the model gave up. The note is added

@@ -107,6 +107,16 @@ func digestFrom(summary string) *digestData {
 		d.foreign = strings.TrimSpace(summary)
 		return d
 	}
+	if isModelSummary(summary) {
+		// The summary compactor writes the same header over the model's text (## Goal, ## Files, ...). Reading
+		// it as a digest would drop all of it, the goal included: keep it whole as another compactor's.
+		head, body, _ := strings.Cut(summary, "\n")
+		if m := digestMessagesRe.FindStringSubmatch(head); m != nil {
+			d.messages, _ = strconv.Atoi(m[1])
+		}
+		d.foreign = strings.TrimSpace(body)
+		return d
+	}
 	var section string
 	var last, foreign []string
 	inForeign, inLast, quoted := false, false, false
@@ -160,6 +170,24 @@ func digestFrom(summary string) *digestData {
 	}
 	d.last = strings.TrimSpace(strings.Join(last, "\n"))
 	return d
+}
+
+// isModelSummary reports whether a summary that starts with the digest's header is the summary compactor's:
+// it has markdown headings (a line starting "## "), which a digest never writes outside a quoted reply or
+// the block of a summary it kept.
+func isModelSummary(summary string) bool {
+	inForeign := false
+	for _, line := range strings.Split(summary, "\n") {
+		switch {
+		case line == foreignOpen:
+			inForeign = true
+		case line == foreignEnd:
+			inForeign = false
+		case !inForeign && strings.HasPrefix(line, "## "):
+			return true
+		}
+	}
+	return false
 }
 
 func isSection(s string) bool {

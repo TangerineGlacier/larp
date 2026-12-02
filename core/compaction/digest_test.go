@@ -373,3 +373,31 @@ func TestDigestReadsBackAReplyThatLooksLikeASection(t *testing.T) {
 		t.Errorf("the earlier reply was lost:\n%s", second)
 	}
 }
+
+// The summary compactor writes the digest's header over the model's own text. A digest that finds one in
+// the messages it summarizes keeps it, goal and all (a live run lost the goal here, and the model wandered).
+func TestDigestKeepsAModelSummaryThatCarriesTheDigestHeader(t *testing.T) {
+	model := &contract.CompactionSummaryMessage{Summary: "[Earlier conversation compacted: 3 messages were replaced by this summary to save context. The full history is still in the session file.]\n\n" +
+		"## Goal\nMigrate the billing service to the new API.\n\n## Files\n- billing.go: partly read\n\n## Open tasks\n- read invoice.go"}
+	msgs := contract.Messages{model, call("1", "bash", `{"command":"cat invoice.go"}`), result("1", `{"exitCode":0}`), text(contract.RoleAssistant, "Read it.")}
+	first := DigestText(msgs, 4000)
+	second := DigestText(contract.Messages{&contract.CompactionSummaryMessage{Summary: first}, call("2", "bash", `{"command":"go build"}`), result("2", `{"exitCode":0}`)}, 4000)
+	for i, got := range []string{first, second} {
+		for _, want := range []string{"Migrate the billing service to the new API.", "- billing.go: partly read", "- read invoice.go", "cat invoice.go → exit 0"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("round %d lacks %q:\n%s", i, want, got)
+			}
+		}
+		if strings.Count(got, "[Earlier conversation compacted") != 1 {
+			t.Errorf("round %d has several headers:\n%s", i, got)
+		}
+	}
+	if !strings.Contains(first, "4 messages were replaced") && !strings.Contains(first, "6 messages were replaced") {
+		t.Errorf("count:\n%s", strings.SplitN(first, "\n", 2)[0])
+	}
+	// Under a tight budget the earlier summary is cut, not dropped.
+	tight := DigestText(msgs, 150)
+	if !strings.Contains(tight, "Migrate the billing") {
+		t.Errorf("a tight budget lost the goal:\n%s", tight)
+	}
+}
