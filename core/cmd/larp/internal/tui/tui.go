@@ -61,6 +61,17 @@ type subMsg struct {
 }
 
 type tuiModel struct {
+	// limitNote is what the last run's end at the turn limit said, and limitAt how many messages the
+	// conversation held then: /export adds the note while nothing has been said since (ISSUES.md #20).
+	limitNote string
+	limitAt   int
+	// noted holds the classifier problems already shown, so each is said once.
+	noted map[string]bool
+	// mouseOff gives the mouse back to the terminal, for selecting text (/mouse off).
+	mouseOff bool
+	// sel is the text selected with the mouse, click the last click (selection.go).
+	sel   *selection
+	click clickState
 	ctx   context.Context
 	rt    *app.Runtime
 	agent *agent.Agent // rt.Agent(), read again after a session switch
@@ -185,6 +196,7 @@ func newTUIModel(ctx context.Context, rt *app.Runtime, initial []string) *tuiMod
 	if n := rt.Notice(); n != "" {
 		m.appendInfo(n)
 	}
+	m.noteClassifierProblems()
 	m.refreshStats()
 	m.refresh()
 	return m
@@ -380,6 +392,10 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.layout()
 		return m, nil
 
+	case decideTestMsg:
+		m.showDecideTest(msg)
+		return m, nil
+
 	case exportCopiedMsg:
 		if msg.err != nil {
 			m.status = fmt.Sprintf("copied the conversation via terminal (system clipboard: %v)", msg.err)
@@ -445,7 +461,17 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.MouseWheelMsg:
-		// The wheel scrolls the transcript (or moves through an open picker), never the terminal.
+		// The wheel scrolls the transcript (or moves through an open picker or a long approval
+		// question), never the terminal.
+		if len(m.dialogs) > 0 {
+			switch msg.Button {
+			case tea.MouseWheelUp:
+				m.scrollApproval(m.dialogs[0], -3)
+			case tea.MouseWheelDown:
+				m.scrollApproval(m.dialogs[0], 3)
+			}
+			return m, nil
+		}
 		if m.picker != nil {
 			switch msg.Button {
 			case tea.MouseWheelUp:
@@ -459,8 +485,20 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.view, cmd = m.view.Update(msg)
 		return m, cmd
 
+	case tea.MouseClickMsg, tea.MouseMotionMsg, tea.MouseReleaseMsg:
+		cmd, _ := m.mouseSelect(msg)
+		return m, cmd
+
+	case selectionCopiedMsg:
+		if msg.err != nil {
+			m.status = fmt.Sprintf("copied %d characters via the terminal (system clipboard: %v)", msg.chars, msg.err)
+		} else {
+			m.status = fmt.Sprintf("copied %d characters", msg.chars)
+		}
+		return m, nil
+
 	case tea.MouseMsg:
-		return m, nil // clicks and motion: nothing to do
+		return m, nil // anything else: nothing to do
 
 	case spinner.TickMsg:
 		if !m.running && m.bash == nil {
@@ -480,6 +518,9 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyPressMsg:
+		if m.sel != nil && msg.String() != "pgup" && msg.String() != "pgdown" {
+			m.sel = nil // typing ends a selection, as in a terminal
+		}
 		if msg.String() == "ctrl+c" {
 			return m, m.interrupt()
 		}
@@ -509,6 +550,8 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "shift+tab":
 			m.cyclePermissionMode()
 			return m, nil
+		case "ctrl+l":
+			return m, tea.ClearScreen // redraw, e.g. after something scribbled on the terminal
 		case "ctrl+t":
 			m.cycleThinking()
 			return m, nil
@@ -610,7 +653,7 @@ func (m *tuiModel) handleSubmit() tea.Cmd {
 	}
 	m.view.GotoBottom() // whatever comes next belongs at the bottom
 	if m.running {
-		if _, _, err := m.agent.Steer(m.ctx, withImages(text, images)); err != nil {
+		if _, _, err := m.agent.Steer(m.ctx, withImages(m.attachMentions(text), images)); err != nil {
 			m.appendError("steer error", err.Error())
 			m.refresh()
 		}
@@ -632,7 +675,7 @@ func (m *tuiModel) queueFollowUp() tea.Cmd {
 	m.editor.setValue("")
 	m.editor.menu = nil
 	m.editor.remember(text)
-	if _, _, err := m.agent.FollowUp(m.ctx, withImages(text, m.takeImages())); err != nil {
+	if _, _, err := m.agent.FollowUp(m.ctx, withImages(m.attachMentions(text), m.takeImages())); err != nil {
 		m.appendError("follow-up error", err.Error())
 		m.refresh()
 		return nil
@@ -674,7 +717,7 @@ func (m *tuiModel) sendPrompt(text string, images ...*attachment) {
 	m.running, m.lastEvent = true, time.Now()
 	m.state = stateWorking
 	m.status = "starting"
-	if _, err := m.agent.Prompt(m.ctx, withImages(expanded, images)); err != nil {
+	if _, err := m.agent.Prompt(m.ctx, withImages(m.attachMentions(expanded), images)); err != nil {
 		m.running = false
 		m.state = stateError
 		m.status = "error"
@@ -829,8 +872,10 @@ func (m *tuiModel) apply(e contract.Event) {
 			m.status += " · " + quitHint // the run a ctrl+c stopped ended; a second one still quits
 		}
 		if e.Reason == contract.EndMaxTurns {
-			m.appendError("turn limit", fmt.Sprintf("Stopped after %s, the most one message may take. Say \"continue\" to go on, "+
-				"or raise Max turns in /settings (maxTurns).", plural(e.Turns, "turn")))
+			note := fmt.Sprintf("Stopped after %s, the most one message may take. Say \"continue\" to go on, "+
+				"or raise Max turns in /settings (maxTurns).", plural(e.Turns, "turn"))
+			m.appendError("turn limit", note)
+			m.limitNote, m.limitAt = note, len(m.agent.Messages())
 		}
 		m.refreshStats()
 		if len(m.pendingMsgs) > 0 && e.Reason == contract.EndCompleted {
@@ -1088,6 +1133,9 @@ func (m *tuiModel) View() tea.View {
 	}
 	label, color := m.pill()
 	body := m.view.View()
+	if m.sel != nil && !m.showSplash() && m.picker == nil && m.settings == nil {
+		body = m.highlightSelection(body)
+	}
 	switch {
 	case m.picker != nil:
 		body = m.picker.view()
@@ -1096,6 +1144,11 @@ func (m *tuiModel) View() tea.View {
 		body = m.settingsBody()
 	case m.showSplash():
 		body = m.splash(m.width, m.view.Height())
+		// The splash is not cut to its slot (a note matters more than the height), but a dialog
+		// leaves it three rows, and the status bar must stay on the screen.
+		if rows := strings.Split(body, "\n"); len(m.dialogs) > 0 && len(rows) > m.view.Height() {
+			body = strings.Join(rows[:max(m.view.Height(), 0)], "\n")
+		}
 	}
 	// One-line parts are clipped to the width: a line the terminal wraps would push the frame out
 	// of the window.
@@ -1112,6 +1165,9 @@ func (m *tuiModel) View() tea.View {
 	// text then takes shift+drag in most terminals.
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
+	if m.mouseOff {
+		v.MouseMode = tea.MouseModeNone
+	}
 	return v
 }
 
@@ -1155,7 +1211,7 @@ func (m *tuiModel) header() string {
 			parts = append(parts, "no model · /model to pick one")
 		}
 	}
-	parts = append(parts, "permissions: "+string(m.rt.PermissionMode()))
+	parts = append(parts, m.permissionLabel())
 	brand := " " + tuiBrandStyle.Render("◆ larp")
 	room := m.width - lipgloss.Width(brand) - 3
 	text := strings.Join(parts, " · ")

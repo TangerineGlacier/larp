@@ -2,6 +2,8 @@ package tui
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -80,6 +82,23 @@ func TestTurnLimitSaysWhy(t *testing.T) {
 	drainRun(t, m)
 	if view := plain(m.View().Content); !strings.Contains(view, "turn limit") || !strings.Contains(view, "Stopped after 1 turn,") {
 		t.Errorf("no turn-limit line:\n%s", view)
+	}
+
+	// The export says so too, so the log does not look as if the model gave up (ISSUES.md #20).
+	submit(m, "/export")
+	files, _ := filepath.Glob(filepath.Join(rt.Env().CWD(), "larp-*.md"))
+	if len(files) != 1 {
+		t.Fatalf("exported files %v", files)
+	}
+	data, _ := os.ReadFile(files[0])
+	if !strings.Contains(string(data), "> **Turn limit.** Stopped after 1 turn,") || !strings.HasSuffix(strings.TrimSpace(string(data)), "(maxTurns).") {
+		t.Errorf("export lacks the turn-limit note:\n%s", data)
+	}
+	// Once something is said after it, the note no longer belongs at the end.
+	m.limitAt = -1
+	submit(m, "/export chat.md")
+	if data, _ := os.ReadFile(filepath.Join(rt.Env().CWD(), "chat.md")); strings.Contains(string(data), "Turn limit") {
+		t.Errorf("a stale note was exported:\n%s", data)
 	}
 }
 

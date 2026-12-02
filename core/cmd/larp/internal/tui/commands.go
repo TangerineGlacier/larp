@@ -3,6 +3,8 @@ package tui
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -33,11 +35,13 @@ func init() {
 		{"login", "[provider]", "store an API key for a provider in $LARP_HOME/auth.json", (*tuiModel).cmdLogin, "Model"},
 		{"providers", "", "add, edit or remove OpenAI-compatible providers (a proxy, vLLM, LM Studio)", (*tuiModel).cmdProviders, "Model"},
 		{"logout", "<provider>", "remove a provider's stored API key", (*tuiModel).cmdLogout, "Model"},
-		{"permissions", "[ask|auto|off|save]", "which tool calls ask first (⇧tab cycles; save makes it the default)", (*tuiModel).cmdPermissions, "Permissions"},
+		{"permissions", "[ask|auto|off|save|dir <path>]", "which tool calls ask first (⇧tab cycles; save makes it the default; dir lets reads and shell reads in a directory run without asking)", (*tuiModel).cmdPermissions, "Permissions"},
+		{"decide", "[add|test|remove|permission]", "set up the classifier backends (d1, Gemini) and which ones auto mode asks", (*tuiModel).cmdDecide, "Permissions"},
 		{"approvals", "", "list the always-allow rules; remove a saved one", (*tuiModel).cmdApprovals, "Permissions"},
 		{"thinking", "[level]", "set the thinking level: off, minimal, low, medium, high (ctrl+t cycles)", (*tuiModel).cmdThinking, "Model"},
 		{"resume", "[name|id]", "pick a session of this directory to continue", (*tuiModel).cmdResume, "Session"},
-		{"new", "", "start a new session", (*tuiModel).cmdNew, "Session"},
+		{"new", "", "start a new session: a clean screen and an empty context (the old one stays in /resume)", (*tuiModel).cmdNew, "Session"},
+		{"clear", "", "same as /new: clear the screen and the context (ctrl+l just redraws the screen)", (*tuiModel).cmdNew, "Session"},
 		{"fork", "", "branch a new session from an earlier message", (*tuiModel).cmdFork, "Session"},
 		{"name", "<text>", "name this session", (*tuiModel).cmdName, "Session"},
 		{"larp", "[notes]", "write or improve the project's AGENTS.md (larp's /init)", (*tuiModel).cmdLarp, "Session"},
@@ -45,6 +49,7 @@ func init() {
 		{"children", "", "list this session's subagents; open one's transcript", (*tuiModel).cmdChildren, "Agents"},
 		{"jobs", "", "list background jobs; show one's output or kill it", (*tuiModel).cmdJobs, "Agents"},
 		{"export", "[path|clipboard]", "save the conversation as Markdown (default: this directory)", (*tuiModel).cmdExport, "Transcript"},
+		{"mouse", "[on|off]", "on (default): the wheel scrolls, and dragging selects and copies; off: your terminal's own selection, no wheel", (*tuiModel).cmdMouse, "Transcript"},
 		{"copy", "[n]", "copy code block n (default: the last one)", (*tuiModel).cmdCopy, "Transcript"},
 		{"expand", "", "show every tool output, diff and thinking block whole (ctrl+o: the latest)", (*tuiModel).cmdExpand, "Transcript"},
 		{"collapse", "", "fold them back to one line each", (*tuiModel).cmdCollapse, "Transcript"},
@@ -180,6 +185,10 @@ func (m *tuiModel) cmdPermissions(args string) tea.Cmd {
 		m.appendInfo(fmt.Sprintf("Permission mode %q is now the default for new sessions.", m.rt.PermissionMode()))
 		return nil
 	}
+	if rest, ok := strings.CutPrefix(args, "dir"); ok && (rest == "" || rest[0] == ' ') {
+		m.cmdPermissionsDir(strings.TrimSpace(rest))
+		return nil
+	}
 	mode, err := permission.ParseMode(args)
 	if err == nil {
 		err = m.rt.SetPermissionMode(mode)
@@ -189,7 +198,68 @@ func (m *tuiModel) cmdPermissions(args string) tea.Cmd {
 		return nil
 	}
 	m.status = permissionStatus(mode, m.rt.AutoModeReady())
+	m.noteClassifierProblems()
 	return nil
+}
+
+// cmdPermissionsDir is "/permissions dir <path>": it saves the rule dir(<path>) to settings.json, so
+// that reads of files in the directory, and shell commands that only read them, run without
+// asking in every session, as if the directory were in permissions.additionalDirectories.
+// Credentials in it are still asked about. /approvals lists the rule and removes it.
+func (m *tuiModel) cmdPermissionsDir(arg string) {
+	if arg == "" {
+		m.fail("usage: /permissions dir <path>  (a directory whose files may be read without asking)")
+		return
+	}
+	dir, err := resolveDir(arg, m.cwd())
+	if err != nil {
+		m.fail(err.Error())
+		return
+	}
+	rule := permission.DirRule + "(" + dir + ")"
+	if err := m.rt.AddAllowRule(rule); err != nil {
+		m.fail("could not save the rule " + rule + ": " + err.Error())
+		return
+	}
+	m.appendInfo("Reads in " + shortHome(dir) + " now run without asking, in every session (credentials still ask). " +
+		"Saved as " + rule + "; /approvals lists and removes it.")
+	m.refresh()
+}
+
+// resolveDir turns a path typed by the user into an absolute, existing directory: "~" and "~/x"
+// are the home directory, a relative path is relative to cwd. The filesystem root and the home
+// directory itself are refused, since reads nearly everywhere would then run without asking; whoever
+// wants that can write the rule in settings.json.
+func resolveDir(arg, cwd string) (string, error) {
+	arg = strings.Trim(strings.TrimSpace(arg), `"'`)
+	home, _ := os.UserHomeDir()
+	switch {
+	case arg == "~":
+		arg = home
+	case strings.HasPrefix(arg, "~/"):
+		arg = filepath.Join(home, arg[2:])
+	case strings.HasPrefix(arg, "/") || strings.HasPrefix(arg, `\`):
+		// Rooted without a drive letter on Windows ("/"): the current drive's root, not under cwd.
+		arg, _ = filepath.Abs(arg)
+	case !filepath.IsAbs(arg):
+		arg = filepath.Join(cwd, arg)
+	}
+	dir := filepath.Clean(arg)
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
+	fi, err := os.Stat(dir)
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("%s: %w", arg, errors.Unwrap(err))
+	case !fi.IsDir():
+		return "", fmt.Errorf("%s is not a directory", dir)
+	case dir == filepath.Dir(dir):
+		return "", errors.New("not the filesystem root: reads nearly everywhere would run without asking")
+	case home != "" && dir == filepath.Clean(home):
+		return "", errors.New("not your whole home directory: name a project directory, or write the rule in settings.json")
+	}
+	return dir, nil
 }
 
 // permissionModes is the order ⇧tab cycles through.
@@ -209,6 +279,46 @@ func (m *tuiModel) cyclePermissionMode() {
 		return
 	}
 	m.status = permissionStatus(next, m.rt.AutoModeReady())
+	m.noteClassifierProblems()
+}
+
+// noteClassifierProblems tells the person, once for each problem, that auto mode's classifier cannot
+// be opened: without it the mode asks about calls it would have decided, which looks like auto mode
+// doing nothing (ISSUES.md #7). Only in auto mode, where it matters.
+func (m *tuiModel) noteClassifierProblems() {
+	if m.rt.PermissionMode() != permission.ModeAuto {
+		return
+	}
+	for _, p := range m.rt.ClassifierStatus().Problems {
+		if m.noted[p] {
+			continue
+		}
+		if m.noted == nil {
+			m.noted = map[string]bool{}
+		}
+		m.noted[p] = true
+		m.appendInfo("Auto mode cannot use its classifier: " + p + ". Calls it would have decided are asked about instead " +
+			"(see docs/permissions.md, and ~/.larp/logs/larp.log).")
+	}
+	m.refresh()
+}
+
+// permissionLabel is the header's permission mode, with what decides in auto mode: the classifier's
+// tiers ("auto · d1→gemini"), or why there is none.
+func (m *tuiModel) permissionLabel() string {
+	mode := m.rt.PermissionMode()
+	label := "permissions: " + string(mode)
+	if mode != permission.ModeAuto {
+		return label
+	}
+	st := m.rt.ClassifierStatus()
+	switch {
+	case !st.Active || len(st.Tiers) == 0:
+		return label + " (no classifier: asks)"
+	case len(st.Problems) > 0:
+		return label + " (classifier down: asks)"
+	}
+	return label + " · " + strings.Join(st.Tiers, "→")
 }
 
 // permissionStatus says what a mode does, for the status bar. Auto mode with no classifier set up
@@ -223,6 +333,29 @@ func permissionStatus(mode permission.Mode, autoReady bool) string {
 		permission.ModeOff:  "never ask; hard deny rules still apply",
 	}[mode]
 	return fmt.Sprintf("permissions: %s, %s", mode, what)
+}
+
+// cmdMouse is "/mouse [on|off]": the TUI captures the mouse so the wheel scrolls the transcript, which
+// takes selection away from the terminal; off gives selection back (ISSUES.md #5).
+func (m *tuiModel) cmdMouse(args string) tea.Cmd {
+	switch strings.ToLower(strings.TrimSpace(args)) {
+	case "":
+		m.mouseOff = !m.mouseOff
+	case "on":
+		m.mouseOff = false
+	case "off":
+		m.mouseOff = true
+	default:
+		m.fail("usage: /mouse [on|off]")
+		return nil
+	}
+	if m.mouseOff {
+		m.appendInfo("Mouse off: your terminal selects and copies text, as in any program. The wheel no longer scrolls; use pgup and pgdn. /mouse turns it back on.")
+	} else {
+		m.appendInfo("Mouse on: the wheel scrolls. Drag over the transcript to select and copy (it copies when you let go), double-click a word, triple-click a line. Option (macOS) or Shift while dragging uses your terminal's own selection.")
+	}
+	m.refresh()
+	return nil
 }
 
 func (m *tuiModel) cmdCopy(args string) tea.Cmd {

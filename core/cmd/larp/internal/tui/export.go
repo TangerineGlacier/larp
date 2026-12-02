@@ -33,6 +33,11 @@ func (m *tuiModel) cmdExport(args string) tea.Cmd {
 	}
 	now := time.Now()
 	text := export.Markdown(m.exportHeader(msgs, now), msgs)
+	if m.limitNote != "" && m.limitAt == len(msgs) {
+		// The run ended at the turn limit: without this the log ends on an empty reply, as if the
+		// model gave up.
+		text += "\n---\n\n> **Turn limit.** " + m.limitNote + "\n"
+	}
 	if strings.EqualFold(args, "clipboard") {
 		copyFn := m.copyFn
 		lines := strings.Count(text, "\n")

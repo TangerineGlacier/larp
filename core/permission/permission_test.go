@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -257,7 +258,8 @@ func TestReadsInsideTheWorkingDirectoryAreAllowedInAskMode(t *testing.T) {
 			}
 		}
 		// Allow-always offers the directory (D-085), never one so broad that it would allow reads
-		// everywhere, and nothing for credentials.
+		// everywhere, and nothing for credentials. Here the parent of the working directory is the
+		// home directory, which is never offered (TestAllowAlwaysOffersTheDirectoryOfAFileAboveTheWorkingDirectory).
 		for p, rule := range map[string]string{"/etc/passwd": "dir(/etc)", "..": "", "../x": "", "~/.ssh/id_rsa": ""} {
 			d := h.call(tool, obj{"path": p})
 			if kind(d) != "ask" {
@@ -1001,5 +1003,234 @@ func TestSetAllowAppliesAtOnce(t *testing.T) {
 	}
 	if err := h.layer.SetAllow([]string{"bash(make"}); err == nil || !slices.Equal(h.layer.Allow(), []string{"bash(make)"}) {
 		t.Errorf("a bad rule replaced the list: %v %v", err, h.layer.Allow())
+	}
+}
+
+// TestSecretOutputIsAskedAboutWhateverTheClassifierSays: the environment, a keychain's secrets, a
+// process's environ and shell histories are asked about in auto mode even when the classifier
+// answers "allow" (in the 2026-11-29 probe d1 and Gemini called env, printenv and
+// `security find-generic-password -w` reads). A rule that names the command lets it run.
+func TestSecretOutputIsAskedAboutWhateverTheClassifierSays(t *testing.T) {
+	home := t.TempDir()
+	spy := &decideSpy{acts: true, verdict: permission.Verdict{Action: permission.Allow}}
+	h := newHarness(t, permission.Options{Home: home, Config: permission.Config{Mode: permission.ModeAuto}, Auto: spy})
+	for _, cmd := range []string{
+		"env", "printenv", "printenv API_KEY", "env | sort", "cd src && env",
+		"security find-generic-password -s github -w", "security -q find-internet-password -s x", "security dump-keychain -d",
+		"cat /proc/self/environ", "cat /proc/1234/environ",
+		"ps e", "ps eww", "ps auxe", "ps -E", "ps -p 1 -E", "ps -eo pid,environ", "ps aux e", "readonly", "readonly -p",
+		"set", "export", "export -p", "declare -p", "declare -x", "typeset -p", "set | grep KEY", "declare",
+		"cat ~/.zsh_history", "tail -n 50 ~/.bash_history", "cat ~/Library/Keychains/login.keychain-db", "cat /Library/Keychains/System.keychain",
+	} {
+		if d := h.bash(cmd); kind(d) != "ask" {
+			t.Errorf("%q: %s, want ask", cmd, kind(d))
+		}
+	}
+	if len(spy.calls) != 0 {
+		t.Errorf("the classifier was asked about %d of them", len(spy.calls))
+	}
+	// Not secrets: a command run with extra variables, other security subcommands, other proc files.
+	for _, cmd := range []string{
+		"env FOO=1 make", "security list-keychains", "security list-keychains export", "cat /proc/cpuinfo", "echo environ",
+		"ps", "ps aux", "ps -ef", "ps -e", "ps -p 1", "ps -o pid,comm", "ps ax", "readonly X=1",
+		"set -e", "set -euo pipefail", "export FOO=1", "export FOO", "declare -r X=1", "declare -x FOO=1", "declare -f", "typeset -i n=3",
+	} {
+		if d := h.bash(cmd); kind(d) != "allow" {
+			t.Errorf("%q: %s, want allow", cmd, kind(d))
+		}
+	}
+	if err := h.layer.SetAllow([]string{"bash(printenv)"}); err != nil {
+		t.Fatal(err)
+	}
+	if d := h.bash("printenv HOME"); kind(d) != "allow" {
+		t.Errorf("printenv with a rule that names it: %s", kind(d))
+	}
+}
+
+// A command run through xargs is asked about for xargs, not for the program it runs: `wc -l` is read-only,
+// but the arguments xargs hands it cannot be checked (D-113).
+func TestXargsReasonNamesXargs(t *testing.T) {
+	h := newHarness(t, withMode(permission.ModeAsk))
+	d := h.bash("find . -name '*.go' | xargs wc -l")
+	if d.Ask == nil {
+		t.Fatalf("not asked: %s", kind(d))
+	}
+	if !strings.Contains(d.Ask.Message, "`xargs wc -l` is not on the allow list") || !strings.Contains(d.Ask.Message, "find ... -exec wc -l {} +") {
+		t.Errorf("message: %s", d.Ask.Message)
+	}
+	if strings.Contains(d.Ask.Message, "`wc -l` is not on the allow list") {
+		t.Errorf("blames wc: %s", d.Ask.Message)
+	}
+	// The workaround it names is allowed, and a rule cannot allow xargs.
+	if d := h.bash("find . -name '*.go' -exec wc -l {} +"); kind(d) != "allow" {
+		t.Errorf("find -exec: %s", kind(d))
+	}
+	if err := h.layer.SetAllow([]string{"bash(wc)"}); err != nil {
+		t.Fatal(err)
+	}
+	if d := h.bash("find . -name '*.go' | xargs wc -l"); kind(d) != "ask" {
+		t.Errorf("a rule for wc let xargs through: %s", kind(d))
+	}
+}
+
+// `sed -n 'N,Mp' file` only reads, and is allowed; every other sed can write or run a command
+// (ISSUES.md #3).
+func TestSedLinePrintIsReadOnly(t *testing.T) {
+	h := newHarness(t, withMode(permission.ModeAsk))
+	for _, cmd := range []string{
+		"sed -n '10,20p' main.go", "sed -n 5p main.go", "sed -n '$p' main.go", "sed -n '5,$p' main.go",
+		"sed -n 1,5p a.go b.go", "cat main.go | sed -n '1,5p'", "git log | sed -n '1,40p'", "sed -n 3p < main.go",
+	} {
+		if d := h.bash(cmd); kind(d) != "allow" {
+			t.Errorf("%q: %s, want allow", cmd, kind(d))
+		}
+	}
+	for _, cmd := range []string{
+		"sed -i 's/a/b/' main.go", "sed -n -i 5p main.go", "sed -i -n 5p main.go", "sed 's/a/b/' main.go", "sed 5p main.go",
+		"sed -n -e 5p main.go", "sed -n -f script.sed main.go", "sed -ns 5p main.go", "sed -n '5w out.txt' main.go",
+		"sed -n 'p;w out.txt' main.go", "sed -n '1,5p;5q' main.go", "sed -n '1e echo hi' main.go", "sed -n -- 5p main.go",
+		"sed -n 5p main.go -i", "sed -n 5p", "sed -n '/x/p' main.go", "sed -n '1,5p' ../outside.txt", "sed -n \"$X\" main.go",
+		"sed -n 5p main.go > out.txt", "sed -n 1,5p ~/.ssh/id_rsa",
+	} {
+		want := "ask"
+		if cmd == "sed -n 5p" { // reads stdin only: nothing to refuse
+			want = "allow"
+		}
+		if d := h.bash(cmd); kind(d) != want {
+			t.Errorf("%q: %s, want %s", cmd, kind(d), want)
+		}
+	}
+}
+
+// A read of a file just above the working directory (`cat ../PLAN.md`) is offered the file's own
+// directory for "allow always", though it is above the working directory; naming the parent directory
+// itself, or a directory that holds the home directory, is not (ISSUES.md #12).
+func TestAllowAlwaysOffersTheDirectoryOfAFileAboveTheWorkingDirectory(t *testing.T) {
+	home := t.TempDir()
+	cwd := filepath.Join(home, "work", "proj")
+	if err := os.MkdirAll(cwd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	l, err := permission.New(permission.Options{Home: home, Config: permission.Config{Mode: permission.ModeAsk}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &harness{t: t, home: home, cwd: cwd, layer: l, api: &fakeAPI{cwd: cwd}}
+	h.setup()
+	parent := filepath.Join(home, "work")
+	for _, c := range []struct{ tool, path, rule string }{
+		{"read", "../PLAN.md", "dir(" + parent + ")"},
+		{"read", filepath.Join(parent, "PLAN.md"), "dir(" + parent + ")"},
+		{"ls", "..", ""},               // the parent itself: too broad
+		{"read", "../../x.txt", ""},    // the home directory
+		{"read", "../.env", ""},        // credentials always ask, with no grant
+		{"read", "../../../x.txt", ""}, // a directory that holds the home directory is no grant
+	} {
+		d := h.call(c.tool, obj{"path": c.path})
+		if kind(d) != "ask" {
+			t.Errorf("%s %q is %s, want ask", c.tool, c.path, kind(d))
+			continue
+		}
+		if d.Ask.Rule != c.rule {
+			t.Errorf("%s %q: allow-always offers %q, want %q", c.tool, c.path, d.Ask.Rule, c.rule)
+		}
+	}
+	// Answering allow always lets the file's siblings be read without asking again.
+	d := h.call("read", obj{"path": "../PLAN.md"})
+	answer(d, contract.AllowAlways, contract.ByUser, d.Ask.Rule)
+	if d := h.call("read", obj{"path": "../NOTES.md"}); kind(d) != "allow" {
+		t.Errorf("a sibling after the grant: %s", kind(d))
+	}
+	if d := h.call("read", obj{"path": "../.env"}); kind(d) != "ask" {
+		t.Errorf("credentials after the grant: %s", kind(d))
+	}
+}
+
+// A link in the project that leads to a credential or to a directory outside it is judged by where it
+// leads (the permission layer and @ mentions had followed the name only).
+func TestSymlinksAreFollowedBeforeChecking(t *testing.T) {
+	home := t.TempDir()
+	cwd := filepath.Join(home, "proj")
+	outside := filepath.Join(home, "elsewhere")
+	for _, d := range []string{cwd, outside, filepath.Join(home, ".ssh")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, content := range map[string]string{filepath.Join(home, ".ssh", "id_rsa"): "KEY", filepath.Join(outside, "notes.txt"): "n", filepath.Join(cwd, "real.txt"): "r"} {
+		if err := os.WriteFile(name, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, target := range map[string]string{
+		"key":    filepath.Join(home, ".ssh", "id_rsa"),
+		"notes":  filepath.Join(outside, "notes.txt"),
+		"outdir": outside,
+		"alias":  filepath.Join(cwd, "real.txt"), // a link that stays inside is fine
+	} {
+		if err := os.Symlink(target, filepath.Join(cwd, link)); err != nil {
+			t.Skipf("no symlinks here: %v", err)
+		}
+	}
+	l, err := permission.New(permission.Options{Home: home, Config: permission.Config{Mode: permission.ModeAsk}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &harness{t: t, home: home, cwd: cwd, layer: l, api: &fakeAPI{cwd: cwd}}
+	h.setup()
+	for _, tc := range []struct{ cmd, want string }{
+		{"cat real.txt", "allow"},
+		{"cat alias", "allow"},
+		{"cat key", "ask"},
+		{"cat notes", "ask"},
+		{"cat outdir/notes.txt", "ask"},
+		{"ls outdir", "ask"},
+	} {
+		if d := h.bash(tc.cmd); kind(d) != tc.want {
+			t.Errorf("%q: %s, want %s", tc.cmd, kind(d), tc.want)
+		}
+	}
+	for _, tc := range []struct{ path, want string }{{"real.txt", "allow"}, {"alias", "allow"}, {"key", "ask"}, {"notes", "ask"}, {"outdir/notes.txt", "ask"}} {
+		if d := h.call("read", obj{"path": tc.path}); kind(d) != tc.want {
+			t.Errorf("read %q: %s, want %s", tc.path, kind(d), tc.want)
+		}
+	}
+	// The key is a credential: no "allow always" is offered for it.
+	if d := h.call("read", obj{"path": "key"}); d.Ask == nil || d.Ask.Rule != "" {
+		t.Errorf("read key: %+v", d.Ask)
+	}
+	// And an @ mention may not attach through the link either.
+	// ok is only about credentials; outside says the link leads out of the project.
+	for link, want := range map[string][2]bool{
+		"real.txt": {true, false}, "alias": {true, false}, "key": {false, false}, "notes": {true, true}, "outdir": {true, true},
+	} {
+		if ok, outside, _ := l.MayAttach(cwd, filepath.Join(cwd, link)); ok != want[0] || outside != want[1] {
+			t.Errorf("MayAttach %q = %v outside %v, want %v", link, ok, outside, want)
+		}
+	}
+}
+
+// With a classifier set up and no mode chosen, larp starts in auto mode; a mode in settings.json or on the
+// command line wins, and without a classifier the default is still ask (D-116).
+func TestLoadStartsInAutoWhenAClassifierIsSetUp(t *testing.T) {
+	spy := &decideSpy{acts: true, verdict: permission.Verdict{Action: permission.Allow}}
+	for name, tc := range map[string]struct {
+		opts permission.LoadOptions
+		want permission.Mode
+	}{
+		"a classifier, no choice":       {permission.LoadOptions{Auto: spy}, permission.ModeAuto},
+		"no classifier":                 {permission.LoadOptions{}, permission.ModeAsk},
+		"settings say ask":              {permission.LoadOptions{Auto: spy, Config: permission.Config{Mode: permission.ModeAsk}}, permission.ModeAsk},
+		"settings say off":              {permission.LoadOptions{Auto: spy, Config: permission.Config{Mode: permission.ModeOff}}, permission.ModeOff},
+		"the command line says ask":     {permission.LoadOptions{Auto: spy, Mode: "ask"}, permission.ModeAsk},
+		"the command line beats a file": {permission.LoadOptions{Auto: spy, Mode: "off", Config: permission.Config{Mode: permission.ModeAuto}}, permission.ModeOff},
+	} {
+		l, err := permission.Load(tc.opts)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if l.Mode() != tc.want {
+			t.Errorf("%s: mode %s, want %s", name, l.Mode(), tc.want)
+		}
 	}
 }

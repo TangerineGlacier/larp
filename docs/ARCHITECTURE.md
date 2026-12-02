@@ -782,7 +782,7 @@ again"*. **Writes outside CWD** are refused by default (D-012). Reads are allowe
 | Integration | Multi-turn read → edit → bash in a temp repo. Checks the final bytes and the full event sequence. |
 | RPC | Builds `larp-rpc` and drives it over stdio with `os/exec`. |
 | TUI bridge | `teabridge` tested with `teatest` (x/exp/teatest) or a minimal model |
-| CI | ubuntu, macOS and Windows on Go 1.27.4 (the minimum) and stable. Every test runs with `-race`. Coverage must be at least 90% for `tool/...`, `internal/textedit`, `agent` and `event`, and 80% overall (`covercheck`). |
+| CI | ubuntu, macOS and Windows on stable Go. Every test runs with `-race`. Coverage must be at least 90% for `tool/...`, `internal/textedit`, `agent` and `event`, and 80% overall (`covercheck`). |
 
 ---
 

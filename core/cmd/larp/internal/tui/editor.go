@@ -25,8 +25,9 @@ type editor struct {
 	histAt  int      // index into history while browsing; len(history) means the draft
 	draft   string   // what was typed before browsing started
 
-	menu    []completion // completions for what is typed, if any
-	menuSel int
+	menu      []completion // completions for what is typed, if any
+	menuSel   int
+	mentionAt int // where the "@" of the mention being completed starts in the text, when the menu is of mentions
 
 	images []*attachment // pasted images, sent with the next message
 }
@@ -39,6 +40,8 @@ type completion struct {
 	direct bool   // runs as soon as it is chosen (it takes no arguments)
 	arg    bool   // a command's argument ("model anthropic/…"), matched anywhere in the argument
 	group  string // the command's section, shown in the menu
+	// mention marks a path for an @mention (text is the path, a directory's ending in "/").
+	mention bool
 }
 
 func newEditor() *editor {
@@ -169,6 +172,14 @@ func (e *editor) moveMenu(d int) {
 func (e *editor) accept() (completion, bool) {
 	c := e.menu[e.menuSel]
 	e.menu, e.menuSel = nil, 0
+	if c.mention {
+		v := e.value()[:e.mentionAt] + "@" + c.text
+		if !strings.HasSuffix(c.text, "/") {
+			v += " " // a file is done; a directory goes on to its entries
+		}
+		e.setValue(v)
+		return c, false
+	}
 	if c.direct && c.args == "" {
 		e.setValue("/" + c.text)
 		return c, true
@@ -192,6 +203,9 @@ func (e *editor) menuView(width int) string {
 	for i := top; i < end; i++ {
 		c := e.menu[i]
 		name := "/" + c.text
+		if c.mention {
+			name = "@" + c.text
+		}
 		if c.args != "" {
 			name += " " + c.args
 		}
@@ -243,11 +257,13 @@ func (m *tuiModel) editorKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		// tab only completes; enter runs.
 		if len(e.menu) > 0 {
 			e.accept()
+			m.completeMentions()
 		}
 		return nil, true
 	case "enter":
 		if len(e.menu) > 0 {
 			if _, now := e.accept(); !now {
+				m.completeMentions() // into a directory: its entries
 				return nil, true
 			}
 		}
@@ -296,8 +312,29 @@ func (m *tuiModel) editorKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	e.ta, cmd = e.ta.Update(msg)
 	if e.value() != before {
 		e.complete(m.completions())
+		m.completeMentions()
 	}
 	return cmd, true
+}
+
+// completeMentions opens the menu of paths while the last word typed is an @mention, in a message that
+// is not a slash command.
+func (m *tuiModel) completeMentions() {
+	e := m.editor
+	v := e.value()
+	i := mentionStart(v)
+	if i < 0 || strings.HasPrefix(v, "/") {
+		return
+	}
+	menu := m.mentionCompletions(v[i+1:])
+	if len(menu) == 0 {
+		return
+	}
+	if v[i+1:] != "" && len(menu) == 1 && menu[0].text == v[i+1:] {
+		return // typed in full
+	}
+	e.menu, e.mentionAt = menu, i
+	e.menuSel = min(e.menuSel, len(menu)-1)
 }
 
 func plural(n int, word string) string {

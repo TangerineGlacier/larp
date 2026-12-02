@@ -148,7 +148,7 @@ func imagePaths(paste, cwd string) []string {
 	var out []string
 	for _, f := range fields {
 		if u, err := url.Parse(f); err == nil && u.Scheme == "file" {
-			f = u.Path
+			f = fileURLPath(u.Path)
 		}
 		if strings.HasPrefix(f, "~/") {
 			if home, err := os.UserHomeDir(); err == nil {
@@ -171,7 +171,16 @@ func imagePaths(paste, cwd string) []string {
 	return out
 }
 
-// splitShellWords splits s on unquoted, unescaped whitespace, removing the quotes and escapes.
+// fileURLPath is the file path a file URL's path names. On Windows that path is "/C:/dir/x.png".
+func fileURLPath(p string) string {
+	if runtime.GOOS == "windows" && len(p) >= 3 && p[0] == '/' && p[2] == ':' {
+		p = p[1:]
+	}
+	return filepath.FromSlash(p)
+}
+
+// splitShellWords splits s on unquoted, unescaped whitespace, removing the quotes and escapes. On
+// Windows a backslash is a path separator, so it escapes only a space (a dragged file's "my\ shot.png").
 func splitShellWords(s string) []string {
 	var (
 		out   []string
@@ -180,12 +189,13 @@ func splitShellWords(s string) []string {
 		esc   bool
 		any   bool
 	)
-	for _, r := range s {
+	runes := []rune(s)
+	for i, r := range runes {
 		switch {
 		case esc:
 			cur.WriteRune(r)
 			esc = false
-		case r == '\\' && quote != '\'':
+		case r == '\\' && quote != '\'' && (runtime.GOOS != "windows" || i+1 < len(runes) && runes[i+1] == ' '):
 			esc, any = true, true
 		case quote != 0 && r == quote:
 			quote = 0

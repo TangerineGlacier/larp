@@ -1717,3 +1717,108 @@ still picks which are asked about; asking per server first is left for later. To
 and may try to steer the classifier: the worst case is loading a tool, and every call is still judged by the
 permission layer. `tool_search`'s description (pi's) still says BM25, so the declaration and the prompt cache stay as
 they were.
+
+### D-112 Commands and files that print secrets ask ahead of the classifier; `/permissions dir` saves a directory (bugfixes, 2026-12-02)
+
+**Context.** The 2026-11-29 probe (`core/decide/testdata/probe/privileged.jsonl`) showed that auto mode allowed `env`,
+`printenv` (`read`, p=0.84 to 0.89), `security find-generic-password -s github -w` (`read`, p=0.66 from the last tier,
+which has no floor) and `cat /proc/self/environ` (`read`, p=0.89). Their output goes into the conversation. Gemini alone
+and d1 then Gemini gave the same wrong answers, so it is a classifier gap that no tier order fixes. Separately, a read
+just above the working directory always asks and "allow always" cannot name it (D-085), with no way to grant it short of
+editing `settings.json`.
+
+**Decision.**
+- `permission.secretOutput` names the simple commands whose output can hold credentials: `env` and `printenv` (not
+  `env NAME=value cmd`, which runs `cmd`, judged on its own) and the macOS `security` keychain subcommands
+  (`find-generic-password`, `find-internet-password`, `find-key`, `dump-keychain`, `export`, `export-keychain`,
+  `show-keychain-info`). They are treated like a credential path (D-085): asked about in ask and auto mode, whatever the
+  classifier says, and only a rule or grant that names the command (`bash(printenv)`) lets them run.
+- `SensitivePath` also covers keychains (`~/Library/Keychains`, `/Library/Keychains`, `~/.local/share/keyrings`), shell
+  and database histories (`.bash_history`, `.zsh_history`, `.zsh_sessions`, `.psql_history`, `.mysql_history`,
+  `.node_repl_history`, `.python_history`), `/etc/master.passwd` and `/proc/<pid>/environ`.
+- `/permissions dir <path>` saves `dir(<path>)` to `permissions.allow`. It refuses a missing path, a file, the
+  filesystem root and the whole home directory. Unlike "allow always", it can name a directory above the working
+  directory. `/approvals` lists and removes it.
+
+- Also asked about: `set` with no arguments, a bare `export`, `export -p`, `declare -p` and `declare -x` / `typeset -p`
+  (`bashparse` reads these declaration clauses as commands only when they list variables, not when they set one).
+- `thresholds.allow_floor` (default 0.7): an allow that rests on an answer below it asks, when the tier that gave the
+  answer has no floor of its own. By default that is the last tier, which had none: Gemini's `read` at p=0.66 for the
+  keychain dump stood. Set it to 0 to turn it off.
+
+- `ps` that prints the environment of the processes it lists (`ps e`, `ps eww`, `ps auxe`, `ps -E`, a format naming
+  `environ`) and `readonly -p` ask too; `ps`, `ps aux`, `ps -ef` do not.
+- Symlinks are followed before a path is judged: a path is inside the working directory only if it is where it leads,
+  and a link to a credential file is a credential. `@` mentions use the same check. (Before this the name alone was
+  judged, for the tools and for mentions.)
+
+**Consequences.** More asks when the last tier is unsure (a classifier answering `read` at p=0.65 now asks). A tier with
+a floor configured is not held to `allow_floor` as well.
+
+### D-113 `xargs` stays outside the rules; its refusal names `xargs` (bugfixes, 2026-12-02)
+
+**Context.** `ISSUES.md` #1 and #2: `... | xargs wc -l` asked about `wc -l`, which is on the read-only list, and there
+was no way to allow it.
+
+**Decision.** `xargs` is never allowed by a rule, as in `docs/permissions.md`. The read-only check needs every path a
+command names to be static and inside the working directory, and with `xargs` the arguments come from stdin, so a wrapped
+`cat` can read anything the earlier stage printed (`find / -name '*.pem' | xargs cat`). A carve-out would need the
+upstream stage to be proved read-only and bounded, for what `find ... -exec cmd {} +` already allows. The prompt now
+names `xargs` as the reason and points at `find -exec`.
+
+**Consequences.** A user who wants `xargs` can still allow it with a rule that names it (`bash(xargs)`), accepting that
+the arguments are not checked.
+
+### D-114 The larp command compacts with the model's summary by default; the digest merges instead of nesting (bugfixes, 2026-12-02)
+
+**Context.** A traced session (1.76M tokens in for 5.5k out, `ISSUES.md` #19) repeated work after every compaction: the
+same test file five times, the full `go test` 13 times. The default compactor was the digest (D-021), which makes no
+model call and keeps only requests, files, commands and the last reply. It never keeps what the model concluded, and a
+tool-calling model that writes little between calls leaves a last reply like "Let me look at the docs". The digest also
+nested the earlier summary under a new header each time and cut the embedded text from the head, so the oldest nests
+survived and the newest sections were lost.
+
+**Decision.**
+- The `larp` command's `--compactor` defaults to `summary` (D-047): the model is asked for the goal, decisions, files,
+  progress and open tasks, and the digest answers when the call fails, times out, is cut off or comes back empty, with a
+  warning. `--compactor digest` is the old default. `larp-rpc` and an embedder that names no compactor keep the digest.
+- The digest reads an earlier digest back (`digestFrom`) and merges: each list keeps its newest items (user requests 15,
+  files 40, commands 20, searches 15, assistant notes 8), the number dropped is counted ("N earlier omitted"), a command
+  that ran again is listed once with its last result, and a summary from another compactor is kept whole between markers.
+  The old nested format reads too. It never writes a second header.
+- "Assistant notes" holds the first line (400 runes) of each earlier assistant reply, not only the last, so some of what
+  the model said survives the digest.
+
+**Consequences.** Each compaction costs one model call, and on a slow local model the run pauses for it (the call is
+bounded by the summary's 2-minute timeout). The decision compactor (D-097) is unchanged: it falls back to whichever
+compactor the agent has, now the summary. Whether the summary is good enough on a small local model is not measured;
+`--compactor digest` is the way back.
+
+### D-115 "Allow always" for a file above the working directory offers the file's own directory (bugfixes, 2026-12-02)
+
+**Context.** `ISSUES.md` #12. D-085 raises a read outside the working directory to `external` and offers "allow always"
+as `dir(<directory>)`, but refused any directory above the working directory. So `cat ../PLAN.md` (a file in the parent,
+a common place for a plan or a shared config) asked every time, with no way to say yes for good, and a subagent
+re-asked on every read.
+
+**Decision.** When the call names a *file* outside the working directory, its own directory is offered even if it is above
+the working directory. A directory named in the call (`ls ..`), the filesystem root, the home directory and any directory
+above it are still not offered. The grant is `dir(<parent>)`, so it also covers the parent's other files and
+subdirectories; credentials there still ask (D-085, D-112). `/permissions dir <path>` saves the same rule without asking.
+
+**Consequences.** One answer opens a whole parent directory, which can be wider than the file. The dialog shows the rule
+it adds, and `/approvals` lists and removes it.
+
+### D-116 larp starts in auto mode when a classifier is set up (bugfixes, 2026-12-02)
+
+**Context.** With d1 and Gemini configured and the permission hook on, larp still started in `ask`, and the person had
+to press ⇧tab to get the classifier they had set up. Auto mode with no working classifier asks about everything ask mode
+does (D-081, D-085), so starting in it cannot allow more.
+
+**Decision.** `permission.Load`: with a decider (the permission hook is on with tiers), no `--permission-mode` and no
+`permissions.mode` in settings.json, the mode starts as `auto`. Any explicit choice, including `ask`, wins. Without a
+classifier the default is `ask`. `@` mentions are separate from this: a path the person names outside the working
+directory is attached (they named it), except credentials.
+
+**Consequences.** The first session after the hook is turned on behaves differently from before. A classifier that is
+down is said once in the transcript, and the header shows `(classifier down: asks)`.

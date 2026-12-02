@@ -29,7 +29,7 @@ const bashDescription = `Run a shell command in the working directory and return
 
 - Default timeout 120 seconds, at most 600 (timeoutSec). On timeout the whole process tree is killed.
 - Long output is cut to the first 200 and last 1800 lines (50 KB); the full output is saved to a file whose path is reported.
-- The result ends with [exit code: N]. A non-zero exit code is reported as an error.
+- The result ends with [exit code: N]. A non-zero exit code is reported as an error. The exit code of a pipe is that of its last command ("go test ./... | tail" exits 0 when the tests fail); put "set -o pipefail;" first to see a failure earlier in the pipe.
 - Commands run non-interactively (no terminal, no pager). Do not start editors or prompts; pass flags such as --yes or --no-pager instead.
 - Prefer read, grep, find, and ls over cat, grep, find, and ls in the shell.`
 
@@ -62,6 +62,9 @@ type BashDetails struct {
 	Truncated      bool   `json:"truncated"`
 	FullOutputPath string `json:"fullOutputPath,omitempty"`
 	DurationMs     int64  `json:"durationMs"`
+	// PipeMasksFailure is set when the exit code is 0 but a pipe hid what looks like a failure
+	// (go test ... | tail): the shell reports the last command of a pipe.
+	PipeMasksFailure bool `json:"pipeMasksFailure,omitempty"`
 }
 
 // Bash returns the bash tool.
@@ -115,6 +118,9 @@ func runBash(ctx context.Context, p bashParams, tc *contract.ToolContext) (contr
 		status = fmt.Sprintf("[killed by signal: %s]", or(res.Signal, "unknown"))
 	default:
 		status = fmt.Sprintf("[exit code: %d]", res.ExitCode)
+		if details.PipeMasksFailure = pipeMasksFailure(p.Command, text, res.ExitCode); details.PipeMasksFailure {
+			status += "\n" + pipeNote
+		}
 	}
 	if text == "" {
 		text = "(no output)"

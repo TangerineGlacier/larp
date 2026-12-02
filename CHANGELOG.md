@@ -5,6 +5,96 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **Start in auto mode when a classifier is set up** (D-116): with the permission hook on and nothing choosing a mode
+  (`--permission-mode`, `permissions.mode`), larp starts in `auto`, not `ask`. A classifier that cannot be opened makes
+  auto mode ask, so nothing runs that `ask` would have asked about.
+- **Select text with the mouse inside larp**: drag over the transcript (copied when you let go), double-click a word,
+  triple-click a line; the wheel scrolls while selecting and the edges scroll a drag. `/mouse off` still hands the mouse to
+  the terminal. `/clear` is `/new` under a clearer name (a clean screen and an empty context), and ctrl+l redraws the screen.
+- **`@` can name a path outside the working directory** (`@../PLAN.md`, `@~/x`, `@/tmp/y`): you typed it, so it is attached
+  and the transcript says it is outside. Credentials, and links that lead to them, are still never attached. (`@` had
+  refused anything outside; `Runtime.MayAttach` now returns whether the path is outside.)
+
+- **Fixed: `ps eww` and symlinks got past the secret checks** (D-112): `ps e`/`ps eww`/`ps auxe`/`ps -E` (they print every
+  process's environment) and `readonly -p` ask like `env` does. A path is now judged by where its symlinks lead: a link in
+  the project to `~/.ssh/id_rsa` is a credential, and one to a file outside the project is outside it, for the tools, shell
+  commands and `@` mentions. The digest quotes the last reply it keeps, so a reply with a line like `Files read:` is not read
+  back as a section.
+
+- **`/decide` sets up the decision layer in the TUI** (ISSUES.md #6): `/decide add gemini` or `/decide add <name> <type>
+  url=… model=… keyenv=…` saves a classifier backend to settings.json (checked as a start would), `/decide test [name]`
+  asks it about a read, a build and an `rm -rf /` and shows each answer's tier, probability and time, `/decide
+  permission <on|shadow|off> [tiers] [floors]` writes the permission hook's backends and floors to hooks.json (the
+  other keys of the file stay; a bad tier or floor is refused before anything is written), and `/decide remove <name>`
+  refuses a backend a hook uses. The hook policy applies from the next start. New: `decide.Probe`,
+  `policy.SetUserHook`, `policy.UserHook`, `app.Runtime.SaveDecideBackend`, `RemoveDecideBackend`, `TestDecideBackend`,
+  `SetHookTiers`.
+
+- **`@path` mentions in the prompt** (ISSUES.md #4): `@` opens a menu of the working directory's files and directories
+  (`.gitignore`, `.ignore`, `.git`, hidden entries and credentials left out; `@docs/` lists a directory, `@word`
+  searches by name), and a mentioned path is attached to the message: a file's contents (100 KB, not a binary) or a
+  directory's listing. It must pass what a `read` would: inside the working directory or an additional directory, no
+  credentials; otherwise the transcript says `Not attached @path: why`. New: `permission.Layer.MayAttach`,
+  `app.Runtime.MayAttach`.
+
+- **`/mouse [on|off]` gives text selection back to the terminal** (ISSUES.md #5): the TUI captures the mouse so the wheel
+  scrolls the transcript, which stops the terminal selecting text. `/mouse off` releases it (pgup and pgdn still
+  scroll); `/mouse` toggles. The command's text and the notice name the modifier that selects while the mouse is on
+  (Option on macOS, Shift elsewhere).
+
+- **Auto mode says what decides, and why it asked** (ISSUES.md #7, #8): the header shows the classifier's tiers
+  (`permissions: auto · d1→gemini`), or `(classifier down: asks)` / `(no classifier: asks)`; a backend that cannot be
+  opened (a missing `GEMINI_API_KEY`) is said once in the transcript, at start-up or when auto mode is switched on,
+  instead of only in `larp.log`. An asked call's reason names the next most probable tier
+  (`auto: external, asked; p=0.75 (next: read 0.24)`). New: `app.Runtime.ClassifierStatus`, `decide.Layer.Status`.
+
+- **Auto mode asks more about what it is unsure of, and about commands that list the environment** (ISSUES.md #18, D-112):
+  `set`, `export -p`, `declare -p` and the like ask like `env` does (`bashparse` had ignored `export` and `declare`
+  altogether, so they were never seen); and an allow that rests on a classifier answer under
+  `thresholds.allow_floor` (default 0.7) asks, where the tier that gave it has no floor of its own.
+
+- **"Allow always" for a read just above the working directory** (ISSUES.md #12, D-115): `cat ../PLAN.md` is now offered
+  `dir(<parent>)`, so it stops asking (and a subagent stops re-asking). Naming the parent itself (`ls ..`), the home
+  directory and anything above it are still not offered, and credentials still ask.
+
+- **Compaction keeps what the model concluded** (ISSUES.md #19, D-114): `larp` now compacts with the model's summary by
+  default (`--compactor summary`; it falls back to the digest with a warning when the call fails), so a long task no
+  longer repeats what it had already learned (a traced session ran the same test five times, and a full run 13 times).
+  `--compactor digest` keeps the old no-model-call behaviour. The digest, which is the fallback, no longer nests: each
+  compaction merges the earlier digest's lists with the new items, drops the oldest (counting them as "earlier omitted"),
+  lists a command once with its last result, and keeps what the assistant said along the way ("Assistant notes"), not
+  only its last reply. Summaries from the old nested format read back, and lose their repeated headers. The summary compactor's own text (it starts with the same header) is kept whole, not read as a digest and dropped:
+  a live run at a 10K window lost its goal this way and wandered off the task. The summary prompt asks for under 600 words,
+  since one cut off at the output limit is thrown away.
+
+- **`/export` says when a run ended at the turn limit** (ISSUES.md #20): the Markdown now ends with a "Turn limit" note,
+  as the live transcript does, instead of a blank `## larp` block that looked like the model gave up. The note is added
+  only while nothing has been said since the run ended.
+
+- **A pipe that hides a failure is flagged** (ISSUES.md #21): `go test ./... | tail` printed `FAIL` and `[exit code: 0]`,
+  and the compaction digest then recorded "exit 0". When a command exits 0 through a pipe and its output has a failure
+  line (`--- FAIL`, `FAIL`, `panic:`, a traceback, `npm ERR!`, ...), the result adds a note, `BashDetails.PipeMasksFailure`
+  is set, and the digest says "a pipe hid a failure". The exit code is unchanged: `pipefail` would turn `cmd | head`
+  into a SIGPIPE failure. The bash tool's description tells the model to put `set -o pipefail;` first to see it.
+
+- **`sed -n 'N,Mp' file` no longer asks** (ISSUES.md #3): a bare line-range print (`Np`, `N,Mp`, `N,$p`, `$p`) with `-n`
+  and no other flag only reads. Any other `sed` still asks.
+
+- **Fixed: the approval prompt for `... | xargs wc -l` blamed `wc -l`**, which is allowed (ISSUES.md #1): it now names
+  `xargs`, says why no rule allows it, and points at `find ... -exec wc -l {} +`. `xargs` stays outside the rules (D-113).
+
+- **Fixed: a long command no longer pushes the approval dialog's buttons off the screen** (ISSUES.md #10, #11): the
+  call's text is cut to the rows the terminal leaves (the title, buttons and hints always show, and the transcript keeps
+  three rows) and scrolls with pgup/pgdn or the wheel. A bash command over 40 lines was shown twice (in full, then as a
+  dim preview); it is shown once.
+
+- **Auto and ask mode ask about commands and files that print secrets** (D-112): `env`, `printenv`, the macOS `security`
+  keychain subcommands, keychains, shell and database histories and `/proc/<pid>/environ` always ask, whatever the
+  classifier says; only a rule that names the command lets them run. `/permissions dir <path>` saves a `dir(...)` rule
+  so reads in that directory stop asking, in every session. The eval harness (`go test -tags eval ./decide`) compiles
+  again (`candidate` renamed `evalCandidate` in `eval_test.go`), and `TestProbe` runs a labelled set through the
+  classifier tiers.
+
 - **`/providers`: the model is optional, and options follow** (TUI-034): instead of ticking models, type the model ID
   (or several); left empty, every model the server lists is taken and `/model` opens on them (a model named is switched
   to at once; a keyless server left empty has its models asked at each start). Then the options for those models: the

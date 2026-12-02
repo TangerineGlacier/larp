@@ -17,9 +17,14 @@ import (
 )
 
 func TestAlwaysScopes(t *testing.T) {
+	repo, elsewhere := filepath.Join(t.TempDir(), "repo"), filepath.Join(t.TempDir(), "abs", "x") // absolute on every OS
+	pathArgs := func(p string) json.RawMessage {
+		b, _ := json.Marshal(map[string]string{"path": p})
+		return b
+	}
 	rules := func(req contract.ApprovalRequest) []string {
 		var out []string
-		for _, s := range alwaysScopes(req, "/repo") {
+		for _, s := range alwaysScopes(req, repo) {
 			out = append(out, s.rule)
 		}
 		return out
@@ -32,8 +37,8 @@ func TestAlwaysScopes(t *testing.T) {
 		{contract.ApprovalRequest{ToolName: "bash", Rule: "bash(touch a.txt)"}, []string{"bash(touch a.txt)", "bash(touch)", "bash"}},
 		{contract.ApprovalRequest{ToolName: "bash", Rule: "bash(make)"}, []string{"bash(make)", "bash"}},
 		{contract.ApprovalRequest{ToolName: "bash", Rule: "bash(npm run build); bash(git add -A)"}, []string{"bash(npm run build); bash(git add -A)", "bash(npm run); bash(git add)", "bash"}},
-		{contract.ApprovalRequest{ToolName: "edit", Rule: "edit", Args: json.RawMessage(`{"path":"docs/a.md"}`)}, []string{"edit(/repo/docs)", "edit"}},
-		{contract.ApprovalRequest{ToolName: "write", Rule: "write", Args: json.RawMessage(`{"path":"/abs/x/y.txt"}`)}, []string{"write(/abs/x)", "write"}},
+		{contract.ApprovalRequest{ToolName: "edit", Rule: "edit", Args: pathArgs("docs/a.md")}, []string{"edit(" + filepath.Join(repo, "docs") + ")", "edit"}},
+		{contract.ApprovalRequest{ToolName: "write", Rule: "write", Args: pathArgs(filepath.Join(elsewhere, "y.txt"))}, []string{"write(" + elsewhere + ")", "write"}},
 		{contract.ApprovalRequest{ToolName: "mcp__x", Rule: "mcp__x"}, []string{"mcp__x"}},
 		{contract.ApprovalRequest{ToolName: "bash"}, nil},
 	} {

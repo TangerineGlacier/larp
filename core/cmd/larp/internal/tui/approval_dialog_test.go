@@ -2,6 +2,8 @@ package tui
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -305,5 +307,94 @@ func TestPreviewOfABackgroundCommand(t *testing.T) {
 	}
 	if got := previewCall("bash", []byte(`{"command":"ls"}`)); got.Summary != "bash" {
 		t.Errorf("bash preview %+v", got)
+	}
+}
+
+// longCommand is a heredoc of n lines, as a model writes a file through bash.
+func longCommand(n int) string {
+	var b strings.Builder
+	b.WriteString("cat > notes.md <<'EOF'\n")
+	for i := 1; i <= n; i++ {
+		fmt.Fprintf(&b, "line %03d of the heredoc\n", i)
+	}
+	b.WriteString("EOF")
+	return b.String()
+}
+
+// A command taller than the terminal does not push the buttons off the screen or squeeze the
+// transcript away: its text is cut to the rows left and scrolls (ISSUES.md #10).
+func TestTUIApprovalLongCommandKeepsTheButtonsAndScrolls(t *testing.T) {
+	t.Cleanup(func() { verifyNoLeaks(t) })
+	cmd := longCommand(60)
+	args, _ := json.Marshal(map[string]string{"command": cmd})
+	m, got := dialogModel(t, contract.ApprovalRequest{
+		ToolCallID: "call_1", ToolName: "bash", Args: args, Title: "Run a shell command?",
+		Message: cmd, Tier: "medium", Rule: "Bash(cat)", TimeoutMs: 300000,
+	})
+	view := plain(m.View().Content)
+	for _, want := range []string{"Run a shell command?", "line 001", "Allow once", "Allow always", "Deny", "y allow once", "denied automatically", "pgup/pgdn scroll"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("view lacks %q:\n%s", want, view)
+		}
+	}
+	if strings.Contains(view, "line 060") {
+		t.Errorf("the end of a 60-line command is shown without scrolling:\n%s", view)
+	}
+	if h := strings.Count(m.View().Content, "\n") + 1; h > 30 {
+		t.Errorf("the view is %d lines in a 30 line terminal", h)
+	}
+	if m.view.Height() < approvalMinTranscript {
+		t.Errorf("the transcript has %d rows", m.view.Height())
+	}
+	// A command shown once, not again as a preview.
+	if n := strings.Count(view, "line 001"); n != 1 {
+		t.Errorf("the command's first line is shown %d times:\n%s", n, view)
+	}
+
+	for range 10 {
+		m.Update(tea.KeyPressMsg{Code: tea.KeyPgDown})
+	}
+	view = plain(m.View().Content)
+	if !strings.Contains(view, "line 060") || strings.Contains(view, "line 001") {
+		t.Errorf("pgdown did not reach the end:\n%s", view)
+	}
+	if !strings.Contains(view, "Allow once") || !strings.Contains(view, "Deny") {
+		t.Errorf("the buttons went when scrolling:\n%s", view)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyPgUp})
+	if v := plain(m.View().Content); strings.Contains(v, "line 060") || !strings.Contains(v, "line 045") {
+		t.Errorf("pgup did not move back a page:\n%s", v)
+	}
+	// The wheel scrolls it too, and the dialog still answers.
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelUp})
+	m.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
+	select {
+	case r := <-got:
+		if r.Choice != contract.AllowOnce {
+			t.Errorf("answer %+v", r)
+		}
+	default:
+		t.Error("y did not answer the dialog")
+	}
+}
+
+// A command of over 40 lines is shown once, though the preview is capped at 40 (ISSUES.md #11).
+func TestTUIApprovalLongCommandIsNotShownTwice(t *testing.T) {
+	t.Cleanup(func() { verifyNoLeaks(t) })
+	cmd := longCommand(70)
+	args, _ := json.Marshal(map[string]string{"command": cmd})
+	m, _ := dialogModel(t, contract.ApprovalRequest{ToolCallID: "c", ToolName: "bash", Args: args, Message: cmd})
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 200}) // tall enough to show everything
+	view := plain(m.View().Content)
+	if n := strings.Count(view, "line 001"); n != 1 {
+		t.Errorf("first line shown %d times:\n%s", n, view)
+	}
+	if strings.Contains(view, "more lines") {
+		t.Errorf("a preview copy was added:\n%s", view)
+	}
+	// A message that does not quote the command still gets the preview.
+	m2, _ := dialogModel(t, contract.ApprovalRequest{ToolCallID: "c", ToolName: "bash", Args: args, Message: "writes a file"})
+	if v := plain(m2.View().Content); !strings.Contains(v, "line 001") {
+		t.Errorf("no preview of a command the message does not quote:\n%s", v)
 	}
 }

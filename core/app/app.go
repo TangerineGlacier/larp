@@ -29,6 +29,8 @@ import (
 	"github.com/TangerineGlacier/larp/core/catalog"
 	"github.com/TangerineGlacier/larp/core/compaction"
 	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/TangerineGlacier/larp/core/decide"
+	"github.com/TangerineGlacier/larp/core/decide/policy"
 	"github.com/TangerineGlacier/larp/core/decide/route"
 	"github.com/TangerineGlacier/larp/core/execenv"
 	"github.com/TangerineGlacier/larp/core/larptest"
@@ -103,6 +105,7 @@ type Runtime struct {
 	agent    *agent.Agent
 	skills   []prompt.Skill
 	perms    *permission.Layer
+	decide   *decide.Layer
 	tiers    route.Set
 	logger   *slog.Logger
 	notice   string
@@ -204,7 +207,7 @@ func Open(ctx context.Context, cfg Config) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	r.tiers, r.perms, r.bg = x.Tiers, x.Perms, x.Background
+	r.tiers, r.perms, r.bg, r.decide = x.Tiers, x.Perms, x.Background, x.Decide
 	opts.Extensions = append(opts.Extensions, x.List...)
 	if r.warmer = r.settings.CacheWarmer(); r.warmer != nil {
 		opts.Extensions = append(opts.Extensions, r.warmer) // after the breakpoints: it repeats the hinted request
@@ -374,6 +377,15 @@ func (r *Runtime) PermissionMode() permission.Mode { return r.perms.Mode() }
 // hooks.json with a backend. Without one, auto mode asks as ask mode does.
 func (r *Runtime) AutoModeReady() bool { return r.perms.AutoReady() }
 
+// ClassifierStatus is the state of the classifier behind auto mode (the permission hook): whether it
+// is on, its tiers, and why a backend it names cannot be opened.
+func (r *Runtime) ClassifierStatus() decide.Status {
+	if r.decide == nil {
+		return decide.Status{}
+	}
+	return r.decide.Status(policy.HookPermission)
+}
+
 // SetPermissionMode changes the permission mode for this session; it applies from the next tool
 // call.
 func (r *Runtime) SetPermissionMode(m permission.Mode) error { return r.perms.SetMode(m) }
@@ -455,7 +467,8 @@ func (r *Runtime) agentOptions(cfg Config) (agent.Options, error) {
 
 // NewCompactor returns the compactor --compactor names, set up from settings.json's compaction
 // settings: nil for "digest" (or ""), which the agent builds itself from the same settings, and a
-// summary compactor that keeps the same recent tail (keepRecentTokens) for "summary".
+// summary compactor that keeps the same recent tail (keepRecentTokens) for "summary". The larp
+// command defaults to "summary" (D-114); an embedder that names none gets the digest.
 func NewCompactor(name string, cs compaction.Settings) (contract.Compactor, error) {
 	switch name {
 	case "", "digest":

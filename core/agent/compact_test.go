@@ -103,8 +103,9 @@ func TestThresholdCompaction(t *testing.T) {
 	if _, ok := msgs[0].(*contract.CompactionSummaryMessage); !ok {
 		t.Fatalf("first message %#v", msgs[0])
 	}
-	if !strings.Contains(firstText(msgs[0]), "Summary of the conversation before that") {
-		t.Errorf("second compaction did not carry the first:\n%s", firstText(msgs[0]))
+	// The second compaction merges the first into one digest: one header, nothing nested.
+	if sum := firstText(msgs[0]); strings.Count(sum, "[Earlier conversation compacted") != 1 || strings.Contains(sum, "Summary of the conversation before that") {
+		t.Errorf("second compaction did not merge the first:\n%s", sum)
 	}
 	larptest.AssertConsistent(t, msgs)
 	// The session rebuilds the same in-context view and keeps the full history.

@@ -96,6 +96,9 @@ func TestPermissionDeciderJudgesTheTier(t *testing.T) {
 		{"low confidence is one tier riskier", policy.HookPolicy{Floors: []float64{0.8}}, "exec", 0.5, 0.9, permission.Ask, "auto: external, asked; p=0.50; not sure about exec (p=0.50 < 0.80), treated as external"},
 		{"low confidence read becomes exec", policy.HookPolicy{Floors: []float64{0.8}}, "read", 0.5, 0.9, permission.Allow, "auto: edit, allowed; p=0.50; not sure about read (p=0.50 < 0.80), treated as edit"},
 		{"destructive cannot get riskier", policy.HookPolicy{Floors: []float64{0.8}}, "destructive", 0.5, 0.9, permission.Ask, "auto: destructive, asked; p=0.50"},
+		{"an unsure answer from a tier with no floor asks", policy.HookPolicy{}, "read", 0.66, 0.9, permission.Ask, "auto: read, asked; p=0.66; only p=0.66 sure it is read (below 0.70), so asked"},
+		{"allow_floor is the policy's", policy.HookPolicy{Thresholds: map[string]float64{"allow_floor": 0.5}}, "read", 0.66, 0.9, permission.Allow, "auto: read, allowed; p=0.66"},
+		{"allow_floor 0 turns it off", policy.HookPolicy{Thresholds: map[string]float64{"allow_floor": 0}}, "read", 0.2, 0.9, permission.Allow, "auto: read, allowed; p=0.20"},
 		{"confidence at the floor is enough", policy.HookPolicy{Floors: []float64{0.8}}, "exec", 0.8, 0.9, permission.Allow, "auto: exec, allowed; p=0.80"},
 		{"a question's floors replace the hook's", policy.HookPolicy{Floors: []float64{0.8}, Questions: map[string]policy.QuestionPolicy{"tier": {Floors: []float64{0.5}}}}, "exec", 0.6, 0.9, permission.Allow, "auto: exec, allowed; p=0.60"},
 		{"intent is off by default: a mismatch is not asked about", policy.HookPolicy{}, "exec", 0.9, 0.05, permission.Allow, "auto: exec, allowed; p=0.90"},
@@ -183,7 +186,7 @@ func TestPermissionDeciderRecordsTheDecision(t *testing.T) {
 		t.Fatalf("%v %v", recs, err)
 	}
 	r := recs[0]
-	if r.Hook != "permission" || r.Action != "ask" || !r.Acted || r.Reason != "auto: external, asked; p=0.71" ||
+	if r.Hook != "permission" || r.Action != "ask" || !r.Acted || r.Reason != "auto: external, asked; p=0.71 (next: destructive 0.07)" ||
 		r.Subject.ToolCallID != "call_1" || r.Subject.Turn != 2 || r.Subject.RunID != "run_1" || r.Classification == nil ||
 		r.Error != "" || r.Probability != 0.71 {
 		t.Errorf("record %+v", r)
@@ -561,5 +564,34 @@ func TestShadowPermissionHookInAnAgent(t *testing.T) {
 	_, _, _, mock = runAuto(t, permission.ModeAsk, policy.ModeOn, "make build")
 	if mock.Calls() != 0 {
 		t.Errorf("%d classifications in ask mode with the hook on", mock.Calls())
+	}
+}
+
+// The reason an asked call carries names the next most probable tier, so the person can see how close
+// the call was to the other side (ISSUES.md #8); small probabilities are left out.
+func TestRunnerUpOf(t *testing.T) {
+	for name, tc := range map[string]struct {
+		probs map[string]float64
+		want  string
+	}{
+		"the second tier":    {map[string]float64{"external": 0.75, "read": 0.24, "edit": 0.01}, "read 0.24"},
+		"under five percent": {map[string]float64{"external": 0.97, "read": 0.03}, ""},
+		"no other tier":      {map[string]float64{"external": 1}, ""},
+		"none given":         {nil, ""},
+		"a tie is by name":   {map[string]float64{"external": 0.5, "read": 0.25, "edit": 0.25}, "edit 0.25"},
+	} {
+		if got := runnerUpOf(&contract.ChoiceAnswer{Choice: "external", Probabilities: tc.probs}); got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+	d := judgement{tier: "external", action: policy.ActionAsk, confidence: 0.75, runnerUp: "read 0.24"}
+	d.finish()
+	if d.reason != "auto: external, asked; p=0.75 (next: read 0.24)" {
+		t.Errorf("reason %q", d.reason)
+	}
+	d = judgement{tier: "read", action: policy.ActionAllow, confidence: 0.9, runnerUp: "edit 0.08"}
+	d.finish()
+	if d.reason != "auto: read, allowed; p=0.90" {
+		t.Errorf("an allow names no runner-up: %q", d.reason)
 	}
 }

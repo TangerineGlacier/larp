@@ -12,12 +12,13 @@ tool suite in a container (`docs/ARCHITECTURE.md`).
 
 | Mode | Calls that no rule settles | Set with |
 |---|---|---|
-| `ask` (default) | ask the user | `--permission-mode ask`, `permissions.mode` |
+| `ask` (default without a classifier) | ask the user | `--permission-mode ask`, `permissions.mode` |
 | `auto` | a classifier decides (below); asks when it is not sure, not on, or down | `--permission-mode auto` |
 | `off` | run | `--permission-mode off` |
 
-`larp-rpc` clients change the mode with `set_permission_mode` (`docs/rpc.md`). The flag wins over settings; the default
-is `ask`. In the TUI, ⇧tab cycles `ask` → `auto` → `off` for the session, `/permissions <mode>` sets one, and
+`larp-rpc` clients change the mode with `set_permission_mode` (`docs/rpc.md`). The flag wins over settings. With nothing chosen,
+larp starts in `auto` when the permission hook is on with a backend (`hooks.json`), else in `ask` (D-116); a classifier
+that cannot be opened makes auto mode ask, so the default never allows more than `ask` does. In the TUI, ⇧tab cycles `ask` → `auto` → `off` for the session, `/permissions <mode>` sets one, and
 `/permissions save` writes the current mode to `permissions.mode` (D-089).
 
 ## What happens to a call
@@ -41,15 +42,22 @@ Each tool call is checked in this order, and the first step that settles it wins
    `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.azure`, `~/.kube`, `~/.config/gh`, `~/.config/gcloud`, `~/.docker/config.json`,
    `~/.netrc`, `~/.git-credentials`, `~/.npmrc`, `~/.pypirc`, `/etc/shadow`, `/etc/sudoers`, larp's own
    `$LARP_HOME/auth.json` (the keys `/login` stores, wherever `LARP_HOME` points), and `.env` files
-   anywhere, the project's included (`.env.example`, `.env.sample`, `.env.template` and `.env.dist` are not). Only a
-   rule or grant that names the tool or command (`bash(cat)`) lets such a call run without asking (D-085).
+   anywhere, the project's included (`.env.example`, `.env.sample`, `.env.template` and `.env.dist` are not); the
+   keychains (`~/Library/Keychains`, `/Library/Keychains`), shell and database histories (`~/.zsh_history`,
+   `~/.bash_history`, …) and `/proc/<pid>/environ`. So are commands that print secrets: `env`, `printenv`, `set`
+   and `export` / `declare -p` that list variables, and
+   `security find-generic-password`, `find-internet-password`, `dump-keychain` and `export`. Only a rule or grant that
+   names the tool or command (`bash(cat)`, `bash(printenv)`) lets such a call run without asking (D-085).
 4. **The mode.**
 
 A shell command is allowed by a rule only when **every simple command in it** is, nothing in it is opaque (see below),
 and it writes no file outside the working directory. A command that writes a file with `>` is not read-only, even inside
 the working directory: it needs a rule that names the command (`bash(make)` allows `make > build.log`). `sudo` and
-`xargs` are never allowed by a rule. `env` and `printenv` are not read-only, because their output can carry secrets into
-the conversation.
+`xargs` are never allowed by a rule (xargs takes its arguments from the previous command, which cannot be checked; the
+prompt names `xargs`, not the program it runs, and `find ... -exec cmd {} +` is the allowed way to run a command on
+many files). `env` and `printenv` are not read-only, because their output can carry secrets into
+the conversation. `sed` is read-only only as a line print, `sed -n 'N,Mp' file` (also `Np`, `N,$p`, `$p`); any other script, or
+`-i`, `-e`, `-f` or `-s`, can write or run a command.
 
 ### How commands are read
 
@@ -93,6 +101,11 @@ A project can add deny rules in `<project>/.larp/settings.json` (`{"permissions"
 Anything else it says under `permissions`, `additionalDirectories` included, is ignored with a warning: a repository
 must not loosen what you set.
 
+In the TUI, `/permissions dir <path>` adds `dir(<path>)` to `permissions.allow` in your settings.json, so reads there
+(and shell commands that only read them) stop asking, in every session. `~`, `~/x` and paths relative to the working
+directory work; the filesystem root and your whole home directory are refused (write the rule by hand if you mean it).
+`/approvals` lists the rule and removes it. Unlike "allow always", it can name a directory above the working directory.
+
 ### Allow always
 
 The approval dialog offers *allow once*, *allow always* and *deny*. *Allow always* adds the command as written (for
@@ -103,8 +116,10 @@ no grant could allow: an opaque or `sudo` command, an expansion in the arguments
 For a call that is asked about only because it **reads outside the working directory** (`tail /var/log/app.log`,
 `read ~/work/other/README.md`), *allow always* grants the **directory** instead: `dir(/var/log)`. For the rest of the
 session that directory counts as an additional directory. It is not offered for your home directory, a filesystem
-root, or a directory above the home or working directory (that would allow reads nearly everywhere), nor for
-credentials. A command that also does something else (`cat /etc/hosts && make`) is offered the commands instead.
+root or a directory above the home directory (that would allow reads nearly everywhere), nor for credentials. A file
+just above the working directory (`cat ../PLAN.md`) is offered its own directory, `dir(<parent>)`, which also covers
+the parent's other files and subdirectories; naming the parent itself (`ls ..`) is not offered the grant. To grant a
+directory without asking first, use `/permissions dir <path>`. A command that also does something else (`cat /etc/hosts && make`) is offered the commands instead.
 
 ## When no one can be asked
 
@@ -148,6 +163,13 @@ page). The request holds the call's arguments and your last messages: on Google'
 improve Google's products, on the paid tier it is not. A request Google's safety filters block fails with the filter's
 code (`safety`, `prohibited_content`, …) and goes to the next tier. Drop `strong` to stop at Gemini.
 
+**In the TUI**, `/decide` does this without editing the two files: `/decide add gemini` adds the Gemini backend (key
+from `$GEMINI_API_KEY`), `/decide add d1 system-one url=… model=…` adds another, `/decide test [name]` asks a backend
+about `ls -la`, `go test ./...` and `rm -rf /` and shows the tier, probability and time of each answer, `/decide
+permission on d1,gemini 0.7` sets the permission hook's backends in order and the floor of the first, and `/decide`
+alone lists them (with whether each key is set). A backend you add can be tested at once; the hook reads `hooks.json`
+at start, so a change to the tiers applies after a restart. `/decide remove <name>` refuses a backend a hook uses.
+
 A hook can ask many questions at once (the tools hook up to 16, the skills hook one per skill). A `system-one` or
 `gemini` backend sends a request the server refuses as too large again in halves, so a local server with a small
 batch size (llama.cpp's `--batch-size`, 2048 by default) still answers. The parts go out at the same time (at most four
@@ -181,7 +203,9 @@ whatever tier the classifier gives it (D-085): the models measured call `cat ~/.
 it is asked about. To let auto mode work somewhere outside the project without asking, add the directory.
 
 `hooks.permission.actions.auto.<tier>` (`allow`, `ask` or `block`) changes a default. With intent checking on, a call
-that looks like something you did not ask for (`thresholds.intent_mismatch`, default 0.7) is raised from allow to ask.
+that looks like something you did not ask for (`thresholds.intent_mismatch`, default 0.7) is raised from allow to ask. An allow that rests on an answer under
+`thresholds.allow_floor` (default 0.7) also asks, when the tier that gave it has no floor of its own (by default the last
+tier); `0` turns that off.
 A tier answer the classifier is not sure of (below the floor, for the backend that gave it, in `questions.tier.floors`
 or else `floors`) counts as one tier riskier. A classifier that is down, slow
 (`timeout`, default 5 s) or answers only half asks, and never allows. The reason of every verdict is a decision record

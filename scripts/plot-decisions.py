@@ -149,6 +149,9 @@ def main(argv=None):
     ap.add_argument("--question", help="plot this question's probability instead of the decision's top probability")
     ap.add_argument("--ascii", action="store_true", help="print a text chart instead of an image (also the fallback without matplotlib)")
     args = ap.parse_args(argv)
+    # The text chart uses block characters; a Windows console or pipe defaults to a code page (cp1252) without them.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
 
     hooks, turns = collect(args.files, args.question)
     if args.ascii:

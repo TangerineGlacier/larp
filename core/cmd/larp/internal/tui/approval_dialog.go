@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"encoding/json"
 	"fmt"
 	"image/color"
 	"slices"
@@ -30,7 +31,14 @@ type approvalDialog struct {
 	scopes   []scope
 	scopeSel int
 	save     bool // also save the rule to settings.json
+	// scroll is the first row of the call's text (message and preview) that the dialog shows when
+	// the text does not fit the terminal; page is how many rows it shows, set by approvalView.
+	scroll, page int
 }
+
+// approvalMinTranscript is the rows of transcript kept above the dialog, so a long command
+// shortens the dialog's text, not the transcript (ISSUES.md #10).
+const approvalMinTranscript = 3
 
 // choiceLabel is how the dialog names a choice.
 func choiceLabel(c contract.ApprovalChoice) string {
@@ -112,6 +120,14 @@ func (m *tuiModel) approvalKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	if key == "ctrl+c" {
 		return nil, false
 	}
+	switch key {
+	case "pgup":
+		m.scrollApproval(d, -max(d.page-1, 1))
+		return nil, true
+	case "pgdown":
+		m.scrollApproval(d, max(d.page-1, 1))
+		return nil, true
+	}
 	if d.noting {
 		switch key {
 		case "enter":
@@ -165,7 +181,9 @@ func (m *tuiModel) approvalKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	return nil, true
 }
 
-// approvalView renders the open dialog in the input's place.
+// approvalView renders the open dialog in the input's place. The text of the call (the message and
+// the preview) gets the rows the terminal leaves after the title, the buttons and the hints, which
+// always stay visible; a longer text is scrolled with pgup and pgdown.
 func (m *tuiModel) approvalView() string {
 	d := m.dialogs[0]
 	inner := max(m.width-4, 20)
@@ -176,24 +194,27 @@ func (m *tuiModel) approvalView() string {
 	if d.req.Tier != "" {
 		title += " " + lipgloss.NewStyle().Foreground(tierColor(d.req.Tier)).Bold(true).Render("["+d.req.Tier+" risk]")
 	}
-	out := []string{title}
+	var body []string
 	if d.req.Message != "" {
-		out = append(out, strings.Split(lipgloss.NewStyle().Width(inner).Render(d.req.Message), "\n")...)
+		body = append(body, strings.Split(lipgloss.NewStyle().Width(inner).Render(d.req.Message), "\n")...)
 	}
 	// The preview adds what the message does not say: an edit's lines, a file's content, a
 	// command the message does not quote (the permission layer's message starts with it).
 	pv := previewCall(d.req.ToolName, d.req.Args)
-	if d.req.ToolName != "bash" || !strings.Contains(d.req.Message, strings.Join(pv.Lines, "\n")) {
+	if cmd, ok := commandOf(d.req.ToolName, d.req.Args); !ok || cmd == "" || !strings.Contains(d.req.Message, cmd) {
 		// The summary ("write a.txt (3 lines)") goes unless the message starts with what it says.
 		said := firstLine(d.req.Message)
-		out = append(out, previewView(pv, inner, said == "" || !strings.HasPrefix(pv.Summary, said))...)
+		body = append(body, previewView(pv, inner, said == "" || !strings.HasPrefix(pv.Summary, said))...)
 	}
+	var foot []string
 	switch {
 	case d.choosing:
-		out = append(out, scopeView(d)...)
+		foot = scopeView(d)
 	case d.noting:
-		out = append(out, "Tell the model why (optional):", d.note.View(),
-			keyHints("enter", "deny", "esc", "deny without a note"))
+		foot = []string{
+			"Tell the model why (optional):", d.note.View(),
+			keyHints("enter", "deny", "esc", "deny without a note"),
+		}
 	default:
 		var opts []string
 		for i, c := range d.offers {
@@ -210,13 +231,36 @@ func (m *tuiModel) approvalView() string {
 			hints = append(hints, "a", "always")
 		}
 		hints = append(hints, "n/esc", "deny", "enter", "choose")
-		out = append(out, strings.Join(opts, " "), keyHints(hints...))
+		foot = []string{strings.Join(opts, " "), keyHints(hints...)}
 	}
 	if d.req.TimeoutMs > 0 {
-		out = append(out, tuiFaintStyle.Render(fmt.Sprintf("denied automatically after %s without an answer", humanDuration(d.req.TimeoutMs))))
+		foot = append(foot, tuiFaintStyle.Render(fmt.Sprintf("denied automatically after %s without an answer", humanDuration(d.req.TimeoutMs))))
 	}
+	out := append([]string{title}, clipBody(d, body, m.height-3-2-1-len(foot)-approvalMinTranscript)...)
+	out = append(out, foot...)
 	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(tierColor(d.req.Tier)).
 		Padding(0, 1).Width(max(m.width, 12)).Render(strings.Join(out, "\n"))
+}
+
+// clipBody returns the rows of body that fit in rows (at least 2), scrolled by d.scroll, with a
+// line that says which rows these are when it had to cut.
+func clipBody(d *approvalDialog, body []string, rows int) []string {
+	rows = max(rows, 2)
+	if len(body) <= rows {
+		d.scroll, d.page = 0, len(body)
+		return body
+	}
+	shown := rows - 1 // the last row says where we are
+	d.page = shown
+	d.scroll = max(min(d.scroll, len(body)-shown), 0)
+	out := append([]string(nil), body[d.scroll:d.scroll+shown]...)
+	return append(out, tuiFaintStyle.Render(fmt.Sprintf("… rows %d-%d of %d · pgup/pgdn scroll",
+		d.scroll+1, d.scroll+shown, len(body))))
+}
+
+// scrollApproval moves the dialog's text by n rows (a page is d.page).
+func (m *tuiModel) scrollApproval(d *approvalDialog, n int) {
+	d.scroll = max(d.scroll+n, 0) // approvalView clamps it at the end
 }
 
 // humanDuration formats milliseconds as "30s" or "5m".
@@ -262,4 +306,18 @@ func previewView(p callPreview, width int, withSummary bool) []string {
 		out = append(out, tuiFaintStyle.Render(fmt.Sprintf("… %d more lines", more)))
 	}
 	return out
+}
+
+// commandOf is the shell command a bash or bg_start call runs.
+func commandOf(tool string, args json.RawMessage) (string, bool) {
+	if tool != "bash" && tool != "bg_start" {
+		return "", false
+	}
+	var a struct {
+		Command string `json:"command"`
+	}
+	if json.Unmarshal(args, &a) != nil {
+		return "", false
+	}
+	return strings.TrimSpace(a.Command), true
 }

@@ -384,6 +384,16 @@ func (r *Runtime) AllowRules() []string {
 	return r.perms.Allow()
 }
 
+// MayAttach says whether a file or directory may be attached to a message with an @mention: no credentials.
+// outside says it is outside the working directory and the additional directories (the person named it, so
+// it is allowed, and the transcript says so). why says what is wrong when it may not be.
+func (r *Runtime) MayAttach(abs string) (ok, outside bool, why string) {
+	if r.perms == nil {
+		return true, false, ""
+	}
+	return r.perms.MayAttach(r.env.CWD(), abs)
+}
+
 // AddAllowRule saves rule to settings.json's permissions.allow and applies it at once (TUI-013).
 // Rules go in the user's own settings only: a project's .larp/settings.json can only deny.
 func (r *Runtime) AddAllowRule(rule string) error {

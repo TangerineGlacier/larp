@@ -380,3 +380,32 @@ func TestBashAcceptsPiTimeoutName(t *testing.T) {
 		t.Errorf("%q", res.Content.Text())
 	}
 }
+
+// A pipe reports the last command's status, so `go test | tail` exits 0 on a failing run. The result
+// says so when the output looks like a failure (ISSUES.md #21).
+func TestBashNotesAPipeThatHidesAFailure(t *testing.T) {
+	needShell(t)
+	te := newEnv(t)
+	res := te.call(Bash(), bashArgs("printf -- '--- FAIL: TestX (0.00s)\\nFAIL\\n' | tail -5", ""))
+	text := res.Content.Text()
+	if res.IsError || !strings.Contains(text, "[exit code: 0]\n"+pipeNote) {
+		t.Errorf("no note on a pipe that hid a failure: %q", text)
+	}
+	if d := details[BashDetails](t, res); !d.PipeMasksFailure || d.ExitCode == nil || *d.ExitCode != 0 {
+		t.Errorf("details %+v", d)
+	}
+
+	for name, cmd := range map[string]string{
+		"a failure line, no pipe":     "printf 'FAIL\\n'",
+		"a pipe, nothing failed":      "printf 'ok\\nPASS\\n' | tail -5",
+		"a pipe, the word mid-line":   "printf 'this does not FAIL\\n' | cat",
+		"a list, not a pipe":          "printf 'FAIL\\n'; true",
+		"a pipe that really failed":   "printf 'FAIL\\n' | tail -1; exit 1",
+		"the pipe's last stage fails": "printf 'FAIL\\n' | grep nomatch",
+	} {
+		res := te.call(Bash(), bashArgs(cmd, ""))
+		if strings.Contains(res.Content.Text(), pipeNote) || details[BashDetails](t, res).PipeMasksFailure {
+			t.Errorf("%s: noted: %q", name, res.Content.Text())
+		}
+	}
+}
