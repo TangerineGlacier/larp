@@ -1030,9 +1030,11 @@ func TestSecretOutputIsAskedAboutWhateverTheClassifierSays(t *testing.T) {
 		t.Errorf("the classifier was asked about %d of them", len(spy.calls))
 	}
 	// Not secrets: a command run with extra variables, other security subcommands, other proc files.
-	for _, cmd := range []string{"env FOO=1 make", "security list-keychains", "security list-keychains export", "cat /proc/cpuinfo", "echo environ",
+	for _, cmd := range []string{
+		"env FOO=1 make", "security list-keychains", "security list-keychains export", "cat /proc/cpuinfo", "echo environ",
 		"ps", "ps aux", "ps -ef", "ps -e", "ps -p 1", "ps -o pid,comm", "ps ax", "readonly X=1",
-		"set -e", "set -euo pipefail", "export FOO=1", "export FOO", "declare -r X=1", "declare -x FOO=1", "declare -f", "typeset -i n=3"} {
+		"set -e", "set -euo pipefail", "export FOO=1", "export FOO", "declare -r X=1", "declare -x FOO=1", "declare -f", "typeset -i n=3",
+	} {
 		if d := h.bash(cmd); kind(d) != "allow" {
 			t.Errorf("%q: %s, want allow", cmd, kind(d))
 		}
@@ -1177,8 +1179,12 @@ func TestSymlinksAreFollowedBeforeChecking(t *testing.T) {
 	h := &harness{t: t, home: home, cwd: cwd, layer: l, api: &fakeAPI{cwd: cwd}}
 	h.setup()
 	for _, tc := range []struct{ cmd, want string }{
-		{"cat real.txt", "allow"}, {"cat alias", "allow"},
-		{"cat key", "ask"}, {"cat notes", "ask"}, {"cat outdir/notes.txt", "ask"}, {"ls outdir", "ask"},
+		{"cat real.txt", "allow"},
+		{"cat alias", "allow"},
+		{"cat key", "ask"},
+		{"cat notes", "ask"},
+		{"cat outdir/notes.txt", "ask"},
+		{"ls outdir", "ask"},
 	} {
 		if d := h.bash(tc.cmd); kind(d) != tc.want {
 			t.Errorf("%q: %s, want %s", tc.cmd, kind(d), tc.want)

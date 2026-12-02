@@ -211,8 +211,10 @@ func (m *tuiModel) approvalView() string {
 	case d.choosing:
 		foot = scopeView(d)
 	case d.noting:
-		foot = []string{"Tell the model why (optional):", d.note.View(),
-			keyHints("enter", "deny", "esc", "deny without a note")}
+		foot = []string{
+			"Tell the model why (optional):", d.note.View(),
+			keyHints("enter", "deny", "esc", "deny without a note"),
+		}
 	default:
 		var opts []string
 		for i, c := range d.offers {
