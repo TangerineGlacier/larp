@@ -8,7 +8,8 @@
   </picture>
 </a>
 
-### A minimal, extensible coding agent for your terminal, written in Go on the [Charm](https://charm.sh) ecosystem.
+### The coding agent with a second, faster brain.
+#### Small System One decision models judge every step, so the big model only does the thinking.
 
 <a href="https://github.com/TangerineGlacier/larp/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/TangerineGlacier/larp/ci.yml?branch=main&style=for-the-badge&label=CI&logo=githubactions&logoColor=CDD6F4&labelColor=1E1E2E&color=A6E3A1"></a>
 <a href="core/go.mod"><img alt="Go version" src="https://img.shields.io/github/go-mod/go-version/TangerineGlacier/larp?filename=core%2Fgo.mod&style=for-the-badge&logo=go&logoColor=CDD6F4&labelColor=1E1E2E&color=74C7EC"></a>
@@ -19,7 +20,7 @@
 <a href="https://github.com/TangerineGlacier/larp/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/TangerineGlacier/larp?style=for-the-badge&logo=github&logoColor=CDD6F4&labelColor=1E1E2E&color=F9E2AF"></a>
 <a href="https://github.com/TangerineGlacier/larp/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/TangerineGlacier/larp?style=for-the-badge&labelColor=1E1E2E&color=FAB387"></a>
 
-**[Install](#-install)** · **[Quick start](#-quick-start)** · **[TUI](#%EF%B8%8F-using-the-tui)** · **[Models](#-models)** · **[Permissions](#%EF%B8%8F-permissions)** · **[Config](#%EF%B8%8F-configuration)** · **[Docs](docs/DOCUMENTATION.md)**
+**[Decision layer](#-the-decision-layer)** · **[Install](#-install)** · **[Quick start](#-quick-start)** · **[TUI](#%EF%B8%8F-using-the-tui)** · **[Models](#-models)** · **[Permissions](#%EF%B8%8F-permissions)** · **[Config](#%EF%B8%8F-configuration)** · **[Docs](docs/DOCUMENTATION.md)**
 
 </div>
 
@@ -28,8 +29,91 @@
   <img alt="" src=".github/assets/divider-light.svg" width="100%">
 </picture>
 
-Give `larp` a task. It talks to a model, reads and edits your code, runs commands, and shows its work as it goes. Every
-change it makes passes through a permission layer that asks you first, so it never does more than you allow.
+Give `larp` a task. It talks to a model, reads and edits your code, runs commands, and shows its work as it goes.
+
+What sets it apart is the **decision layer**. Other harnesses ask one large model to do everything: write the code, and
+also decide whether a command is safe, whether the work went wrong, which old output to forget. larp hands those
+decisions to **System One models**: small, fast classifiers that answer a closed question with a calibrated probability
+in tens of milliseconds, without generating a word. The large model reasons. The small ones judge, at every step, and
+cheaply enough that nothing has to be skipped.
+
+## 🧠 The decision layer
+
+Every decision is a hook that asks a classifier a yes-or-no, multiple-choice or score question, and acts only when the
+answer is confident enough.
+
+| Hook | The question it asks | What it does with the answer |
+|---|---|---|
+| 🛡️ **`permission`** | How risky is this tool call: `read`, `edit`, `exec`, `external` or `destructive`? | Powers `auto` mode: routine calls run, risky or uncertain ones still ask you |
+| 🧭 **`route`** | How hard is the step you just asked for, from trivial to very hard? | Sends it to the `small`, `mid` or `frontier` model, keeping the prompt cache where it can |
+| 🚨 **`escalate`** | Did the model ignore a failing test, change what you didn't ask for, or claim a success the output contradicts? | Moves the session to the frontier model and has it fix the problem before reporting |
+| ✂️ **`evict`** | Is this old tool output still needed? | Replaces stale results with a one-line stub that says how to get them back |
+| 🗜️ **`compact`** | Should each old message be kept word for word, summarized or dropped? | Compacts message by message instead of summarizing everything |
+
+### Why it works
+
+- **Fast enough to ask every time.** A 2B System One model on a laptop answers a permission question in **77 ms** (p50).
+- **Probabilities, not prose.** Answers come with real confidence, so every hook has a floor. Below it, the question goes
+  to the next, stronger backend: a local System One model first, a hosted decision model next, a large model last.
+- **Fails safe.** A classifier that is down, slow or unsure never acts: permission asks you, routing and eviction do
+  nothing, compaction falls back to the normal compactor.
+- **Hard to fool.** The permission classifier never sees the model's text or any tool output, so a prompt injection in a
+  README cannot talk it into anything. Paths outside the project and credentials always count as risky.
+- **Trust, then verify.** Every hook starts in `shadow` mode: it decides and records what it *would* have done, and
+  changes nothing. Read the log with `larp decisions <session>`, replay any recorded session against a new policy with
+  `larp replay <session> --policy hooks.json`, and turn a hook `on` when you agree with it.
+
+### Measured, not promised
+
+On 51 hand-labelled tool calls (`core/decide/testdata/bakeoff/REPORT.md`):
+
+| Permission backends | Risk tier accuracy | p50 latency | `external` calls let through (of 17) |
+|---|---|---|---|
+| d1 (2B System One) alone | 82.4% | 77 ms | 5 |
+| **d1 → Qwen 27B, floor 0.7** | **90.2%** | **92 ms** | **1** |
+| Qwen 27B alone | 96.1% | 2.9 s | 0 |
+
+A small model in front keeps two thirds of the calls off the large one at nearly the small model's speed. With Gemini's
+decision model as the second tier, the result is the same at about **$0.009 per 1,000 decisions**. No setup let a
+destructive call through. The full results, including a separate 233-call gate, are in
+[`docs/permissions.md`](docs/permissions.md#how-well-does-auto-mode-work).
+
+### Turning it on
+
+Name your backends in `~/.larp/settings.json` (`system-one`, `llama-server`, `gemini` or `chat`):
+
+```json
+{
+  "decide": { "backends": {
+    "d1":     { "type": "system-one", "url": "http://127.0.0.1:8080/v1", "apiKey": "local",
+                "model": "LiquidAI/d1-2B-GGUF:Q8_0", "provider": "llama.cpp" },
+    "gemini": { "type": "gemini", "apiKeyEnv": "GEMINI_API_KEY" }
+  } },
+  "models": { "tiers": {
+    "small": "google/gemini-4-argon:low",
+    "mid": "anthropic/claude-sonnet-5-5",
+    "frontier": "anthropic/claude-opus-5-5:high"
+  } }
+}
+```
+
+Then choose which hooks act in `~/.larp/hooks.json`:
+
+```json
+{
+  "hooks": {
+    "permission": { "mode": "on",     "tiers": ["d1", "gemini"], "floors": [0.7] },
+    "route":      { "mode": "on",     "tiers": ["d1"] },
+    "escalate":   { "mode": "on",     "tiers": ["d1", "gemini"] },
+    "evict":      { "mode": "shadow", "tiers": ["d1"] },
+    "compact":    { "mode": "shadow", "tiers": ["d1"], "timeout": "20s" }
+  }
+}
+```
+
+and run `larp --permission-mode auto`. A ready-made pair is in [`core/examples/autoperm/`](core/examples/autoperm/).
+More in [`docs/permissions.md`](docs/permissions.md), [`docs/routing.md`](docs/routing.md) and
+[`docs/context.md`](docs/context.md).
 
 ## ✨ Features
 
@@ -73,8 +157,9 @@ Send research to child agents, load skills in the Agent Skills format, and give 
 </td>
 <td valign="top">
 
-### 🧭 Smart model routing (optional)
-Small decision models can approve routine tool calls, move hard steps to a stronger model, and keep long sessions small.
+### 🧠 A System One decision layer
+Small, fast classifiers approve routine tool calls, route each step to the right model, catch work that went wrong,
+and keep long sessions small. [More above](#-the-decision-layer).
 
 </td>
 </tr>
@@ -204,7 +289,7 @@ refreshed in the background at most every 8 hours. The request carries nothing a
 | Mode | Behaviour |
 |---|---|
 | 🟢 `ask` (default) | Reads and read-only commands run. Everything else asks |
-| 🟡 `auto` | A classifier decides. Risky or uncertain calls still ask |
+| 🟡 `auto` | A System One classifier decides ([decision layer](#-the-decision-layer)). Risky or uncertain calls still ask |
 | 🔴 `off` | Nothing asks. Hard deny rules still apply |
 
 Set the mode with `--permission-mode`, or save it in `~/.larp/settings.json`:
