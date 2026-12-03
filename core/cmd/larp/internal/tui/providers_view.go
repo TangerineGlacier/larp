@@ -11,9 +11,9 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/TangerineGlacier/larp/core/app"
-	"github.com/TangerineGlacier/larp/core/bifrostx"
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/app"
+	"github.com/code-larp/larp/core/bifrostx"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // /providers (TUI-033, TUI-034): add, edit and remove the OpenAI-compatible providers of

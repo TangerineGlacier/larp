@@ -5,7 +5,7 @@
 // so a binary opens a model with contract.OpenProvider("anthropic", "claude-sonnet-5-5") after a
 // blank import:
 //
-//	import _ "github.com/TangerineGlacier/larp/core/bifrostx"
+//	import _ "github.com/code-larp/larp/core/bifrostx"
 //
 // API keys come from the usual environment variables (ANTHROPIC_API_KEY, OPENAI_API_KEY, …),
 // read when a request is made. New builds a Client with its own keys, endpoints and logger, for

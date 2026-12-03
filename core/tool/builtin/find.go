@@ -14,10 +14,10 @@ import (
 
 	"github.com/bmatcuk/doublestar/v4"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/execenv"
-	"github.com/TangerineGlacier/larp/core/internal/toolbin"
-	"github.com/TangerineGlacier/larp/core/tool"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/execenv"
+	"github.com/code-larp/larp/core/internal/toolbin"
+	"github.com/code-larp/larp/core/tool"
 )
 
 const findDefaultLimit = 1000

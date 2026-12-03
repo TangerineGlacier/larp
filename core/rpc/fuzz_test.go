@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/larptest"
 )
 
 // FuzzServeLine: any input line gets exactly one response (blank lines none), every

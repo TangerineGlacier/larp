@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/session"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/session"
 )
 
 func TestErrorMapping(t *testing.T) {

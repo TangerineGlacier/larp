@@ -5,6 +5,8 @@ format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md
 
 ## Unreleased
 
+- **Module path is `github.com/code-larp/larp/core`** (D-117), matching the repository's new home. Importers replace
+  `github.com/TangerineGlacier/larp` with `github.com/code-larp/larp` in their imports.
 - **Start in auto mode when a classifier is set up** (D-116): with the permission hook on and nothing choosing a mode
   (`--permission-mode`, `permissions.mode`), larp starts in `auto`, not `ask`. A classifier that cannot be opened makes
   auto mode ask, so nothing runs that `ask` would have asked about.

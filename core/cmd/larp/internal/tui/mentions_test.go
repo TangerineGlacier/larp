@@ -9,8 +9,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/larptest"
 )
 
 // mentionModel is a TUI model whose working directory holds a small project.

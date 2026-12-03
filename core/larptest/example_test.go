@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/larptest"
 )
 
 // MockProvider scripts the model, turn by turn, and records every request.

@@ -14,10 +14,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/bifrostx"
-	"github.com/TangerineGlacier/larp/core/catalog"
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/settings"
+	"github.com/code-larp/larp/core/bifrostx"
+	"github.com/code-larp/larp/core/catalog"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/settings"
 )
 
 // Local model servers: llama.cpp's llama-server and LM Studio are providers of their own, with no

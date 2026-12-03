@@ -20,11 +20,11 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/atotto/clipboard"
 
-	"github.com/TangerineGlacier/larp/core/agent"
-	"github.com/TangerineGlacier/larp/core/app"
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/subagent"
-	"github.com/TangerineGlacier/larp/core/teabridge"
+	"github.com/code-larp/larp/core/agent"
+	"github.com/code-larp/larp/core/app"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/subagent"
+	"github.com/code-larp/larp/core/teabridge"
 )
 
 type clipboardCopiedMsg struct {

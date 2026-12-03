@@ -37,13 +37,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/bifrostx" // registers the providers a "chat" candidate opens
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/decide/classify"
-	"github.com/TangerineGlacier/larp/core/decide/decisionlog"
-	"github.com/TangerineGlacier/larp/core/decide/policy"
-	"github.com/TangerineGlacier/larp/core/permission"
-	"github.com/TangerineGlacier/larp/core/settings"
+	"github.com/code-larp/larp/core/bifrostx" // registers the providers a "chat" candidate opens
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/decide/classify"
+	"github.com/code-larp/larp/core/decide/decisionlog"
+	"github.com/code-larp/larp/core/decide/policy"
+	"github.com/code-larp/larp/core/permission"
+	"github.com/code-larp/larp/core/settings"
 )
 
 const (

@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/agent"
-	"github.com/TangerineGlacier/larp/core/cache"
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/code-larp/larp/core/agent"
+	"github.com/code-larp/larp/core/cache"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/larptest"
 )
 
 // recorder answers warm requests and keeps them.

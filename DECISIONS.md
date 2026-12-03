@@ -584,6 +584,7 @@ first tag, so `go get github.com/TangerineGlacier/larp/core@core/v1.0.0-rc.1` re
 coverage gates. Go module paths are case-sensitive: importers must write `TangerineGlacier` with that capitalisation.
 Teammates replace `github.com/sreevatsansridhar/larp/core` with the new path in their imports (one `sed`); nothing else
 changes. Replaces D-002 and D-057.
+**Superseded by D-117 (2026-12-03):** the module is `github.com/code-larp/larp/core`.
 
 ### D-068 Settings and model resolution follow pi, for both binaries (CORE-085, 2026-11-13)
 `core/settings` (layer 4) reads `$LARP_HOME/settings.json` with pi's field names (`defaultProvider`, `defaultModel`,
@@ -1822,3 +1823,18 @@ directory is attached (they named it), except credentials.
 
 **Consequences.** The first session after the hook is turned on behaves differently from before. A classifier that is
 down is said once in the transcript, and the header shows `(classifier down: asks)`.
+
+### D-117 Module path `github.com/code-larp/larp/core` **[contract]** (release cleanup, 2026-12-03)
+
+**Context.** The repository moved from `TangerineGlacier/larp` to `code-larp/larp`. GitHub redirects the old URLs, but
+the Go module path must match the repository it is fetched from, so `go get` of the old path would break whenever the
+redirect stops, and the badges and links in the README pointed at the old owner.
+
+**Decision.** The module is `github.com/code-larp/larp/core` (and `code-larp/larp/tools`, `code-larp/larp/spikes/bifrost-m0`).
+Changed in every `go.mod`, every import, the archtest `Module` constant, the linter's local prefix, the coverage gates
+and the README and docs. The historical records (this file, the changelogs, `docs/SPRINT_PLAN.md`, `docs/tickets/`)
+keep the old path where they describe what was true then. Replaces D-067.
+
+**Consequences.** A breaking change for anyone importing the module: replace `github.com/TangerineGlacier/larp` with
+`github.com/code-larp/larp` in imports (one `sed`). `core/v1.0.0-rc.1` was tagged under the old path; the next tag is
+the first under the new one. `ContractVersion` does not change, since nothing under `core/contract/` did.

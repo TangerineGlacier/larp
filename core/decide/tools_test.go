@@ -11,13 +11,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TangerineGlacier/larp/core/agent"
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/decide/classify"
-	"github.com/TangerineGlacier/larp/core/decide/decisionlog"
-	"github.com/TangerineGlacier/larp/core/decide/policy"
-	"github.com/TangerineGlacier/larp/core/larptest"
-	"github.com/TangerineGlacier/larp/core/tool"
+	"github.com/code-larp/larp/core/agent"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/decide/classify"
+	"github.com/code-larp/larp/core/decide/decisionlog"
+	"github.com/code-larp/larp/core/decide/policy"
+	"github.com/code-larp/larp/core/larptest"
+	"github.com/code-larp/larp/core/tool"
 )
 
 // hidden is a deferred tool; shown is an active one.

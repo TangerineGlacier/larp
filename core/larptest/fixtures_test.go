@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 func TestFixtureNames(t *testing.T) {

@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/TangerineGlacier/larp/core/compaction"
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/compaction"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // Digest replaces older messages with a deterministic summary and keeps the recent ones.

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TangerineGlacier/larp/core/bifrostx"
-	"github.com/TangerineGlacier/larp/core/catalog"
-	"github.com/TangerineGlacier/larp/core/settings"
+	"github.com/code-larp/larp/core/bifrostx"
+	"github.com/code-larp/larp/core/catalog"
+	"github.com/code-larp/larp/core/settings"
 )
 
 // fakeServer answers GETs of the paths in routes with their JSON; others are 404.

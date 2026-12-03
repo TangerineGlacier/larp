@@ -8,7 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/code-larp/larp/core/larptest"
 )
 
 // hexOf writes a colour as "#RRGGBB".

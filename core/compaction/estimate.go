@@ -1,7 +1,7 @@
 package compaction
 
 import (
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // Estimation constants. The estimate is deliberately simple: providers report exact

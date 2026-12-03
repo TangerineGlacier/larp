@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/TangerineGlacier/larp/core/settings"
+	"github.com/code-larp/larp/core/settings"
 )
 
 // TestBuildExtensionsIncludesMCPAndToolSearch checks that the shared builder, which the TUI and

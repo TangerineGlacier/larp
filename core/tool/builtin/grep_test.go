@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // backends runs a subtest per available grep/find backend. The same assertions must hold

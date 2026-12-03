@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/larptest"
-	"github.com/TangerineGlacier/larp/core/tool"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/larptest"
+	"github.com/code-larp/larp/core/tool"
 )
 
 // schedTool is a tool with a fixed concurrency whose behaviour is a function of its "id"

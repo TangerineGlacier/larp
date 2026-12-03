@@ -11,11 +11,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/TangerineGlacier/larp/core/cache"
-	"github.com/TangerineGlacier/larp/core/catalog"
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/extension"
-	"github.com/TangerineGlacier/larp/core/tool"
+	"github.com/code-larp/larp/core/cache"
+	"github.com/code-larp/larp/core/catalog"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/extension"
+	"github.com/code-larp/larp/core/tool"
 )
 
 // runState is the per-run bookkeeping of runLoop.

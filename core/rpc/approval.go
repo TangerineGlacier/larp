@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // DefaultApprovalTimeout is how long a client has to answer a question about a tool call when

@@ -15,7 +15,7 @@ import (
 )
 
 // Module is the import path of the core module.
-const Module = "github.com/TangerineGlacier/larp/core"
+const Module = "github.com/code-larp/larp/core"
 
 // Package is the subset of `go list -json` output the rules need.
 type Package struct {

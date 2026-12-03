@@ -14,12 +14,12 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/TangerineGlacier/larp/core/agent"
-	"github.com/TangerineGlacier/larp/core/compaction"
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/permission"
-	"github.com/TangerineGlacier/larp/core/settings"
-	"github.com/TangerineGlacier/larp/core/subagent"
+	"github.com/code-larp/larp/core/agent"
+	"github.com/code-larp/larp/core/compaction"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/permission"
+	"github.com/code-larp/larp/core/settings"
+	"github.com/code-larp/larp/core/subagent"
 )
 
 // The settings view (/settings, TUI-021): the settings people change most, by section, each with

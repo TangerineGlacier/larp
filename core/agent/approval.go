@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/tool"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/tool"
 )
 
 // approverBox lets an atomic.Pointer hold an interface value.

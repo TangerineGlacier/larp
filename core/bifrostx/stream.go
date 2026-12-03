@@ -5,7 +5,7 @@ import (
 
 	"github.com/maximhq/bifrost/core/schemas"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // converter turns Bifrost's chat stream chunks into larp provider events. Bifrost streams OpenAI-

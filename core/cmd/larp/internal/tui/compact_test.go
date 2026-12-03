@@ -11,10 +11,10 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/TangerineGlacier/larp/core/app"
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/larptest"
-	"github.com/TangerineGlacier/larp/core/permission"
+	"github.com/code-larp/larp/core/app"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/larptest"
+	"github.com/code-larp/larp/core/permission"
 )
 
 // TestCompactCommand (TUI-029): /compact compacts now and says by how much; it is refused while

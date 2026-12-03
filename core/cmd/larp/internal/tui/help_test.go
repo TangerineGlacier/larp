@@ -7,7 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/code-larp/larp/core/larptest"
 )
 
 func TestHelpIsGenerated(t *testing.T) {

@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/larptest"
-	"github.com/TangerineGlacier/larp/core/session"
-	"github.com/TangerineGlacier/larp/core/tool"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/larptest"
+	"github.com/code-larp/larp/core/session"
+	"github.com/code-larp/larp/core/tool"
 )
 
 // planCompactor returns a fixed plan (one summary text per run, "S1", "S2", ... in order).

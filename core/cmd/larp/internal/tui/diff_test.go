@@ -9,7 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/code-larp/larp/core/larptest"
 )
 
 func details(t *testing.T, v any) json.RawMessage {

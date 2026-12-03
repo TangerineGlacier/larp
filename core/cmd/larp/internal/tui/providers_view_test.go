@@ -11,10 +11,10 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/TangerineGlacier/larp/core/app"
-	"github.com/TangerineGlacier/larp/core/bifrostx"
-	"github.com/TangerineGlacier/larp/core/permission"
-	"github.com/TangerineGlacier/larp/core/settings"
+	"github.com/code-larp/larp/core/app"
+	"github.com/code-larp/larp/core/bifrostx"
+	"github.com/code-larp/larp/core/permission"
+	"github.com/code-larp/larp/core/settings"
 )
 
 // fakeServer is an OpenAI-compatible server: GET /v1/models lists tiny, big and an embedding

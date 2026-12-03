@@ -32,11 +32,11 @@ import (
 	"text/tabwriter"
 	"time"
 
-	_ "github.com/TangerineGlacier/larp/core/bifrostx" // registers the real providers
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/execenv"
-	"github.com/TangerineGlacier/larp/core/headless"
-	"github.com/TangerineGlacier/larp/core/larptest"
+	_ "github.com/code-larp/larp/core/bifrostx" // registers the real providers
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/execenv"
+	"github.com/code-larp/larp/core/headless"
+	"github.com/code-larp/larp/core/larptest"
 )
 
 const (

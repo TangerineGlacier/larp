@@ -12,9 +12,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/TangerineGlacier/larp/core/bifrostx"
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/settings"
+	"github.com/code-larp/larp/core/bifrostx"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/settings"
 )
 
 // fakeOpenAI is an OpenAI-compatible server that streams one reply and records what it was sent.

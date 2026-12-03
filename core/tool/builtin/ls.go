@@ -8,8 +8,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/tool"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/tool"
 )
 
 const lsMaxEntries = 500

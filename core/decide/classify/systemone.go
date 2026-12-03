@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // SystemOneAPI is the ClassifyResult.API of SystemOne, as in pi.

@@ -12,8 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/internal/bashparse"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/internal/bashparse"
 )
 
 // GrantEntryType is the custom session entry type that records an "allow always" answer, so

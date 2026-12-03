@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/TangerineGlacier/larp/core/internal/routeeval"
+	"github.com/code-larp/larp/core/internal/routeeval"
 )
 
 // rpcServe runs larp-rpc's command in process, for the routing eval (CORE-108).

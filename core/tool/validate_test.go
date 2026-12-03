@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 var editSpec = contract.ToolSpec{Name: "edit", Description: "edit", InputSchema: json.RawMessage(`{

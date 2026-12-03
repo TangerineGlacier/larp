@@ -18,12 +18,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/cache"
-	"github.com/TangerineGlacier/larp/core/compaction"
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/decide/classify"
-	"github.com/TangerineGlacier/larp/core/decide/route"
-	"github.com/TangerineGlacier/larp/core/permission"
+	"github.com/code-larp/larp/core/cache"
+	"github.com/code-larp/larp/core/compaction"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/decide/classify"
+	"github.com/code-larp/larp/core/decide/route"
+	"github.com/code-larp/larp/core/permission"
 )
 
 // FileName is the settings file inside the L.A.R.P. home directory.

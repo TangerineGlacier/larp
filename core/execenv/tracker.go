@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // Digest returns the lowercase hex SHA-256 of everything read from r.

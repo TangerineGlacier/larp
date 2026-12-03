@@ -8,7 +8,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 
-	"github.com/TangerineGlacier/larp/core/internal/bashparse"
+	"github.com/code-larp/larp/core/internal/bashparse"
 )
 
 // env is a working directory inside a home directory, both real temp directories so the paths

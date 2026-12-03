@@ -22,9 +22,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/tool"
-	"github.com/TangerineGlacier/larp/core/tool/builtin"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/tool"
+	"github.com/code-larp/larp/core/tool/builtin"
 )
 
 // ToolName is the name of the tool, as in pi's example extension.

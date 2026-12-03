@@ -17,8 +17,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/internal/toolbin"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/internal/toolbin"
 )
 
 // remoteEnv is an environment that is not the local machine, with a PATH of its own.

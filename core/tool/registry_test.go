@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 type fakeTool struct{ spec contract.ToolSpec }

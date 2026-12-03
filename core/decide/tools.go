@@ -8,10 +8,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/decide/decisionlog"
-	"github.com/TangerineGlacier/larp/core/decide/policy"
-	"github.com/TangerineGlacier/larp/core/toolsearch"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/decide/decisionlog"
+	"github.com/code-larp/larp/core/decide/policy"
+	"github.com/code-larp/larp/core/toolsearch"
 )
 
 // The tools hook's questions (hooks.tools.questions). Above toolChoiceMax candidates each is a

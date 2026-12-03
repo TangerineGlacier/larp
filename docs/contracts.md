@@ -1,7 +1,7 @@
 # L.A.R.P. contracts
 
 The teammate-facing surface of the core engine is the Go package
-`github.com/TangerineGlacier/larp/core/contract`. This page
+`github.com/code-larp/larp/core/contract`. This page
 explains each contract and who implements which side. Go doc comments in the package are the source of truth for
 field-level details. Changes follow the policy in [`SPRINT_PLAN.md` §4](SPRINT_PLAN.md) and are logged in
 [`CONTRACTS_CHANGELOG.md`](../CONTRACTS_CHANGELOG.md).

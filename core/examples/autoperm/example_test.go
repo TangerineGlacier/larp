@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/decide"
-	"github.com/TangerineGlacier/larp/core/decide/policy"
-	"github.com/TangerineGlacier/larp/core/settings"
+	"github.com/code-larp/larp/core/decide"
+	"github.com/code-larp/larp/core/decide/policy"
+	"github.com/code-larp/larp/core/settings"
 )
 
 func TestExampleLoads(t *testing.T) {

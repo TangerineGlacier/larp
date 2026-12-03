@@ -1,6 +1,6 @@
 # L.A.R.P. core engine: architecture
 
-Status: **Implemented** (Sprints 0–7, pi parity in Sprints 8–10, real providers, the `larp` CLI and skills in Sprints 11–13; release candidate `core/v1.0.0-rc.1` on contract 2.0.0) · Module: `github.com/TangerineGlacier/larp/core` (D-067) ·
+Status: **Implemented** (Sprints 0–7, pi parity in Sprints 8–10, real providers, the `larp` CLI and skills in Sprints 11–13; release candidate `core/v1.0.0-rc.1` on contract 2.0.0) · Module: `github.com/code-larp/larp/core` (D-067) ·
 Language: **Go 1.27.4+** · Terminal stack: **Charm** (charm.sh) · Contract version: `2.1.0` (pi-shaped messages, sessions and RPC; additive 2.1.0 for Phase 3; `0.1.0` was frozen at the end of Sprint 0, `1.0.0` was never tagged)
 
 L.A.R.P. is a minimal, extensible coding-agent harness, written in Go on the Charm ecosystem. This document covers
@@ -60,7 +60,7 @@ larp/
 ├── CONTRACTS_CHANGELOG.md
 ├── .github/workflows/ci.yml      lint, vet, test -race on ubuntu, macos, windows
 ├── docs/                         ARCHITECTURE, SPRINT_PLAN, contracts, events, rpc, extensions, tickets/
-└── core/                         module github.com/TangerineGlacier/larp/core
+└── core/                         module github.com/code-larp/larp/core
     ├── go.mod                    go 1.27.4
     ├── contract/                 TYPES + JSON codecs ONLY (stdlib imports only). Teammates import this.
     │   ├── message.go            Message, content blocks, Usage, StopReason, CacheHint

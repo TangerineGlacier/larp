@@ -10,12 +10,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/decide/classify"
-	"github.com/TangerineGlacier/larp/core/decide/decisionlog"
-	"github.com/TangerineGlacier/larp/core/decide/policy"
-	"github.com/TangerineGlacier/larp/core/internal/bashparse"
-	"github.com/TangerineGlacier/larp/core/permission"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/decide/classify"
+	"github.com/code-larp/larp/core/decide/decisionlog"
+	"github.com/code-larp/larp/core/decide/policy"
+	"github.com/code-larp/larp/core/internal/bashparse"
+	"github.com/code-larp/larp/core/permission"
 )
 
 // The risk tiers of a tool call, from the least to the most risky (CORE-102). They are the

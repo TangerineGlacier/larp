@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // applyContextEdits makes the PrepareRequest hooks' ContextEdits permanent (CORE-110): each is written

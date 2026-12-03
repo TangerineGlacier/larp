@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/bifrostx"
-	"github.com/TangerineGlacier/larp/core/catalog"
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/internal/routeeval"
+	"github.com/code-larp/larp/core/bifrostx"
+	"github.com/code-larp/larp/core/catalog"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/internal/routeeval"
 )
 
 // TestRoutingEval is the live routing eval (CORE-108). It runs the task set under each setup

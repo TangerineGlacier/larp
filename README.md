@@ -1,6 +1,6 @@
 <div align="center">
 
-<a href="https://github.com/TangerineGlacier/larp">
+<a href="https://github.com/code-larp/larp">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset=".github/assets/banner-light.svg">
@@ -11,14 +11,14 @@
 ### The coding agent with a second, faster brain.
 #### Small System One decision models judge every step, so the big model only does the thinking.
 
-<a href="https://github.com/TangerineGlacier/larp/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/TangerineGlacier/larp/ci.yml?branch=main&style=for-the-badge&label=CI&logo=githubactions&logoColor=CDD6F4&labelColor=1E1E2E&color=A6E3A1"></a>
-<a href="core/go.mod"><img alt="Go version" src="https://img.shields.io/github/go-mod/go-version/TangerineGlacier/larp?filename=core%2Fgo.mod&style=for-the-badge&logo=go&logoColor=CDD6F4&labelColor=1E1E2E&color=74C7EC"></a>
+<a href="https://github.com/code-larp/larp/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/code-larp/larp/ci.yml?branch=main&style=for-the-badge&label=CI&logo=githubactions&logoColor=CDD6F4&labelColor=1E1E2E&color=A6E3A1"></a>
+<a href="core/go.mod"><img alt="Go version" src="https://img.shields.io/github/go-mod/go-version/code-larp/larp?filename=core%2Fgo.mod&style=for-the-badge&logo=go&logoColor=CDD6F4&labelColor=1E1E2E&color=74C7EC"></a>
 <a href="https://charm.sh"><img alt="Built with Charm" src="https://img.shields.io/badge/built_with-Charm-F5C2E7?style=for-the-badge&labelColor=1E1E2E"></a>
 <a href="https://github.com/catppuccin/catppuccin"><img alt="Catppuccin" src="https://img.shields.io/badge/theme-Catppuccin-CBA6F7?style=for-the-badge&labelColor=1E1E2E"></a>
 <br>
 <img alt="Platforms" src="https://img.shields.io/badge/linux_·_macOS_·_windows-B4BEFE?style=for-the-badge&label=runs%20on&labelColor=1E1E2E">
-<a href="https://github.com/TangerineGlacier/larp/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/TangerineGlacier/larp?style=for-the-badge&logo=github&logoColor=CDD6F4&labelColor=1E1E2E&color=F9E2AF"></a>
-<a href="https://github.com/TangerineGlacier/larp/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/TangerineGlacier/larp?style=for-the-badge&labelColor=1E1E2E&color=FAB387"></a>
+<a href="https://github.com/code-larp/larp/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/code-larp/larp?style=for-the-badge&logo=github&logoColor=CDD6F4&labelColor=1E1E2E&color=F9E2AF"></a>
+<a href="https://github.com/code-larp/larp/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/code-larp/larp?style=for-the-badge&labelColor=1E1E2E&color=FAB387"></a>
 
 **[Decision layer](#-the-decision-layer)** · **[Install](#-install)** · **[Quick start](#-quick-start)** · **[TUI](#%EF%B8%8F-using-the-tui)** · **[Models](#-models)** · **[Permissions](#%EF%B8%8F-permissions)** · **[Config](#%EF%B8%8F-configuration)** · **[Docs](docs/DOCUMENTATION.md)**
 
@@ -178,7 +178,7 @@ Use it as a Go library, or drive it from any language over JSON lines (`larp-rpc
 Requires **Go 1.27.4 or newer**. With the default `GOTOOLCHAIN=auto`, an older Go downloads the right version for you.
 
 ```bash
-git clone https://github.com/TangerineGlacier/larp
+git clone https://github.com/code-larp/larp
 cd larp/core
 go install ./cmd/larp ./cmd/larp-rpc
 ```

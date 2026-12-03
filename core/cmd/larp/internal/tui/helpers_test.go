@@ -7,9 +7,9 @@ import (
 	"testing"
 	"unicode"
 
-	"github.com/TangerineGlacier/larp/core/app"
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/permission"
+	"github.com/code-larp/larp/core/app"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/permission"
 
 	"github.com/charmbracelet/x/ansi"
 	"go.uber.org/goleak"

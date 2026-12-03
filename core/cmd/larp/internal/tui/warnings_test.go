@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/code-larp/larp/core/larptest"
 )
 
 func TestWarningsReachTheStatusBar(t *testing.T) {

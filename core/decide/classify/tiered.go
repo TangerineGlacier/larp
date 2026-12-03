@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // TieredAPI is the ClassifyResult.API of Tiered.

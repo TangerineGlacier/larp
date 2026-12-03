@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // The cases below are ported from pi's test/tool-search.test.ts at ab74d4624.

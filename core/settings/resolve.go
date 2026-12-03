@@ -7,9 +7,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/TangerineGlacier/larp/core/catalog"
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/decide/route"
+	"github.com/code-larp/larp/core/catalog"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/decide/route"
 )
 
 // DefaultModels is pi's default model for each provider larp registers, in pi's order of

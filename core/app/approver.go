@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // errNoApprover is returned when an extension asks and no approver is attached to the agent.

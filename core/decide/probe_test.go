@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 type probeFake struct {

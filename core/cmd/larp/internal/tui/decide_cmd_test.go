@@ -10,9 +10,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/TangerineGlacier/larp/core/app"
-	"github.com/TangerineGlacier/larp/core/decide"
-	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/code-larp/larp/core/app"
+	"github.com/code-larp/larp/core/decide"
+	"github.com/code-larp/larp/core/larptest"
 )
 
 func decideModel(t *testing.T) (*tuiModel, string) {

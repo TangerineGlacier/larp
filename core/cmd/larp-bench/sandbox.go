@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/execenv/docker"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/execenv/docker"
 )
 
 // defaultImage is the Go image the sandbox runs. It matches core/go.mod.

@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/execenv"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/execenv"
 )
 
 var day = time.Date(2026, 10, 23, 15, 4, 5, 0, time.UTC)

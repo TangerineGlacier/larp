@@ -39,15 +39,15 @@ import (
 	"charm.land/log/v2"
 	"github.com/spf13/cobra"
 
-	"github.com/TangerineGlacier/larp/core/agent"
-	"github.com/TangerineGlacier/larp/core/app"
-	_ "github.com/TangerineGlacier/larp/core/bifrostx" // registers the real providers
-	"github.com/TangerineGlacier/larp/core/cmd/larp/internal/tui"
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/decide/policy"
-	"github.com/TangerineGlacier/larp/core/headless"
-	"github.com/TangerineGlacier/larp/core/session"
-	"github.com/TangerineGlacier/larp/core/settings"
+	"github.com/code-larp/larp/core/agent"
+	"github.com/code-larp/larp/core/app"
+	_ "github.com/code-larp/larp/core/bifrostx" // registers the real providers
+	"github.com/code-larp/larp/core/cmd/larp/internal/tui"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/decide/policy"
+	"github.com/code-larp/larp/core/headless"
+	"github.com/code-larp/larp/core/session"
+	"github.com/code-larp/larp/core/settings"
 )
 
 func main() {

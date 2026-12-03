@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/TangerineGlacier/larp/core/internal/bashparse"
+	"github.com/code-larp/larp/core/internal/bashparse"
 )
 
 // Mode is how calls that no rule settles are handled.

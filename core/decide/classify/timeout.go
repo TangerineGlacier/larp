@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 func nowMillis() int64 { return time.Now().UnixMilli() }

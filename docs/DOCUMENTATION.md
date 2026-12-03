@@ -63,7 +63,7 @@ at the end of every section and in the [documentation map](#33-documentation-map
 | **What** | A coding agent: an agent loop, tools, sessions, an event stream, real model providers, a CLI, a TUI and an RPC server |
 | **Language** | Go 1.27.4 or newer |
 | **Terminal stack** | Charm: Bubble Tea v2, Bubbles v2, Lip Gloss v2, Glamour v2, `charm.land/log`, Fang |
-| **Module** | `github.com/TangerineGlacier/larp/core` |
+| **Module** | `github.com/code-larp/larp/core` |
 | **Binaries** | `larp` (CLI + interactive TUI), `larp-rpc` (JSON lines over stdin/stdout) |
 | **Contract version** | `2.0.0` (pi-shaped messages, sessions and RPC); `2.1.0` additive changes pending for the close of Phase 3 |
 | **Release** | `core/v1.0.0-rc.1` on contract 2.0.0 (2026-11-15) |
@@ -123,7 +123,7 @@ at the end of every section and in the [documentation map](#33-documentation-map
 ### Build
 
 ```bash
-git clone https://github.com/TangerineGlacier/larp
+git clone https://github.com/code-larp/larp
 cd larp/core
 go build ./cmd/larp ./cmd/larp-rpc
 ```
@@ -1149,7 +1149,7 @@ larp/
 ├── scripts/                      export-pi-catalog.ts, pi-compat/, plot-decisions.py
 ├── spikes/bifrost-m0/            the Bifrost spike (PLAN M0)
 ├── tools/                        pinned golangci-lint (outside go.work)
-└── core/                         module github.com/TangerineGlacier/larp/core
+└── core/                         module github.com/code-larp/larp/core
 ```
 
 ### Packages (`core/`)
@@ -1331,7 +1331,7 @@ Each run gets a `context.WithCancelCause`; `Agent.Abort()` cancels with `ErrAbor
 
 ## 19. Contracts
 
-The teammate-facing surface is `github.com/TangerineGlacier/larp/core/contract`. Go doc comments are the source of truth.
+The teammate-facing surface is `github.com/code-larp/larp/core/contract`. Go doc comments are the source of truth.
 **Consumers must ignore unknown JSON fields and unknown event/entry types.**
 
 | Contract | File | Implemented by | Consumed by |
@@ -2148,7 +2148,7 @@ runner; D-050 cross-platform paths and processes; D-051 Docker ExecEnv; D-052 fo
 | D-064 | Tools aligned with pi's current tools; differences kept on purpose |
 | D-065 | Routed requests recorded; a session resumes on its last request's model [contract] |
 | D-066 | Model catalog from a pinned pi-ai release, read as data |
-| D-067 | Module path `github.com/TangerineGlacier/larp/core` [contract] |
+| D-067 | Module path `github.com/TangerineGlacier/larp/core` [contract] (then D-117) |
 | D-068 | Settings and model resolution follow pi, for both binaries |
 | D-069 | `larp`: pi's print and JSON modes |
 | D-070 | Skills as in pi |

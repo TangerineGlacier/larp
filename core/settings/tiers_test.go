@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/decide/route"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/decide/route"
 )
 
 // TestLoadModelTiers: models.tiers names only known tiers, each with a reference (CORE-105).

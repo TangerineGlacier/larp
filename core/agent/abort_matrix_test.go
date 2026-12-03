@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/execenv"
-	"github.com/TangerineGlacier/larp/core/larptest"
-	"github.com/TangerineGlacier/larp/core/tool"
-	"github.com/TangerineGlacier/larp/core/tool/builtin"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/execenv"
+	"github.com/code-larp/larp/core/larptest"
+	"github.com/code-larp/larp/core/tool"
+	"github.com/code-larp/larp/core/tool/builtin"
 )
 
 // abortCase cancels a run at one stage of the loop.

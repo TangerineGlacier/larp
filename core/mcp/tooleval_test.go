@@ -25,15 +25,15 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/TangerineGlacier/larp/core/agent"
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/decide"
-	"github.com/TangerineGlacier/larp/core/decide/classify"
-	"github.com/TangerineGlacier/larp/core/decide/policy"
-	"github.com/TangerineGlacier/larp/core/larptest"
-	"github.com/TangerineGlacier/larp/core/mcp"
-	"github.com/TangerineGlacier/larp/core/tool"
-	"github.com/TangerineGlacier/larp/core/toolsearch"
+	"github.com/code-larp/larp/core/agent"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/decide"
+	"github.com/code-larp/larp/core/decide/classify"
+	"github.com/code-larp/larp/core/decide/policy"
+	"github.com/code-larp/larp/core/larptest"
+	"github.com/code-larp/larp/core/mcp"
+	"github.com/code-larp/larp/core/tool"
+	"github.com/code-larp/larp/core/toolsearch"
 )
 
 // evalTool is one tool: it answers with code when its key argument is want.

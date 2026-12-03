@@ -7,8 +7,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/prompt"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/prompt"
 )
 
 // cmdLarp asks the model to write the project's AGENTS.md (TUI-031, larp's /init): explore the

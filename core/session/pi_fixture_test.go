@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // describe is one short string per message, the same strings scripts/pi-compat/check.mjs prints for pi's

@@ -88,4 +88,4 @@ formatters:
   settings:
     goimports:
       local-prefixes:
-        - github.com/TangerineGlacier/larp
+        - github.com/code-larp/larp

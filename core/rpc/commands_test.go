@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/execenv"
-	"github.com/TangerineGlacier/larp/core/larptest"
-	"github.com/TangerineGlacier/larp/core/session"
-	"github.com/TangerineGlacier/larp/core/subagent"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/execenv"
+	"github.com/code-larp/larp/core/larptest"
+	"github.com/code-larp/larp/core/session"
+	"github.com/code-larp/larp/core/subagent"
 )
 
 var registerCmdOnce sync.Once

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // SummaryPrompt is the system prompt of the Summary compactor.

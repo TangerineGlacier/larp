@@ -12,9 +12,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/TangerineGlacier/larp/core/agent"
-	"github.com/TangerineGlacier/larp/core/app"
-	"github.com/TangerineGlacier/larp/core/permission"
+	"github.com/code-larp/larp/core/agent"
+	"github.com/code-larp/larp/core/app"
+	"github.com/code-larp/larp/core/permission"
 )
 
 // command is one slash command.

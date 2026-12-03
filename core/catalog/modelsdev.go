@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // models.dev (https://models.dev) is an open database of models across providers, the one
