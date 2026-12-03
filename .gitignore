@@ -6,6 +6,9 @@
 coverage*.txt
 coverage*.html
 core/larp
+core/larp-rpc
+core/larp-bench
+core/minimal
 # Go workspace sums are machine-local
 go.work.sum
 # OS / editor
