@@ -1,6 +1,6 @@
 # L.A.R.P. core engine: architecture
 
-Status: **Implemented** (Sprints 0–7, pi parity in Sprints 8–10, real providers, the `larp` CLI and skills in Sprints 11–13; release candidate `core/v1.0.0-rc.1` on contract 2.0.0) · Module: `github.com/code-larp/larp/core` (D-067) ·
+Status: **Implemented** (Sprints 0–7, pi parity in Sprints 8–10, real providers, the `larp` CLI and skills in Sprints 11–13, the decision layer in Phase 3; release `core/v1.1.0` on contract 2.1.0) · Module: `github.com/code-larp/larp/core` (D-117) ·
 Language: **Go 1.27.4+** · Terminal stack: **Charm** (charm.sh) · Contract version: `2.1.0` (pi-shaped messages, sessions and RPC; additive 2.1.0 for Phase 3; `0.1.0` was frozen at the end of Sprint 0, `1.0.0` was never tagged)
 
 L.A.R.P. is a minimal, extensible coding-agent harness, written in Go on the Charm ecosystem. This document covers

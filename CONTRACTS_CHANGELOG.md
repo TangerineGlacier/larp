@@ -16,7 +16,7 @@ line.
 No breaking changes in the last two days of a sprint, and none after `1.0.0-rc.1` without every teammate's
 agreement. Every change under `core/contract/` needs an entry here.
 
-## Unreleased
+## 2.1.0, module path (with `core/v1.1.0`, 2026-12-04)
 
 `ContractVersion` stays `2.1.0`: nothing under `core/contract/` changed.
 

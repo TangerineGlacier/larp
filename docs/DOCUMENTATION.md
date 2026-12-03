@@ -65,8 +65,8 @@ at the end of every section and in the [documentation map](#33-documentation-map
 | **Terminal stack** | Charm: Bubble Tea v2, Bubbles v2, Lip Gloss v2, Glamour v2, `charm.land/log`, Fang |
 | **Module** | `github.com/code-larp/larp/core` |
 | **Binaries** | `larp` (CLI + interactive TUI), `larp-rpc` (JSON lines over stdin/stdout) |
-| **Contract version** | `2.0.0` (pi-shaped messages, sessions and RPC); `2.1.0` additive changes pending for the close of Phase 3 |
-| **Release** | `core/v1.0.0-rc.1` on contract 2.0.0 (2026-11-15) |
+| **Contract version** | `2.1.0` (pi-shaped messages, sessions and RPC; additive decision-layer changes over `2.0.0`) |
+| **Release** | `core/v1.1.0` on contract 2.1.0 (2026-12-04) |
 | **Providers** | Anthropic, OpenAI, Google, OpenRouter, Groq, Mistral, xAI, DeepSeek, Cerebras (through [Bifrost](https://github.com/maximhq/bifrost)); local llama.cpp, LM Studio and Ollama with no setup; any OpenAI-compatible server via `/providers` |
 | **Platforms** | Linux, macOS, Windows (all tested in CI with `-race`) |
 | **Home directory** | `$LARP_HOME`, default `~/.larp` |
