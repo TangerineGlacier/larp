@@ -1145,7 +1145,7 @@ larp/
 ├── DECISIONS.md                  every design decision (D-001…D-100)
 ├── CHANGELOG.md, CONTRACTS_CHANGELOG.md
 ├── .github/workflows/ci.yml      lint, vet, govulncheck, test -race on 3 OSes, docker-env, pi-compat
-├── docs/                         this file, ARCHITECTURE, SPRINT_PLAN, plan, contracts, events, rpc, …, tickets/
+├── docs/                         this file, ARCHITECTURE, contracts, events, rpc, …; internal/ (SPRINT_PLAN, plan, tickets/)
 ├── scripts/                      export-pi-catalog.ts, pi-compat/, plot-decisions.py
 ├── spikes/bifrost-m0/            the Bifrost spike (PLAN M0)
 ├── tools/                        pinned golangci-lint (outside go.work)
@@ -2052,7 +2052,7 @@ settings, keys and skills.
 
 ### Tickets
 
-Every ticket has a file in `docs/tickets/`: **CORE-001 … CORE-130** and **TUI-001 … TUI-034**. Highlights:
+Every ticket has a file in `docs/internal/tickets/`: **CORE-001 … CORE-130** and **TUI-001 … TUI-034**. Highlights:
 
 | Range | Area |
 |---|---|
@@ -2082,7 +2082,7 @@ Every ticket has a file in `docs/tickets/`: **CORE-001 … CORE-130** and **TUI-
 Edit correctness (R1), Windows process trees (R2), context limits (R3), contract churn (R4), abort races (R5), rg/fd vs
 Go divergence (R6), event volume (R7), non-JSON-safe details (R8), scope creep (R9), flaky timing tests (R10),
 dependencies (R11), Go toolchain drift (R12), goroutine leaks (R13), pi drift (R14), downloaded binaries (R15), Bifrost
-churn (R16), the 2.0 cut-over (R17). See `docs/SPRINT_PLAN.md` §6.
+churn (R16), the 2.0 cut-over (R17). See `docs/internal/SPRINT_PLAN.md` §6.
 
 ---
 
@@ -2278,9 +2278,9 @@ runner; D-050 cross-platform paths and processes; D-051 Docker ExecEnv; D-052 fo
 | [`docs/context.md`](context.md) | Cache breakpoints, eviction, decision compaction |
 | [`docs/subagents.md`](subagents.md) | Subagents and background jobs |
 | [`docs/perf.md`](perf.md) | Performance budgets and measurements |
-| [`docs/plan.md`](plan.md) | The original port plan (PLAN.md) |
-| [`docs/SPRINT_PLAN.md`](SPRINT_PLAN.md) | Sprints, ticket graph, policy, risks, progress log |
-| [`docs/tickets/`](tickets/) | One file per ticket |
+| [`docs/internal/plan.md`](internal/plan.md) | The original port plan (PLAN.md) |
+| [`docs/internal/SPRINT_PLAN.md`](internal/SPRINT_PLAN.md) | Sprints, ticket graph, policy, risks, progress log |
+| [`docs/internal/tickets/`](internal/tickets/) | One file per ticket |
 | [`DECISIONS.md`](../DECISIONS.md) | Every design decision |
 | [`CHANGELOG.md`](../CHANGELOG.md) | Engine changes |
 | [`CONTRACTS_CHANGELOG.md`](../CONTRACTS_CHANGELOG.md) | Contract changes |

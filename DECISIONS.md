@@ -2,13 +2,13 @@
 
 Non-obvious decisions for the L.A.R.P. core engine (`core/`), including every deviation from Pi
 (`earendil-works/pi@bd3c9b8`). Newest last. **[contract]** marks decisions that shape a teammate-facing interface.
-Changing one goes through the contract-change policy in `docs/SPRINT_PLAN.md` §4.
+Changing one goes through the contract-change policy in `docs/internal/SPRINT_PLAN.md` §4.
 
 ## Phase 0
 
 ### D-001 Go + Charm, not TypeScript
 The original task spec named TypeScript/npm/Vitest/Biome. The project direction is **Go with the Charm ecosystem**
-(charm.sh), as in the earlier `docs/plan.md`. A first TypeScript scaffold was discarded. Spec items are translated to
+(charm.sh), as in the earlier `docs/internal/plan.md`. A first TypeScript scaffold was discarded. Spec items are translated to
 Go equivalents:
 
 | Spec (TS) | Go |
@@ -22,7 +22,7 @@ Go equivalents:
 | TSDoc | Go doc comments (revive `exported`) |
 | semver on the package | Go submodule tags `core/vX.Y.Z` |
 
-`docs/plan.md` stays as background reading. It does not bind this plan. Its Bifrost and decision-layer ideas belong to
+`docs/internal/plan.md` stays as background reading. It does not bind this plan. Its Bifrost and decision-layer ideas belong to
 other workstreams.
 **Partly superseded 2026-11-12:** Go and Charm stand, but Bifrost and the decision layer's hooks are now in core
 (D-061, D-062), following `Builders-Lodge/PLAN.md`.
@@ -395,7 +395,7 @@ ticket's ±25%, so the constant is unchanged.
 
 ## Phase 2: pi alignment (2026-11-12)
 
-Reference: pi cloned at `Builders-Lodge/pi`, commit `ab74d4624` (2026-11-12). Plan: `docs/SPRINT_PLAN.md`,
+Reference: pi cloned at `Builders-Lodge/pi`, commit `ab74d4624` (2026-11-12). Plan: `docs/internal/SPRINT_PLAN.md`,
 Sprints 8–13. Goals: `Builders-Lodge/PLAN.md`.
 
 ### D-053 Pi's message and session shapes, with larp extras as optional fields **[contract]**
@@ -1832,7 +1832,7 @@ redirect stops, and the badges and links in the README pointed at the old owner.
 
 **Decision.** The module is `github.com/code-larp/larp/core` (and `code-larp/larp/tools`, `code-larp/larp/spikes/bifrost-m0`).
 Changed in every `go.mod`, every import, the archtest `Module` constant, the linter's local prefix, the coverage gates
-and the README and docs. The historical records (this file, the changelogs, `docs/SPRINT_PLAN.md`, `docs/tickets/`)
+and the README and docs. The historical records (this file, the changelogs, `docs/internal/SPRINT_PLAN.md`, `docs/internal/tickets/`)
 keep the old path where they describe what was true then. Replaces D-067.
 
 **Consequences.** A breaking change for anyone importing the module: replace `github.com/TangerineGlacier/larp` with

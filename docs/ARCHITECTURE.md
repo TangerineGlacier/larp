@@ -26,7 +26,7 @@ The design draws on Pi (`earendil-works/pi`, studied at commit `bd3c9b8`, and si
 4. Append-only JSONL sessions with resume, branching, forking, and compaction that keeps full history on disk.
 5. Small, typed extension hooks: tools, `BeforeToolCall`, `AfterToolCall`, `TransformContext`, event listeners, and
    system-prompt contributions.
-6. Contracts frozen early (end of Sprint 0) and changed only through the policy in `SPRINT_PLAN.md` §4.
+6. Contracts frozen early (end of Sprint 0) and changed only through the policy in `internal/SPRINT_PLAN.md` §4.
 7. **Charm-native at the edges.** The core engine packages import no UI library. `teabridge` turns the event stream into
    Bubble Tea messages. The example CLI and `larp-rpc` use Lip Gloss, `charm.land/log`, and Fang.
 
@@ -59,7 +59,7 @@ larp/
 ├── DECISIONS.md
 ├── CONTRACTS_CHANGELOG.md
 ├── .github/workflows/ci.yml      lint, vet, test -race on ubuntu, macos, windows
-├── docs/                         ARCHITECTURE, SPRINT_PLAN, contracts, events, rpc, extensions, tickets/
+├── docs/                         ARCHITECTURE, contracts, events, rpc, extensions; internal/ (SPRINT_PLAN, plan, tickets/)
 └── core/                         module github.com/code-larp/larp/core
     ├── go.mod                    go 1.27.4
     ├── contract/                 TYPES + JSON codecs ONLY (stdlib imports only). Teammates import this.

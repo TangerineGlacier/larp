@@ -3,7 +3,7 @@
 The teammate-facing surface of the core engine is the Go package
 `github.com/code-larp/larp/core/contract`. This page
 explains each contract and who implements which side. Go doc comments in the package are the source of truth for
-field-level details. Changes follow the policy in [`SPRINT_PLAN.md` §4](SPRINT_PLAN.md) and are logged in
+field-level details. Changes follow the policy in [`SPRINT_PLAN.md` §4](internal/SPRINT_PLAN.md) and are logged in
 [`CONTRACTS_CHANGELOG.md`](../CONTRACTS_CHANGELOG.md).
 
 **Compatibility rule for consumers:** ignore unknown JSON fields and unknown event/entry types. Additive changes
