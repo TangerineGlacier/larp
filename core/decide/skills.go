@@ -11,9 +11,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/decide/decisionlog"
-	"github.com/TangerineGlacier/larp/core/decide/policy"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/decide/decisionlog"
+	"github.com/code-larp/larp/core/decide/policy"
 )
 
 // QuestionSkillPrefix starts the skills hook's questions (hooks.skills.questions): a Bool per skill,

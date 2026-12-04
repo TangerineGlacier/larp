@@ -22,9 +22,9 @@ import (
 	"testing"
 	"time"
 
-	_ "github.com/TangerineGlacier/larp/core/bifrostx" // registers the real providers
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/decide/classify"
+	_ "github.com/code-larp/larp/core/bifrostx" // registers the real providers
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/decide/classify"
 )
 
 func TestToolSelectionEval(t *testing.T) {

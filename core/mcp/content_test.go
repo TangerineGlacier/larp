@@ -7,7 +7,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 func blocksText(r contract.ToolResult) string { return r.Content.Text() }

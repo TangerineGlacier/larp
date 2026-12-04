@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // CheckEventOrder verifies the event-stream guarantees documented in docs/events.md and

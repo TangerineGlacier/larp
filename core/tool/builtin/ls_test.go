@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // ls follows pi: alphabetical and case-insensitive with files and directories mixed, "/" after directories,

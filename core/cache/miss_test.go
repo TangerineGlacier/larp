@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/cache"
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/cache"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // Prices in US dollars per million tokens: the shape of Anthropic's (a write costs more than an

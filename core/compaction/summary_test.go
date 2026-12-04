@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/compaction"
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/code-larp/larp/core/compaction"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/larptest"
 )
 
 func user(s string) contract.Message {

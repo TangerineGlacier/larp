@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // Skill limits from the Agent Skills spec, as pi enforces them (warnings, not refusals).

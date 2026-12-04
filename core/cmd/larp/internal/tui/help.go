@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/TangerineGlacier/larp/core/app"
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/permission"
+	"github.com/code-larp/larp/core/app"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/permission"
 )
 
 // /help and command completion (TUI-024): /help is generated from the command list and the key

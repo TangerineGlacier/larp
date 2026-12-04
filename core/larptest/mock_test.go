@@ -12,7 +12,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 func collect(t *testing.T, ch <-chan contract.ProviderEvent) []contract.ProviderEvent {

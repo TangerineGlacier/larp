@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 func call(id, name, args string) *contract.AssistantMessage {

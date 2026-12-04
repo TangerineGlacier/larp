@@ -1,4 +1,4 @@
-module github.com/TangerineGlacier/larp/tools
+module github.com/code-larp/larp/tools
 
 go 1.27.4
 

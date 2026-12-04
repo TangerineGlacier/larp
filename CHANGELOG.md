@@ -3,8 +3,13 @@
 Changes to the L.A.R.P. core engine (`core/`). Contract changes (the `contract` package, events, RPC, session
 format) are listed separately in [CONTRACTS_CHANGELOG.md](CONTRACTS_CHANGELOG.md).
 
-## Unreleased
+## core/v1.1.0 (2026-12-04; contract 2.1.0)
 
+The first release from `github.com/code-larp/larp`: everything since `core/v1.0.0-rc.1`, the decision layer (Phase 3),
+subagents, MCP, the interactive TUI and the fixes below. Install by cloning and building (see the README).
+
+- **Module path is `github.com/code-larp/larp/core`** (D-117), matching the repository's new home. Importers replace
+  `github.com/TangerineGlacier/larp` with `github.com/code-larp/larp` in their imports.
 - **Start in auto mode when a classifier is set up** (D-116): with the permission hook on and nothing choosing a mode
   (`--permission-mode`, `permissions.mode`), larp starts in `auto`, not `ask`. A classifier that cannot be opened makes
   auto mode ask, so nothing runs that `ask` would have asked about.

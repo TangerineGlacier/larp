@@ -15,13 +15,13 @@ import (
 
 	"go.uber.org/goleak"
 
-	"github.com/TangerineGlacier/larp/core/bifrostx"
-	"github.com/TangerineGlacier/larp/core/compaction"
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/decide/route"
-	"github.com/TangerineGlacier/larp/core/larptest"
-	"github.com/TangerineGlacier/larp/core/permission"
-	"github.com/TangerineGlacier/larp/core/settings"
+	"github.com/code-larp/larp/core/bifrostx"
+	"github.com/code-larp/larp/core/compaction"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/decide/route"
+	"github.com/code-larp/larp/core/larptest"
+	"github.com/code-larp/larp/core/permission"
+	"github.com/code-larp/larp/core/settings"
 )
 
 // Tests do not depend on the local model servers this machine runs (llama.cpp, LM Studio,

@@ -14,8 +14,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/bifrostx"
-	"github.com/TangerineGlacier/larp/core/catalog"
+	"github.com/code-larp/larp/core/bifrostx"
+	"github.com/code-larp/larp/core/catalog"
 )
 
 func main() {

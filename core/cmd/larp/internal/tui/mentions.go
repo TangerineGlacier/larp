@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/TangerineGlacier/larp/core/internal/ignore"
+	"github.com/code-larp/larp/core/internal/ignore"
 )
 
 // @path mentions (ISSUES.md #4): typing "@" in the prompt opens a menu of files and directories under

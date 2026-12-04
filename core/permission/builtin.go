@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/TangerineGlacier/larp/core/internal/bashparse"
+	"github.com/code-larp/larp/core/internal/bashparse"
 )
 
 // flagSet is the options of a command: single letters ("r", "f") from clusters like -rf, and

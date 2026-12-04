@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/internal/ignore"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/internal/ignore"
 )
 
 // walkEntry is a file found by walk.

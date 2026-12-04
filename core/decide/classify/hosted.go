@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // hosted is what the HTTP decision APIs (SystemOne, Gemini) share: one JSON POST, bounded by

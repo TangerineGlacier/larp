@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // DefaultLead is how long before the prefix expires (DefaultTTL, unless the hints ask for "1h")

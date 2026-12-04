@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/tool"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/tool"
 )
 
 // prepared is a tool call that passed preparation and is ready to be scheduled.

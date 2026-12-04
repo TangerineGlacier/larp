@@ -1,6 +1,6 @@
 # L.A.R.P. core engine: architecture
 
-Status: **Implemented** (Sprints 0–7, pi parity in Sprints 8–10, real providers, the `larp` CLI and skills in Sprints 11–13; release candidate `core/v1.0.0-rc.1` on contract 2.0.0) · Module: `github.com/TangerineGlacier/larp/core` (D-067) ·
+Status: **Implemented** (Sprints 0–7, pi parity in Sprints 8–10, real providers, the `larp` CLI and skills in Sprints 11–13, the decision layer in Phase 3; release `core/v1.1.0` on contract 2.1.0) · Module: `github.com/code-larp/larp/core` (D-117) ·
 Language: **Go 1.27.4+** · Terminal stack: **Charm** (charm.sh) · Contract version: `2.1.0` (pi-shaped messages, sessions and RPC; additive 2.1.0 for Phase 3; `0.1.0` was frozen at the end of Sprint 0, `1.0.0` was never tagged)
 
 L.A.R.P. is a minimal, extensible coding-agent harness, written in Go on the Charm ecosystem. This document covers
@@ -26,7 +26,7 @@ The design draws on Pi (`earendil-works/pi`, studied at commit `bd3c9b8`, and si
 4. Append-only JSONL sessions with resume, branching, forking, and compaction that keeps full history on disk.
 5. Small, typed extension hooks: tools, `BeforeToolCall`, `AfterToolCall`, `TransformContext`, event listeners, and
    system-prompt contributions.
-6. Contracts frozen early (end of Sprint 0) and changed only through the policy in `SPRINT_PLAN.md` §4.
+6. Contracts frozen early (end of Sprint 0) and changed only through the policy in `internal/SPRINT_PLAN.md` §4.
 7. **Charm-native at the edges.** The core engine packages import no UI library. `teabridge` turns the event stream into
    Bubble Tea messages. The example CLI and `larp-rpc` use Lip Gloss, `charm.land/log`, and Fang.
 
@@ -59,8 +59,8 @@ larp/
 ├── DECISIONS.md
 ├── CONTRACTS_CHANGELOG.md
 ├── .github/workflows/ci.yml      lint, vet, test -race on ubuntu, macos, windows
-├── docs/                         ARCHITECTURE, SPRINT_PLAN, contracts, events, rpc, extensions, tickets/
-└── core/                         module github.com/TangerineGlacier/larp/core
+├── docs/                         ARCHITECTURE, contracts, events, rpc, extensions; internal/ (SPRINT_PLAN, plan, tickets/)
+└── core/                         module github.com/code-larp/larp/core
     ├── go.mod                    go 1.27.4
     ├── contract/                 TYPES + JSON codecs ONLY (stdlib imports only). Teammates import this.
     │   ├── message.go            Message, content blocks, Usage, StopReason, CacheHint

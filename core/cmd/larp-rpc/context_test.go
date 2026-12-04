@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TangerineGlacier/larp/core/compaction"
-	"github.com/TangerineGlacier/larp/core/decide/policy"
-	"github.com/TangerineGlacier/larp/core/internal/routeeval"
+	"github.com/code-larp/larp/core/compaction"
+	"github.com/code-larp/larp/core/decide/policy"
+	"github.com/code-larp/larp/core/internal/routeeval"
 )
 
 // TestContextEvalOverRPC runs a long task of the context eval (CORE-112) through larp-rpc without

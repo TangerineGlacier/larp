@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // CutPoint returns the index of the first message to keep so that about keepTokens of

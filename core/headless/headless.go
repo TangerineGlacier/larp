@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/agent"
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/execenv"
-	"github.com/TangerineGlacier/larp/core/prompt"
-	"github.com/TangerineGlacier/larp/core/session"
-	"github.com/TangerineGlacier/larp/core/tool"
-	"github.com/TangerineGlacier/larp/core/tool/builtin"
+	"github.com/code-larp/larp/core/agent"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/execenv"
+	"github.com/code-larp/larp/core/prompt"
+	"github.com/code-larp/larp/core/session"
+	"github.com/code-larp/larp/core/tool"
+	"github.com/code-larp/larp/core/tool/builtin"
 )
 
 // DefaultMaxTurns is used when TaskOptions.MaxTurns is 0.

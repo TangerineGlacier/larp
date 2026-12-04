@@ -9,7 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/code-larp/larp/core/larptest"
 )
 
 // longSession is a TUI with n exchanges in its transcript, every block rendered once.

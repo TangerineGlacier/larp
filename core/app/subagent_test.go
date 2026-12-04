@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/headless"
-	"github.com/TangerineGlacier/larp/core/larptest"
-	"github.com/TangerineGlacier/larp/core/permission"
-	"github.com/TangerineGlacier/larp/core/subagent"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/headless"
+	"github.com/code-larp/larp/core/larptest"
+	"github.com/code-larp/larp/core/permission"
+	"github.com/code-larp/larp/core/subagent"
 )
 
 // toolsOfFirstRequest lists the tools the first request of a run declared.

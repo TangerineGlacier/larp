@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // answeringServer answers every bool question it is sent with noul 0.9, and refuses a request

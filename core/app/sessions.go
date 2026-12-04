@@ -11,13 +11,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/TangerineGlacier/larp/core/agent"
-	"github.com/TangerineGlacier/larp/core/background"
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/execenv"
-	"github.com/TangerineGlacier/larp/core/permission"
-	"github.com/TangerineGlacier/larp/core/session"
-	"github.com/TangerineGlacier/larp/core/subagent"
+	"github.com/code-larp/larp/core/agent"
+	"github.com/code-larp/larp/core/background"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/execenv"
+	"github.com/code-larp/larp/core/permission"
+	"github.com/code-larp/larp/core/session"
+	"github.com/code-larp/larp/core/subagent"
 )
 
 // Sessions lists the sessions of the working directory, most recently updated first.

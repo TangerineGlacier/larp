@@ -5,7 +5,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // CORE-114: the prompt is input + cache read + cache write, and the hit ratio is read over prompt.

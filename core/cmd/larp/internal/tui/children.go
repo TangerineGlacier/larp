@@ -12,8 +12,8 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/subagent"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/subagent"
 )
 
 // Subagents and background jobs (TUI-023): a running subagent call shows a line per child (its

@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/internal/bashparse"
-	"github.com/TangerineGlacier/larp/core/permission"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/internal/bashparse"
+	"github.com/code-larp/larp/core/permission"
 )
 
 // probeCalls are what Probe asks a backend about: a read, a build and a call that is hard to undo,

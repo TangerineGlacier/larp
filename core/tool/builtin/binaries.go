@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/execenv"
-	"github.com/TangerineGlacier/larp/core/internal/toolbin"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/execenv"
+	"github.com/code-larp/larp/core/internal/toolbin"
 )
 
 // bins finds ripgrep for the local machine, downloading the pinned release when none is installed

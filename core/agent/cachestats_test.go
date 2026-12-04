@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
-	"github.com/TangerineGlacier/larp/core/agent"
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/larptest"
+	"github.com/code-larp/larp/core/agent"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/larptest"
 )
 
 // CORE-114: each usage event carries the call's cache statistics and the run's, and agent_end the

@@ -8,9 +8,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/larptest"
-	"github.com/TangerineGlacier/larp/core/rpc"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/larptest"
+	"github.com/code-larp/larp/core/rpc"
 )
 
 // Serve speaks the JSON-lines protocol (docs/rpc.md) on any reader and writer; larp-rpc

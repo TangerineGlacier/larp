@@ -8,12 +8,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/TangerineGlacier/larp/core/auth"
-	"github.com/TangerineGlacier/larp/core/bifrostx"
-	"github.com/TangerineGlacier/larp/core/catalog"
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/decide/route"
-	"github.com/TangerineGlacier/larp/core/settings"
+	"github.com/code-larp/larp/core/auth"
+	"github.com/code-larp/larp/core/bifrostx"
+	"github.com/code-larp/larp/core/catalog"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/decide/route"
+	"github.com/code-larp/larp/core/settings"
 )
 
 // KeySource says where a provider's API key comes from.

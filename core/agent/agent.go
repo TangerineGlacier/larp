@@ -14,12 +14,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/cache"
-	"github.com/TangerineGlacier/larp/core/compaction"
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/event"
-	"github.com/TangerineGlacier/larp/core/extension"
-	"github.com/TangerineGlacier/larp/core/tool"
+	"github.com/code-larp/larp/core/cache"
+	"github.com/code-larp/larp/core/compaction"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/event"
+	"github.com/code-larp/larp/core/extension"
+	"github.com/code-larp/larp/core/tool"
 )
 
 // DefaultMaxTurns is used when Options.MaxTurns is 0.

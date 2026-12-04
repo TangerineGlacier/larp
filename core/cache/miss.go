@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // DefaultTTL is how long Anthropic keeps a cached prefix without a request that reads it. An idle

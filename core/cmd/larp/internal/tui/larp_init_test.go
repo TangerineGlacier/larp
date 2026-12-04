@@ -10,9 +10,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/TangerineGlacier/larp/core/app"
-	"github.com/TangerineGlacier/larp/core/larptest"
-	"github.com/TangerineGlacier/larp/core/permission"
+	"github.com/code-larp/larp/core/app"
+	"github.com/code-larp/larp/core/larptest"
+	"github.com/code-larp/larp/core/permission"
 )
 
 // TestLarpCommand (TUI-031): /larp asks the model to write AGENTS.md in the working directory (here

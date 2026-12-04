@@ -12,8 +12,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/session/export"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/session/export"
 )
 
 // exportCopiedMsg reports /export clipboard's copy.

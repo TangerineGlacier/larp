@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/decide/decisionlog"
-	"github.com/TangerineGlacier/larp/core/decide/policy"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/decide/decisionlog"
+	"github.com/code-larp/larp/core/decide/policy"
 )
 
 // QuestionErrorClass is the errors hook's question (hooks.errors.questions): a Choice over the

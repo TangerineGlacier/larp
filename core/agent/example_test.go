@@ -6,11 +6,11 @@ import (
 	"log/slog"
 	"os"
 
-	"github.com/TangerineGlacier/larp/core/agent"
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/examples/extensions/bashguard"
-	"github.com/TangerineGlacier/larp/core/larptest"
-	"github.com/TangerineGlacier/larp/core/tool"
+	"github.com/code-larp/larp/core/agent"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/examples/extensions/bashguard"
+	"github.com/code-larp/larp/core/larptest"
+	"github.com/code-larp/larp/core/tool"
 )
 
 // The smallest complete use: a provider, a prompt, the final answer.

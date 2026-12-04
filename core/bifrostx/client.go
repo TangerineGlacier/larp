@@ -16,8 +16,8 @@ import (
 	bifrost "github.com/maximhq/bifrost/core"
 	"github.com/maximhq/bifrost/core/schemas"
 
-	"github.com/TangerineGlacier/larp/core/catalog"
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/catalog"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // provider describes one provider larp registers: its Bifrost name and the environment variable

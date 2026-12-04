@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // A reply that stops short says why in the transcript: cut off at the output limit, empty, a

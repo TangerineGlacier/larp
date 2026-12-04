@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // Memory is a contract.SessionStore that keeps everything in memory, for tests and for

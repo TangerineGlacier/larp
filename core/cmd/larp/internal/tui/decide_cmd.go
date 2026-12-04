@@ -11,9 +11,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/TangerineGlacier/larp/core/decide"
-	"github.com/TangerineGlacier/larp/core/decide/classify"
-	"github.com/TangerineGlacier/larp/core/decide/policy"
+	"github.com/code-larp/larp/core/decide"
+	"github.com/code-larp/larp/core/decide/classify"
+	"github.com/code-larp/larp/core/decide/policy"
 )
 
 // /decide sets up the decision layer without editing JSON by hand (ISSUES.md #6): the classifier

@@ -1,4 +1,4 @@
-module github.com/TangerineGlacier/larp/spikes/bifrost-m0
+module github.com/code-larp/larp/spikes/bifrost-m0
 
 go 1.27.4
 

@@ -11,8 +11,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/teabridge"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/teabridge"
 )
 
 // approvalDialog is the question a hook asked about one tool call (CORE-099). While one is open

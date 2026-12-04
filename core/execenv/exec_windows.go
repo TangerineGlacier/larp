@@ -14,7 +14,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // jobBasicAccounting mirrors JOBOBJECT_BASIC_ACCOUNTING_INFORMATION (not in x/sys).

@@ -16,11 +16,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/TangerineGlacier/larp/core/bifrostx"
-	"github.com/TangerineGlacier/larp/core/catalog"
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/decide/decisionlog"
-	"github.com/TangerineGlacier/larp/core/session"
+	"github.com/code-larp/larp/core/bifrostx"
+	"github.com/code-larp/larp/core/catalog"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/decide/decisionlog"
+	"github.com/code-larp/larp/core/session"
 )
 
 // Tests do not depend on the local model servers this machine runs (llama.cpp, LM Studio,

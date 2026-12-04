@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"sync"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // ErrDuplicateTool is returned by Registry.Add when the name is already registered.

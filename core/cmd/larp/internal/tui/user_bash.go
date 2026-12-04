@@ -7,9 +7,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/TangerineGlacier/larp/core/agent"
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/tool/builtin"
+	"github.com/code-larp/larp/core/agent"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/tool/builtin"
 )
 
 // A command the person runs from the prompt (TUI-028): "!cmd" runs it in the working directory,

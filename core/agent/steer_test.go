@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/larptest"
-	"github.com/TangerineGlacier/larp/core/tool"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/larptest"
+	"github.com/code-larp/larp/core/tool"
 )
 
 func text(s string) contract.Blocks { return contract.Blocks{&contract.TextBlock{Text: s}} }

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/decide"
-	"github.com/TangerineGlacier/larp/core/decide/classify"
-	"github.com/TangerineGlacier/larp/core/decide/policy"
+	"github.com/code-larp/larp/core/decide"
+	"github.com/code-larp/larp/core/decide/classify"
+	"github.com/code-larp/larp/core/decide/policy"
 )
 
 // DecideBackends are the classifier backends settings.json defines (decide.backends), by name.

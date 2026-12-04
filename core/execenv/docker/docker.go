@@ -19,8 +19,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/execenv"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/execenv"
 )
 
 // Tunables, variables so tests can shorten them.

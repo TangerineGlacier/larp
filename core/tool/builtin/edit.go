@@ -7,10 +7,10 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/execenv"
-	"github.com/TangerineGlacier/larp/core/internal/textedit"
-	"github.com/TangerineGlacier/larp/core/tool"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/execenv"
+	"github.com/code-larp/larp/core/internal/textedit"
+	"github.com/code-larp/larp/core/tool"
 )
 
 // editMaxBytes is the largest file the edit tool will load.

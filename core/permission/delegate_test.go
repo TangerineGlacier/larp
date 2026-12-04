@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/permission"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/permission"
 )
 
 // bg_start runs a shell command, so it is analysed and judged exactly as bash is: the hard deny

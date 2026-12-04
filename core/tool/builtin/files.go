@@ -8,7 +8,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // Options configures the built-in tools.

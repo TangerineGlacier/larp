@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 func asst(id string, calls ...string) *contract.AssistantMessage {

@@ -20,7 +20,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 const (

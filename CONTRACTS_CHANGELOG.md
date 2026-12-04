@@ -16,6 +16,15 @@ line.
 No breaking changes in the last two days of a sprint, and none after `1.0.0-rc.1` without every teammate's
 agreement. Every change under `core/contract/` needs an entry here.
 
+## 2.1.0, module path (with `core/v1.1.0`, 2026-12-04)
+
+`ContractVersion` stays `2.1.0`: nothing under `core/contract/` changed.
+
+### Breaking
+
+- **Module path** (D-117): `github.com/TangerineGlacier/larp/core` is now `github.com/code-larp/larp/core`. Replace the
+  prefix in every import; nothing else changes.
+
 ## 2.1.0 (2026-11-25; Phase 3, decision layer)
 
 Additive only. `ContractVersion` is `2.1.0` since Phase 3 closed (CORE-122); the recorded streams in

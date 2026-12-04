@@ -7,8 +7,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/TangerineGlacier/larp/core/agent"
-	"github.com/TangerineGlacier/larp/core/teabridge"
+	"github.com/code-larp/larp/core/agent"
+	"github.com/code-larp/larp/core/teabridge"
 )
 
 // busy reports a session command refused because the agent is working.

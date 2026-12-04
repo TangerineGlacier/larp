@@ -10,8 +10,8 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/TangerineGlacier/larp/core/app"
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/app"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // The model picker (/model, TUI-025): the models of the providers that have a key first, grouped

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/TangerineGlacier/larp/core/internal/bashparse"
+	"github.com/code-larp/larp/core/internal/bashparse"
 )
 
 // sensitiveHome are paths under the home directory that hold credentials or keys.

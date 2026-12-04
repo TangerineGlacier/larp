@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // DefaultModel is the ModelInfo a MockProvider reports unless configured otherwise.

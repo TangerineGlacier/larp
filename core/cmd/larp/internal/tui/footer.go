@@ -8,8 +8,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/TangerineGlacier/larp/core/agent"
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/agent"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // footer renders the line under the status bar: context use, cost, cache reads and the thinking

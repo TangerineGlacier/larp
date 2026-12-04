@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // ChatAPI is the ClassifyResult.API of Chat.

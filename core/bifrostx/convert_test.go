@@ -8,7 +8,7 @@ import (
 
 	"github.com/maximhq/bifrost/core/schemas"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 func chunkOf(d schemas.ChatStreamResponseChoiceDelta, finish string) *schemas.BifrostStreamChunk {

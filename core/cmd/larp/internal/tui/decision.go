@@ -3,7 +3,7 @@ package tui
 import (
 	"fmt"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // decisionText is a one-line account of a decision: "route:frontier: test failure ignored, p=0.82".

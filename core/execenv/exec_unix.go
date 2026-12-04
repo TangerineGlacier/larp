@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // procTree tracks a command's process group so the whole tree can be killed.

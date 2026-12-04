@@ -3,7 +3,7 @@ package builtin
 import (
 	"regexp"
 
-	"github.com/TangerineGlacier/larp/core/internal/bashparse"
+	"github.com/code-larp/larp/core/internal/bashparse"
 )
 
 // failureLine matches a line a failing build, test run or program prints: Go's FAIL and panic, pytest, Rust,

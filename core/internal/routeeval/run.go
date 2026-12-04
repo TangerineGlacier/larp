@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // ServeFunc runs the RPC server with command-line args until stdin closes or ctx is done, as

@@ -10,7 +10,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/TangerineGlacier/larp/core/permission"
+	"github.com/code-larp/larp/core/permission"
 )
 
 func writeProject(t *testing.T, dir, body string) {

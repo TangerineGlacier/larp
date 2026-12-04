@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // Limit is a provider's request budget per minute, as free tiers state it.

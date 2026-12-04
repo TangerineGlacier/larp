@@ -9,7 +9,7 @@ import (
 
 	"github.com/maximhq/bifrost/core/schemas"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // Custom describes an OpenAI-compatible server added from settings.json (TUI-014): a proxy, vLLM,

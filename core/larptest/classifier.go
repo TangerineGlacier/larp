@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // MockClassifier is a contract.Classifier that answers from a script, for testing everything

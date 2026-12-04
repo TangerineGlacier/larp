@@ -18,7 +18,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/TangerineGlacier/larp/core/contract"
+	"github.com/code-larp/larp/core/contract"
 )
 
 // Breakpoints is the extension.

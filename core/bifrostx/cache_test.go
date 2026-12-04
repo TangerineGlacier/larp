@@ -9,12 +9,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TangerineGlacier/larp/core/bifrostx"
+	"github.com/code-larp/larp/core/bifrostx"
 
-	"github.com/TangerineGlacier/larp/core/agent"
-	"github.com/TangerineGlacier/larp/core/cache"
-	"github.com/TangerineGlacier/larp/core/contract"
-	"github.com/TangerineGlacier/larp/core/tool"
+	"github.com/code-larp/larp/core/agent"
+	"github.com/code-larp/larp/core/cache"
+	"github.com/code-larp/larp/core/contract"
+	"github.com/code-larp/larp/core/tool"
 )
 
 // cacheControlOf returns the cache_control of a decoded request item, or nil.
